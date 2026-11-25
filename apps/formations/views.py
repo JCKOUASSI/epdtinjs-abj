@@ -5,7 +5,6 @@ Vues de l'app formations.
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 from django.contrib import messages
 from django.db import DatabaseError
@@ -38,6 +37,11 @@ from .forms import (
     ImportFormateursForm,
 )
 from .models import AffectationFormateurGroupe, Formateur, Formation, FormationModule, FormationPeriode
+from .repositories import FormationModuleRepository, FormationRepository, InscriptionRepository
+from .services import FormationService, InscriptionService, exporter_auditeurs_formation_xlsx
+from .view_context import build_formation_detail_context, location_json_context
+
+logger = logging.getLogger(__name__)
 
 
 def _utilisateur_peut_affecter_formateur(user) -> bool:
@@ -74,11 +78,6 @@ def _redirect_apres_affectation_rup(request, formation_pk: int):
     if (request.POST.get("next") or "").strip() == "groupes":
         return redirect("groupes:list", formation_pk=formation_pk)
     return redirect("formations:rup_unite", pk=formation_pk)
-from .repositories import FormationModuleRepository, FormationRepository, InscriptionRepository
-from .services import FormationService, InscriptionService, exporter_auditeurs_formation_xlsx
-from .view_context import build_formation_detail_context, location_json_context
-
-logger = logging.getLogger(__name__)
 
 
 def _executer_import_formateurs(request, fichier) -> HttpResponseRedirect:
@@ -98,6 +97,7 @@ def _executer_import_formateurs(request, fichier) -> HttpResponseRedirect:
         f"{report.nb_formateurs_mis_a_jour} mis à jour, {report.nb_erreurs} erreur(s).",
     )
     return redirect(redirect_url)
+
 
 class FormationListView(RoleProtectedMixin, View):
     """Affiche la liste de toutes les formations."""
@@ -795,9 +795,13 @@ class FormationRupView(RoleProtectedMixin, View):
         assigned_ids = {a.formateur_id for a in affectations.values() if a.formateur_id}
         if assigned_ids:
             formateurs_qs = (
-                Formateur.objects.filter(pk__in=formateurs_qs.values("pk"))
-                | Formateur.objects.filter(pk__in=assigned_ids)
-            ).distinct().order_by("nom", "prenom")
+                (
+                    Formateur.objects.filter(pk__in=formateurs_qs.values("pk"))
+                    | Formateur.objects.filter(pk__in=assigned_ids)
+                )
+                .distinct()
+                .order_by("nom", "prenom")
+            )
         formateurs = list(formateurs_qs.prefetch_related("specialites"))
         seances_qs = (
             Seance.objects.filter(groupe__formation_id=pk, module_id__in=module_ids)

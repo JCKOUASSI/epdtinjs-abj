@@ -304,8 +304,8 @@ class Formateur(models.Model):
     )
 
     class Meta:
-        verbose_name = "Enseignant"
-        verbose_name_plural = "Enseignants"
+        verbose_name = "Formateur"
+        verbose_name_plural = "Formateurs"
         ordering = ["nom", "prenom"]
         constraints = [
             models.UniqueConstraint(fields=["numero"], name="uniq_formateur_numero_global"),

@@ -245,10 +245,24 @@
       <button type="submit" class="btn-login">
         <i class="bi bi-arrow-right-circle me-2"></i>Se connecter
       </button>
+      {% if form.next.value %}
+      <input type="hidden" name="next" value="{{ form.next.value }}">
+      {% elif next %}
+      <input type="hidden" name="next" value="{{ next }}">
+      {% endif %}
     </form>
 
+    <div class="mt-3 text-center d-grid gap-2">
+      <a href="{% url 'livrables_index' %}" class="btn btn-success btn-sm w-100 rounded-3 py-2 fw-semibold" style="font-size:.88rem;">
+        <i class="bi bi-cloud-arrow-down-fill me-1"></i>Télécharger les 7 livrables SYGET-INJS
+      </a>
+      <a href="{% url 'admin:index' %}" class="btn btn-outline-secondary btn-sm w-100 rounded-3 py-2" style="font-size:.85rem;">
+        <i class="bi bi-shield-lock me-1"></i>Administration Django
+      </a>
+    </div>
+
     <p class="text-center text-muted mt-4 mb-0" style="font-size:.78rem;">
-      SYGET-CPFAE &mdash; Accès réservé aux utilisateurs autorisés
+      SYGET-INJS &mdash; Accès réservé aux utilisateurs autorisés
     </p>
   </div>
 

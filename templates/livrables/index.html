@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Centre de téléchargement des livrables — SYGET-INJS{% endblock %}
+{% block topbar_title %}Centre de téléchargement — 7 Livrables SYGET-INJS{% endblock %}
+{% block nav_livrables %}active-link{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-2">
+
+  <div class="card border-0 mb-4" style="background: linear-gradient(135deg, #0a2540 0%, #0284c7 100%); color: #fff;">
+    <div class="card-body p-4 d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3">
+      <div>
+        <span class="badge rounded-pill bg-light text-dark mb-2 px-3 py-1">SYGET-INJS • INJS Abidjan</span>
+        <h2 class="fw-bold mb-1" style="font-size:1.65rem;">Vos 7 fichiers livrables prêts à télécharger</h2>
+        <p class="mb-0" style="color:#e0f2fe;">
+          Cliquez sur <strong>Nouvel onglet (Téléchargement direct)</strong> si l'aperçu bloque les téléchargements intégrés, ou ouvrez cette page hors cadre.
+        </p>
+      </div>
+      {% if pack_global.exists %}
+      <div class="d-flex flex-wrap gap-2 flex-shrink-0">
+        <a href="{% url 'livrable_download' pack_global.slug %}"
+           target="_blank" rel="noopener"
+           class="btn btn-light btn-lg rounded-pill fw-bold px-4 shadow-sm">
+          <i class="bi bi-box-arrow-up-right me-2 text-primary"></i>Tout télécharger ({{ pack_global.taille }})
+        </a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="row g-3">
+    {% for item in livrables %}
+    <div class="col-12 col-xl-6">
+      <div class="card h-100" style="border-left: 5px solid {{ item.color }};">
+        <div class="card-body p-4 d-flex flex-column justify-content-between">
+          <div>
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+              <div class="d-flex align-items-center gap-2">
+                <span class="badge rounded-pill px-3 py-2 fw-bold" style="background: {{ item.color }}; font-size:.85rem;">
+                  {{ item.numero }}
+                </span>
+                <h5 class="fw-bold mb-0" style="color:#0f172a;">
+                  <i class="{{ item.icon }} me-1" style="color: {{ item.color }};"></i>{{ item.titre }}
+                </h5>
+              </div>
+              <span class="badge bg-light text-dark border">{{ item.badge }} • {{ item.taille }}</span>
+            </div>
+            <p class="text-muted small mb-2">{{ item.description }}</p>
+            <div class="small font-monospace text-secondary mb-3">
+              <i class="bi bi-file-earmark-zip me-1"></i>{{ item.filename }}
+            </div>
+          </div>
+
+          <div class="d-flex flex-wrap align-items-center gap-2 pt-2 border-top">
+            {% if item.exists %}
+            <a href="{% url 'livrable_download' item.slug %}"
+               target="_blank" rel="noopener"
+               class="btn btn-primary rounded-pill px-4">
+              <i class="bi bi-download me-2"></i>Télécharger ({{ item.taille }})
+            </a>
+            {% else %}
+            <span class="badge bg-danger">Fichier indisponible</span>
+            {% endif %}
+
+            {% if item.alt_slug %}
+            <a href="{% url 'livrable_download' item.alt_slug %}"
+               target="_blank" rel="noopener"
+               class="btn btn-outline-primary btn-sm rounded-pill px-3">
+              <i class="bi bi-file-earmark-arrow-down me-1"></i>{{ item.alt_label }}
+            </a>
+            {% endif %}
+
+            {% if item.alt2_slug %}
+            <a href="{% url 'livrable_download' item.alt2_slug %}"
+               target="_blank" rel="noopener"
+               class="btn btn-outline-secondary btn-sm rounded-pill px-3">
+              <i class="bi bi-file-earmark-word me-1"></i>{{ item.alt2_label }}
+            </a>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+</div>
+{% endblock %}

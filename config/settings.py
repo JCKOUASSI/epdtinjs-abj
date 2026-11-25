@@ -16,6 +16,10 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from config.bootstrap_env import load_env
+
+load_env()
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -154,6 +158,20 @@ if USE_SQLITE:
     ALLOWED_HOSTS = [
         host.strip() for host in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if host.strip()
     ]
+    _csrf_origins = os.environ.get("CSRF_TRUSTED_ORIGINS", "")
+    if _csrf_origins:
+        CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_origins.split(",") if o.strip()]
+    if _env_bool("DJANGO_TRUST_PROXY_SSL"):
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+        USE_X_FORWARDED_HOST = True
+    if _env_bool("DJANGO_ALLOW_IFRAME"):
+        MIDDLEWARE = [m for m in MIDDLEWARE if m != "django.middleware.clickjacking.XFrameOptionsMiddleware"]
+    if _env_bool("DJANGO_IFRAME_COOKIES") and ("pytest" not in sys.modules):
+        MIDDLEWARE = ["config.preview_middleware.PartitionedIframeCookiesMiddleware", *MIDDLEWARE]
+        SESSION_COOKIE_SAMESITE = "None"
+        SESSION_COOKIE_SECURE = True
+        CSRF_COOKIE_SAMESITE = "None"
+        CSRF_COOKIE_SECURE = True
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
@@ -236,7 +254,21 @@ elif IS_PRODUCTION:
 else:
     DEBUG = _env_bool("DEBUG", "true")
     SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "changeme-in-production")
-    ALLOWED_HOSTS = []
+    ALLOWED_HOSTS = [host.strip() for host in os.environ.get("ALLOWED_HOSTS", "").split(",") if host.strip()]
+    _csrf_origins = os.environ.get("CSRF_TRUSTED_ORIGINS", "")
+    if _csrf_origins:
+        CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_origins.split(",") if o.strip()]
+    if _env_bool("DJANGO_TRUST_PROXY_SSL"):
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+        USE_X_FORWARDED_HOST = True
+    if _env_bool("DJANGO_ALLOW_IFRAME"):
+        MIDDLEWARE = [m for m in MIDDLEWARE if m != "django.middleware.clickjacking.XFrameOptionsMiddleware"]
+    if _env_bool("DJANGO_IFRAME_COOKIES"):
+        MIDDLEWARE = ["config.preview_middleware.PartitionedIframeCookiesMiddleware", *MIDDLEWARE]
+        SESSION_COOKIE_SAMESITE = "None"
+        SESSION_COOKIE_SECURE = True
+        CSRF_COOKIE_SAMESITE = "None"
+        CSRF_COOKIE_SECURE = True
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",

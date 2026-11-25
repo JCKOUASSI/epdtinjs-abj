@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Accueil — SYGET-CPFAE{% endblock %}
+{% block title %}Accueil — SYGET-INJS{% endblock %}
 {% block nav_home %}active-link{% endblock %}
 
 {% block extra_css %}
@@ -30,8 +30,35 @@
       </p>
     </div>
     <div class="col-auto">
+      {% if perms.formations.add_formation %}
       <a href="{% url 'formations:create' %}" class="btn btn-primary px-4 py-2 rounded-3 fw-semibold">
         <i class="bi bi-plus-circle me-2"></i>Nouvelle formation
+      </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Bannière d'accès direct aux 7 livrables téléchargeables -->
+  <div class="alert border-0 shadow-sm rounded-4 p-3 px-4 mb-4 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3"
+       style="background: linear-gradient(135deg, #0a2540 0%, #0284c7 100%); color: #fff;">
+    <div class="d-flex align-items-center gap-3">
+      <span class="rounded-3 d-inline-flex align-items-center justify-content-center flex-shrink-0"
+            style="width:44px;height:44px;background:rgba(255,255,255,.18);font-size:1.35rem;">
+        <i class="bi bi-cloud-arrow-down-fill"></i>
+      </span>
+      <div>
+        <div class="fw-bold">Les 7 fichiers livrables SYGET-INJS sont prêts à télécharger</div>
+        <div class="small" style="color:#e0f2fe;">
+          Code source, Copie complète, Captures des modules, Export menus, Export séances, Exemples exportés &amp; Manuel de fonctionnement.
+        </div>
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 flex-shrink-0">
+      <a href="{% url 'livrables_index' %}" class="btn btn-light rounded-pill fw-bold px-3">
+        <i class="bi bi-folder2-open me-1 text-primary"></i>Ouvrir les 7 téléchargements
+      </a>
+      <a href="{% url 'livrable_download' 'tout-en-un' %}" target="_blank" rel="noopener" class="btn btn-outline-light rounded-pill fw-semibold px-3">
+        <i class="bi bi-download me-1"></i>Tout en 1 ZIP
       </a>
     </div>
   </div>
@@ -73,9 +100,11 @@
           <span class="fw-bold" style="color:#0f172a;">
             <i class="bi bi-mortarboard me-2 text-primary"></i>Formations récentes
           </span>
+          {% if perms.formations.view_formation %}
           <a href="{% url 'formations:list' %}" class="btn btn-sm btn-outline-primary rounded-pill px-3">
             Voir tout
           </a>
+          {% endif %}
         </div>
         <div class="card-body p-0">
           <div class="table-responsive">
@@ -113,10 +142,12 @@
                   <td colspan="6" class="text-center text-muted py-5">
                     <i class="bi bi-inbox fs-3 d-block mb-2 opacity-25"></i>
                     Aucune formation créée.
+                    {% if perms.formations.add_formation %}
                     <br>
                     <a href="{% url 'formations:create' %}" class="btn btn-primary btn-sm mt-3">
                       <i class="bi bi-plus me-1"></i>Créer la première
                     </a>
+                    {% endif %}
                   </td>
                 </tr>
                 {% endfor %}
@@ -137,6 +168,7 @@
         </div>
         <div class="card-body px-4 py-3">
           <div class="row g-2">
+            {% if perms.formations.add_formation %}
             <div class="col-6">
               <a href="{% url 'formations:create' %}" class="text-decoration-none">
                 <div class="rounded-3 p-3 h-100 d-flex align-items-center gap-2"
@@ -147,6 +179,8 @@
                 </div>
               </a>
             </div>
+            {% endif %}
+            {% if perms.auditeurs.add_auditeur %}
             <div class="col-6">
               <a href="{% url 'auditeurs:import' %}" class="text-decoration-none">
                 <div class="rounded-3 p-3 h-100 d-flex align-items-center gap-2"
@@ -157,6 +191,8 @@
                 </div>
               </a>
             </div>
+            {% endif %}
+            {% if perms.auditeurs.view_auditeur %}
             <div class="col-6">
               <a href="{% url 'auditeurs:list' %}" class="text-decoration-none">
                 <div class="rounded-3 p-3 h-100 d-flex align-items-center gap-2"
@@ -167,6 +203,8 @@
                 </div>
               </a>
             </div>
+            {% endif %}
+            {% if perms.formations.add_formateur %}
             <div class="col-6">
               <a href="{% url 'formations:formateurs_import_page' %}" class="text-decoration-none">
                 <div class="rounded-3 p-3 h-100 d-flex align-items-center gap-2"
@@ -177,6 +215,8 @@
                 </div>
               </a>
             </div>
+            {% endif %}
+            {% if perms.parametrage.view_parametregeneral %}
             <div class="col-6">
               <a href="{% url 'parametrage:index' %}" class="text-decoration-none">
                 <div class="rounded-3 p-3 h-100 d-flex align-items-center gap-2"
@@ -187,6 +227,8 @@
                 </div>
               </a>
             </div>
+            {% endif %}
+            {% if perms.seances.view_seance %}
             <div class="col-6">
               <a href="{% url 'seances:chevauchements' %}" class="text-decoration-none">
                 <div class="rounded-3 p-3 h-100 d-flex align-items-center gap-2"
@@ -197,6 +239,7 @@
                 </div>
               </a>
             </div>
+            {% endif %}
           </div>
         </div>
       </div>

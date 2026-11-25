@@ -28,7 +28,7 @@ class ExportSeancesService:
         format_export:
           - "cours" : onglet "Formations" uniquement
           - "seances" : onglet "Séances" uniquement (colonnes grade / groupe en fin de ligne)
-          - "formateurs" : onglet "Enseignants" (formateur / grade / groupe / date / module)
+          - "formateurs" : onglet "Formateurs" (formateur / grade / groupe / date / module)
         """
         seances = self._repo.list_by_groupe(groupe_id)
         return self._exporter_depuis_seances(
@@ -43,7 +43,7 @@ class ExportSeancesService:
         format_export:
           - "cours" : onglet "Formations" uniquement
           - "seances" : onglet "Séances" uniquement (colonnes grade / groupe en fin de ligne)
-          - "formateurs" : onglet "Enseignants" (formateur / grade / groupe / date / module)
+          - "formateurs" : onglet "Formateurs" (formateur / grade / groupe / date / module)
         """
         seances = self._repo.list_by_formation(formation_id)
         return self._exporter_depuis_seances(
@@ -299,7 +299,7 @@ class ExportSeancesService:
         if format_export == "formateurs":
             wb = openpyxl.Workbook()
             ws_formateurs = wb.active
-            ws_formateurs.title = "Enseignants"
+            ws_formateurs.title = "Formateurs"
             ws_formateurs.append(entetes_formateurs)
             for ligne in lignes_formateurs:
                 ws_formateurs.append(ligne)
