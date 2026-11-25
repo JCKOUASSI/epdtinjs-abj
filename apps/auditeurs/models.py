@@ -31,8 +31,8 @@ class Auditeur(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        verbose_name = "Étudiant"
-        verbose_name_plural = "Étudiants"
+        verbose_name = "Auditeur"
+        verbose_name_plural = "Auditeurs"
         ordering = ["nom", "prenom"]
 
     def __str__(self) -> str:
