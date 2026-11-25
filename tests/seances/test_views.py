@@ -375,8 +375,8 @@ class TestSeancesViews:
         resp = logged_client.get(f"{url}?format=formateurs")
         assert resp.status_code == 200
         wb = load_workbook(BytesIO(resp.content), data_only=True)
-        assert wb.sheetnames == ["Enseignants"]
-        ws = wb["Enseignants"]
+        assert wb.sheetnames == ["Formateurs"]
+        ws = wb["Formateurs"]
         assert ws.cell(2, 2).value == "DUPONT"
         assert ws.cell(2, 9).value == "GRP-HTTP"
         d = ws.cell(2, 10).value
@@ -408,8 +408,8 @@ class TestSeancesViews:
         resp = logged_client.get(f"{url}?format=formateurs")
         assert resp.status_code == 200
         wb = load_workbook(BytesIO(resp.content), data_only=True)
-        assert wb.sheetnames == ["Enseignants"]
-        ws = wb["Enseignants"]
+        assert wb.sheetnames == ["Formateurs"]
+        ws = wb["Formateurs"]
         assert ws.cell(2, 2).value == "FORMATEUR HTTP"
         assert ws.cell(2, 7).value in (None, "")
         assert ws.cell(2, 8).value in (None, "")

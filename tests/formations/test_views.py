@@ -75,8 +75,8 @@ class TestFormationsViews:
         assert resp.status_code == 200
         assert "spreadsheetml" in resp["Content-Type"]
         wb = load_workbook(BytesIO(resp.content), data_only=True)
-        assert wb.sheetnames == ["Étudiants"]
-        ws = wb["Étudiants"]
+        assert wb.sheetnames == ["Auditeurs"]
+        ws = wb["Auditeurs"]
         assert ws.cell(1, 1).value == "Export auditeurs"
         assert ws.cell(3, 1).value == "N° d'inscription"
         assert ws.cell(4, 1).value == auditeur.matricule
@@ -94,7 +94,7 @@ class TestFormationsViews:
         resp = logged_client.get(reverse("formations:export_auditeurs", kwargs={"pk": formation.pk}))
         assert resp.status_code == 200
         wb = load_workbook(BytesIO(resp.content), data_only=True)
-        ws = wb["Étudiants"]
+        ws = wb["Auditeurs"]
         assert ws.cell(4, 14).value == "Groupe 10"
 
     def test_export_auditeurs_sans_groupes_retourne_400(self, logged_client, formation):

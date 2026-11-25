@@ -923,7 +923,7 @@ def _exporter_auditeurs_xlsx(
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Étudiants"
+    ws.title = "Auditeurs"
 
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=nb_cols)
     cell_titre = ws.cell(row=1, column=1, value="Export auditeurs")

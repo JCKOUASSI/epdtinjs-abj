@@ -288,12 +288,12 @@
     {% endif %}
     {% if perms.auditeurs.view_auditeur %}
     <a class="side-link {% block nav_auditeurs %}{% endblock %}" href="{% url 'auditeurs:list' %}">
-      <i class="bi bi-people"></i>Étudiants
+      <i class="bi bi-people"></i>Auditeurs
     </a>
     {% endif %}
     {% if perms.formations.view_formateur %}
     <a class="side-link {% block nav_formateurs %}{% endblock %}" href="{% url 'formations:formateurs_list' %}">
-      <i class="bi bi-person-badge"></i>Enseignants
+      <i class="bi bi-person-badge"></i>Formateurs
     </a>
     {% endif %}
     {% if perms.parametrage.view_parametregeneral %}
@@ -304,6 +304,11 @@
     {% if perms.formations.view_formation %}
     <a class="side-link {% block nav_simulation %}{% endblock %}" href="{% url 'simulation:index' %}">
       <i class="bi bi-calculator"></i>Simulation
+    </a>
+    {% endif %}
+    {% if user.is_staff %}
+    <a class="side-link" href="{% url 'admin:index' %}">
+      <i class="bi bi-shield-lock"></i>Administration
     </a>
     {% endif %}
 
@@ -372,12 +377,14 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-<script src="https://npmcdn.to/flatpickr/dist/l10n/fr.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/flatpickr/dist/l10n/fr.js"></script>
 <script>
-  flatpickr.localize(flatpickr.l10ns.fr);
+  if (window.flatpickr && flatpickr.l10ns && flatpickr.l10ns.fr) {
+    flatpickr.localize(flatpickr.l10ns.fr);
+  }
   document.querySelectorAll('input[type="date"]').forEach(el => {
     if (el.closest(".modal")) return;
-    flatpickr(el, { dateFormat: "Y-m-d", allowInput: true });
+    if (window.flatpickr) flatpickr(el, { dateFormat: "Y-m-d", allowInput: true });
   });
 
   const confirmModalEl = document.getElementById("globalConfirmModal");

@@ -102,7 +102,7 @@
           </li>
           <li>
             <a class="dropdown-item" href="{% url 'seances:formation_export_zip' formation.pk %}?format=formateurs">
-              <i class="bi bi-file-earmark-zip me-2"></i>Un fichier par groupe — Enseignants (ZIP)
+              <i class="bi bi-file-earmark-zip me-2"></i>Un fichier par groupe — Formateurs (ZIP)
             </a>
           </li>
           <li><hr class="dropdown-divider"></li>
@@ -118,13 +118,13 @@
           </li>
           <li>
             <a class="dropdown-item" href="{% url 'seances:formation_export' formation.pk %}?format=formateurs">
-              <i class="bi bi-person-badge me-2"></i>Fichier unique — Enseignants (module)
+              <i class="bi bi-person-badge me-2"></i>Fichier unique — Formateurs (module)
             </a>
           </li>
           <li><hr class="dropdown-divider"></li>
           <li>
             <a class="dropdown-item" href="{% url 'formations:export_auditeurs' formation.pk %}">
-              <i class="bi bi-people me-2"></i>Étudiants (Excel)
+              <i class="bi bi-people me-2"></i>Auditeurs (Excel)
             </a>
           </li>
           {% endif %}
@@ -191,7 +191,7 @@
     <div class="card-body py-2 px-3">
       <form method="get" class="d-flex align-items-center gap-2 flex-wrap">
         <span class="small fw-semibold text-muted text-nowrap">
-          <i class="bi bi-funnel me-1"></i>Étudiants disponibles dans les modales :
+          <i class="bi bi-funnel me-1"></i>Auditeurs disponibles dans les modales :
         </span>
         <select name="source_formation" class="form-select form-select-sm" style="max-width: 420px;">
           <option value="">— Inscrits de cette formation —</option>
@@ -360,7 +360,7 @@
               </li>
               <li>
                 <a class="dropdown-item" href="{% url 'seances:export' groupe.pk %}?format=formateurs">
-                  <i class="bi bi-person-badge me-2"></i>Excel — Enseignants
+                  <i class="bi bi-person-badge me-2"></i>Excel — Formateurs
                 </a>
               </li>
             </ul>
@@ -369,7 +369,7 @@
           {% if perms.groupes.view_groupe %}
           <a href="{% url 'groupes:export_auditeurs' groupe.pk %}" class="btn btn-sm btn-outline-success"
              title="Exporter les auditeurs de ce groupe (Excel)">
-            <i class="bi bi-file-earmark-excel"></i> Étudiants
+            <i class="bi bi-file-earmark-excel"></i> Auditeurs
           </a>
           {% endif %}
           {% if perms.groupes.delete_groupe %}

@@ -31,7 +31,7 @@ class TestExportAuditeursGroupe:
         assert "spreadsheetml" in resp["Content-Type"]
         assert "attachment" in resp["Content-Disposition"].lower()
         wb = load_workbook(BytesIO(resp.content), data_only=True)
-        ws = wb["Étudiants"]
+        ws = wb["Auditeurs"]
         assert ws.cell(1, 1).value == "Export auditeurs"
         assert ws.cell(3, 1).value == "N° d'inscription"
         assert ws.cell(4, 1).value == auditeur.matricule
@@ -43,7 +43,7 @@ class TestExportAuditeursGroupe:
         resp = logged_client.get(reverse("groupes:export_auditeurs", kwargs={"groupe_pk": g.pk}))
         assert resp.status_code == 200
         wb = load_workbook(BytesIO(resp.content), data_only=True)
-        ws = wb["Étudiants"]
+        ws = wb["Auditeurs"]
         assert ws.max_row == 3
 
     def test_export_groupe_inexistant_404(self, logged_client):
@@ -65,6 +65,6 @@ class TestExportAuditeursGroupe:
         GroupeAuditeur.objects.create(groupe=g2, auditeur=autre)
         resp = logged_client.get(reverse("groupes:export_auditeurs", kwargs={"groupe_pk": g1.pk}))
         wb = load_workbook(BytesIO(resp.content), data_only=True)
-        ws = wb["Étudiants"]
+        ws = wb["Auditeurs"]
         assert ws.max_row == 4
         assert ws.cell(4, 1).value == auditeur.matricule

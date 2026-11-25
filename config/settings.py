@@ -154,6 +154,19 @@ if USE_SQLITE:
     ALLOWED_HOSTS = [
         host.strip() for host in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if host.strip()
     ]
+    _csrf_origins = os.environ.get("CSRF_TRUSTED_ORIGINS", "")
+    if _csrf_origins:
+        CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_origins.split(",") if o.strip()]
+    if _env_bool("DJANGO_TRUST_PROXY_SSL"):
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    if _env_bool("DJANGO_ALLOW_IFRAME"):
+        MIDDLEWARE = [m for m in MIDDLEWARE if m != "django.middleware.clickjacking.XFrameOptionsMiddleware"]
+    if _env_bool("DJANGO_IFRAME_COOKIES"):
+        MIDDLEWARE = ["config.preview_middleware.PartitionedIframeCookiesMiddleware", *MIDDLEWARE]
+        SESSION_COOKIE_SAMESITE = "None"
+        SESSION_COOKIE_SECURE = True
+        CSRF_COOKIE_SAMESITE = "None"
+        CSRF_COOKIE_SECURE = True
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
