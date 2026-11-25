@@ -1,0 +1,88 @@
+name: Docker Hub (main)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (ex: 1.1.44). Vide => auto via run_number"
+        required: false
+        type: string
+      app_tag:
+        description: "Tag image app (override total). Vide => calculé"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-hub-main-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-push:
+    name: Build & push production (linux/amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Vérifier le Dockerfile
+        run: |
+          test -f "${DOCKERFILE_PATH:-Dockerfile}" || (echo "::error::${DOCKERFILE_PATH:-Dockerfile} introuvable" && exit 1)
+        env:
+          DOCKERFILE_PATH: ${{ vars.DOCKERFILE_PATH }}
+
+      - name: Login Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Résoudre le nom d'image
+        id: image
+        run: |
+          IMAGE="${DOCKER_APP_IMAGE:-${DOCKERHUB_USERNAME}/epdt-cpfae}"
+          echo "name=${IMAGE}" >> "$GITHUB_OUTPUT"
+        env:
+          DOCKER_APP_IMAGE: ${{ vars.DOCKER_APP_IMAGE }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+
+      - name: Tags
+        id: cfg
+        run: |
+          PREFIX="${DOCKER_MAIN_VERSION_PREFIX:-${DOCKER_VERSION_PREFIX:-1.1}}"
+          AUTO="v${PREFIX}.${GITHUB_RUN_NUMBER}-amd64"
+          REQ_VERSION="${{ inputs.version }}"
+          if [ -n "${REQ_VERSION}" ]; then
+            AUTO="v${REQ_VERSION}-amd64"
+          fi
+
+          TAG="${{ inputs.app_tag }}"
+          if [ -z "${TAG}" ]; then TAG="${DOCKER_APP_TAG:-$AUTO}"; fi
+          echo "app_ref=${APP_IMAGE}:${TAG}" >> "$GITHUB_OUTPUT"
+          echo "app_main_ref=${APP_IMAGE}:main-${TAG}" >> "$GITHUB_OUTPUT"
+        env:
+          APP_IMAGE: ${{ steps.image.outputs.name }}
+          DOCKER_MAIN_VERSION_PREFIX: ${{ vars.DOCKER_MAIN_VERSION_PREFIX }}
+          DOCKER_VERSION_PREFIX: ${{ vars.DOCKER_VERSION_PREFIX }}
+          DOCKER_APP_TAG: ${{ vars.DOCKER_APP_TAG }}
+
+      - name: Build & push app
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ vars.DOCKER_CONTEXT != '' && vars.DOCKER_CONTEXT || '.' }}
+          file: ${{ vars.DOCKERFILE_PATH != '' && vars.DOCKERFILE_PATH || './Dockerfile' }}
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.cfg.outputs.app_ref }}
+            ${{ steps.cfg.outputs.app_main_ref }}
+            ${{ steps.image.outputs.name }}:main-latest-amd64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,0 +1,128 @@
+Watching for file changes with StatReloader
+[25/Nov/2026 02:31:34] "GET /formations/ HTTP/1.1" 200 19509
+[25/Nov/2026 02:31:34] "HEAD / HTTP/1.1" 302 0
+[25/Nov/2026 02:31:48] "GET /auditeurs/ HTTP/1.1" 200 16728
+[25/Nov/2026 02:32:07] "GET /accueil/ HTTP/1.1" 200 28659
+[25/Nov/2026 02:32:11] "GET /formations/ HTTP/1.1" 200 19509
+[25/Nov/2026 02:32:13] "GET /auditeurs/ HTTP/1.1" 200 16728
+[25/Nov/2026 02:32:14] "GET /formations/formateurs/ HTTP/1.1" 200 16601
+[25/Nov/2026 02:32:17] "GET /parametrage/ HTTP/1.1" 200 59656
+[25/Nov/2026 02:33:24] "GET /auditeurs/ HTTP/1.1" 200 16728
+[25/Nov/2026 02:33:28] "GET /parametrage/ HTTP/1.1" 200 59656
+[25/Nov/2026 02:33:30] "GET /accueil/ HTTP/1.1" 200 28659
+[25/Nov/2026 02:33:32] "GET /formations/ HTTP/1.1" 200 19509
+[25/Nov/2026 02:33:33] "GET /auditeurs/ HTTP/1.1" 200 16728
+[25/Nov/2026 02:33:36] "GET /formations/formateurs/ HTTP/1.1" 200 16601
+[25/Nov/2026 02:33:38] "GET /parametrage/ HTTP/1.1" 200 59656
+[25/Nov/2026 02:33:40] "GET /simulation/ HTTP/1.1" 200 40329
+[25/Nov/2026 02:35:58] "GET /simulation/ HTTP/1.1" 200 40329
+[25/Nov/2026 02:36:01] "GET /simulation/ HTTP/1.1" 200 40329
+[25/Nov/2026 02:36:53] "GET /auditeurs/ HTTP/1.1" 200 16728
+[25/Nov/2026 02:36:55] "GET /auditeurs/ HTTP/1.1" 200 16728
+[25/Nov/2026 02:37:02] "GET /simulation/ HTTP/1.1" 200 40329
+[25/Nov/2026 02:37:04] "GET /accueil/ HTTP/1.1" 200 28659
+[25/Nov/2026 02:37:06] "GET /formations/ HTTP/1.1" 200 19509
+[25/Nov/2026 02:37:07] "GET /auditeurs/ HTTP/1.1" 200 16728
+[25/Nov/2026 02:37:09] "GET /formations/formateurs/ HTTP/1.1" 200 16601
+[25/Nov/2026 02:37:11] "GET /parametrage/ HTTP/1.1" 200 59656
+[25/Nov/2026 02:44:26] "GET /auditeurs/ HTTP/1.1" 200 16730
+[25/Nov/2026 02:45:16] "GET /parametrage/ HTTP/1.1" 200 59658
+[25/Nov/2026 02:45:22] "GET /auditeurs/ HTTP/1.1" 200 16732
+[25/Nov/2026 02:45:23] "GET /formations/formateurs/ HTTP/1.1" 200 16603
+[25/Nov/2026 02:45:34] "GET /auditeurs/ HTTP/1.1" 200 16732
+[25/Nov/2026 02:45:35] "GET /formations/formateurs/ HTTP/1.1" 200 16603
+[25/Nov/2026 02:46:57] "GET /formations/formateurs/ HTTP/1.1" 200 16603
+[25/Nov/2026 02:47:21] "GET /formations/formateurs/ HTTP/1.1" 200 16603
+[25/Nov/2026 02:47:27] "GET /formations/ HTTP/1.1" 200 19511
+[25/Nov/2026 02:47:29] "GET /formations/ HTTP/1.1" 200 19511
+[25/Nov/2026 02:47:33] "GET /formations/formateurs/ HTTP/1.1" 200 16603
+[25/Nov/2026 02:47:35] "GET /auditeurs/ HTTP/1.1" 200 16732
+[25/Nov/2026 02:47:41] "GET /formations/formateurs/ HTTP/1.1" 200 16603
+[25/Nov/2026 09:35:45] "GET /formations/ HTTP/1.1" 200 19511
+[25/Nov/2026 09:35:47] "GET /formations/ HTTP/1.1" 200 19511
+[25/Nov/2026 09:36:00] "GET /accueil/ HTTP/1.1" 200 28661
+[25/Nov/2026 10:15:13] "GET /accueil/ HTTP/1.1" 200 28661
+[25/Nov/2026 10:15:13,854] - Broken pipe from ('127.0.0.1', 58218)
+[25/Nov/2026 10:15:14] "GET /accueil/ HTTP/1.1" 200 28661
+[25/Nov/2026 10:17:51] "GET /parametrage/ HTTP/1.1" 200 59658
+/Users/jckouassi/epdtinjs-abj/apps/auditeurs/models.py changed, reloading.
+Performing system checks...
+
+System check identified no issues (0 silenced).
+November 25, 2026 - 02:31:33
+Django version 5.2.19, using settings 'config.settings'
+Starting development server at http://0.0.0.0:8000/
+Quit the server with CONTROL-C.
+
+WARNING: This is a development server. Do not use it in a production setting. Use a production WSGI or ASGI server instead.
+For more information on production servers see: https://docs.djangoproject.com/en/5.2/howto/deployment/
+Watching for file changes with StatReloader
+/Users/jckouassi/epdtinjs-abj/apps/formations/models.py changed, reloading.
+Performing system checks...
+
+System check identified no issues (0 silenced).
+Watching for file changes with StatReloader
+/Users/jckouassi/epdtinjs-abj/apps/formations/services.py changed, reloading.
+Performing system checks...
+
+System check identified no issues (0 silenced).
+Watching for file changes with StatReloader
+/Users/jckouassi/epdtinjs-abj/apps/seances/excel_export.py changed, reloading.
+Performing system checks...
+
+System check identified no issues (0 silenced).
+November 25, 2026 - 10:24:21
+Django version 5.2.19, using settings 'config.settings'
+Starting development server at http://0.0.0.0:8000/
+Quit the server with CONTROL-C.
+
+WARNING: This is a development server. Do not use it in a production setting. Use a production WSGI or ASGI server instead.
+For more information on production servers see: https://docs.djangoproject.com/en/5.2/howto/deployment/
+Watching for file changes with StatReloader
+/Users/jckouassi/epdtinjs-abj/apps/groupes/admin.py changed, reloading.
+Performing system checks...
+
+System check identified no issues (0 silenced).
+November 25, 2026 - 10:24:55
+Django version 5.2.19, using settings 'config.settings'
+Starting development server at http://0.0.0.0:8000/
+Quit the server with CONTROL-C.
+
+WARNING: This is a development server. Do not use it in a production setting. Use a production WSGI or ASGI server instead.
+For more information on production servers see: https://docs.djangoproject.com/en/5.2/howto/deployment/
+Watching for file changes with StatReloader
+/Users/jckouassi/epdtinjs-abj/config/views.py changed, reloading.
+Performing system checks...
+
+System check identified no issues (0 silenced).
+Watching for file changes with StatReloader
+[25/Nov/2026 10:25:43] "GET /accueil/ HTTP/1.1" 200 28661
+[25/Nov/2026 10:26:40] "GET /simulation/ HTTP/1.1" 200 40331
+[25/Nov/2026 10:26:51] "GET /parametrage/ HTTP/1.1" 200 59658
+[25/Nov/2026 10:26:56] "GET /formations/formateurs/ HTTP/1.1" 200 16605
+[25/Nov/2026 10:26:59] "GET /auditeurs/ HTTP/1.1" 200 16732
+[25/Nov/2026 10:27:02] "GET /formations/ HTTP/1.1" 200 19511
+[25/Nov/2026 10:27:06] "GET /accueil/ HTTP/1.1" 200 28661
+[25/Nov/2026 10:35:20] "GET /formations/formateurs/ HTTP/1.1" 200 16605
+[25/Nov/2026 10:42:31] "GET /accueil/ HTTP/1.1" 200 28661
+[25/Nov/2026 10:42:41] "GET /accueil/ HTTP/1.1" 200 28661
+[25/Nov/2026 10:42:58] "GET /formations/ HTTP/1.1" 200 19511
+[25/Nov/2026 10:43:03] "GET /auditeurs/ HTTP/1.1" 200 16732
+[25/Nov/2026 10:43:08] "GET /formations/formateurs/ HTTP/1.1" 200 16605
+[25/Nov/2026 10:43:54] "GET /parametrage/ HTTP/1.1" 200 59658
+[25/Nov/2026 10:44:15] "GET /formations/formateurs/ HTTP/1.1" 200 16605
+[25/Nov/2026 10:44:17] "GET /auditeurs/ HTTP/1.1" 200 16732
+[25/Nov/2026 10:44:21] "GET /formations/ HTTP/1.1" 200 19511
+[25/Nov/2026 10:44:23] "GET /accueil/ HTTP/1.1" 200 28661
+/Users/jckouassi/epdtinjs-abj/config/views.py changed, reloading.
+Performing system checks...
+
+System check identified no issues (0 silenced).
+November 25, 2026 - 10:25:14
+Django version 5.2.19, using settings 'config.settings'
+Starting development server at http://0.0.0.0:8000/
+Quit the server with CONTROL-C.
+
+WARNING: This is a development server. Do not use it in a production setting. Use a production WSGI or ASGI server instead.
+For more information on production servers see: https://docs.djangoproject.com/en/5.2/howto/deployment/
+Watching for file changes with StatReloader

@@ -1,0 +1,434 @@
+Watching for file changes with StatReloader
+[25/Nov/2026 01:40:43] "HEAD / HTTP/1.1" 302 0
+[25/Nov/2026 01:41:09] "GET /admin/ HTTP/1.1" 302 0
+[25/Nov/2026 01:41:09] "GET /admin/login/?next=/admin/ HTTP/1.1" 200 12200
+[25/Nov/2026 01:41:09] "GET /static/unfold/fonts/inter/styles.css HTTP/1.1" 200 608
+[25/Nov/2026 01:41:09] "GET /static/unfold/fonts/material-symbols/styles.css HTTP/1.1" 200 164
+[25/Nov/2026 01:41:09] "GET /static/unfold/js/htmx/htmx.js HTTP/1.1" 200 50918
+[25/Nov/2026 01:41:09] "GET /static/unfold/js/app.js HTTP/1.1" 200 36867
+[25/Nov/2026 01:41:09] "GET /static/unfold/js/chart/chart.js HTTP/1.1" 200 200633
+[25/Nov/2026 01:41:09] "GET /static/unfold/css/styles.css HTTP/1.1" 200 362070
+[25/Nov/2026 01:41:10] "GET /static/unfold/js/alpine/alpine.persist.js HTTP/1.1" 200 837
+[25/Nov/2026 01:41:10] "GET /static/unfold/js/alpine/alpine.anchor.js HTTP/1.1" 200 15524
+[25/Nov/2026 01:41:10] "GET /static/unfold/js/alpine/alpine.resize.js HTTP/1.1" 200 703
+[25/Nov/2026 01:41:10] "GET /static/unfold/js/alpine/alpine.focus.js HTTP/1.1" 200 26051
+[25/Nov/2026 01:41:10] "GET /static/unfold/js/alpine/alpine.sort.js HTTP/1.1" 200 38101
+[25/Nov/2026 01:41:10] "GET /static/unfold/js/alpine/alpine.js HTTP/1.1" 200 47465
+[25/Nov/2026 01:41:10] "GET /static/unfold/fonts/inter/Inter-SemiBold.woff2 HTTP/1.1" 200 114812
+[25/Nov/2026 01:41:10] "GET /static/unfold/fonts/inter/Inter-Medium.woff2 HTTP/1.1" 200 114348
+[25/Nov/2026 01:41:10] "GET /static/unfold/fonts/material-symbols/Material-Symbols-Outlined.woff2 HTTP/1.1" 200 291696
+[25/Nov/2026 01:41:10] "GET /static/unfold/fonts/inter/Inter-Regular.woff2 HTTP/1.1" 200 111268
+[25/Nov/2026 01:41:13] "GET / HTTP/1.1" 302 0
+[25/Nov/2026 01:41:13] "GET /login/ HTTP/1.1" 200 7943
+[25/Nov/2026 01:41:28] "POST /login/ HTTP/1.1" 200 8196
+[25/Nov/2026 01:43:15] "POST /login/ HTTP/1.1" 200 8196
+[25/Nov/2026 01:43:38] "POST /login/ HTTP/1.1" 302 0
+[25/Nov/2026 01:43:38] "GET /accueil/ HTTP/1.1" 200 28511
+[25/Nov/2026 01:43:44] "GET /formations/ HTTP/1.1" 200 19361
+[25/Nov/2026 01:43:46] "GET /auditeurs/ HTTP/1.1" 200 16580
+[25/Nov/2026 01:43:48] "GET /formations/formateurs/ HTTP/1.1" 200 16453
+[25/Nov/2026 01:43:49] "GET /parametrage/ HTTP/1.1" 200 59508
+[25/Nov/2026 01:43:51] "GET /simulation/ HTTP/1.1" 200 40181
+[25/Nov/2026 01:44:15] "GET /simulation/ HTTP/1.1" 302 0
+[25/Nov/2026 01:44:15] "GET /login/?next=/simulation/ HTTP/1.1" 200 7943
+Not Found: /favicon.ico
+[25/Nov/2026 01:44:17] "GET /favicon.ico HTTP/1.1" 404 4709
+[25/Nov/2026 01:44:18] "POST /login/?next=/simulation/ HTTP/1.1" 302 0
+[25/Nov/2026 01:44:18] "GET /simulation/ HTTP/1.1" 200 40181
+[25/Nov/2026 01:44:19] "GET /static/favicon.svg HTTP/1.1" 200 248
+[25/Nov/2026 01:44:39] "GET /formations/ HTTP/1.1" 200 19361
+[25/Nov/2026 01:44:42] "GET /auditeurs/ HTTP/1.1" 200 16580
+[25/Nov/2026 01:44:42] "GET /formations/formateurs/ HTTP/1.1" 200 16453
+[25/Nov/2026 01:44:43] "GET /simulation/ HTTP/1.1" 200 40181
+[25/Nov/2026 01:44:44] "GET /parametrage/ HTTP/1.1" 200 59508
+[25/Nov/2026 01:45:00] "GET /accueil/ HTTP/1.1" 200 28511
+[25/Nov/2026 01:45:05] "GET /formations/ HTTP/1.1" 200 19361
+[25/Nov/2026 01:45:06] "GET /auditeurs/ HTTP/1.1" 200 16580
+[25/Nov/2026 01:45:07] "GET /formations/formateurs/ HTTP/1.1" 200 16453
+[25/Nov/2026 01:45:10] "GET /accueil/ HTTP/1.1" 200 28511
+[25/Nov/2026 01:45:10] "GET /formations/ HTTP/1.1" 200 19361
+[25/Nov/2026 01:45:11] "GET /auditeurs/ HTTP/1.1" 200 16580
+[25/Nov/2026 01:45:12] "GET /formations/formateurs/ HTTP/1.1" 200 16453
+[25/Nov/2026 01:45:13] "GET /parametrage/ HTTP/1.1" 200 59508
+[25/Nov/2026 01:49:44] "GET /simulation/ HTTP/1.1" 200 40181
+[25/Nov/2026 01:50:00] "GET /parametrage/ HTTP/1.1" 200 59508
+[25/Nov/2026 01:50:02] "GET /formations/formateurs/ HTTP/1.1" 200 16453
+[25/Nov/2026 01:50:10] "GET /auditeurs/ HTTP/1.1" 200 16580
+[25/Nov/2026 01:50:18] "GET /formations/ HTTP/1.1" 200 19361
+[25/Nov/2026 01:50:23] "GET /accueil/ HTTP/1.1" 200 28511
+[25/Nov/2026 01:50:27] "GET /formations/formateurs/ HTTP/1.1" 200 16453
+[25/Nov/2026 01:50:28] "GET /parametrage/ HTTP/1.1" 200 59508
+[25/Nov/2026 01:50:29] "GET /formations/ HTTP/1.1" 200 19361
+[25/Nov/2026 01:52:01] "GET /formations/ HTTP/1.1" 200 19361
+[25/Nov/2026 01:52:30] "GET /parametrage/ HTTP/1.1" 200 59508
+Exception in thread cursor-agent-logger:
+Traceback (most recent call last):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075, in _bootstrap_inner
+    self.run()
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012, in run
+    self._target(*self._args, **self._kwargs)
+  File "/Users/jckouassi/epdtcpfae-main/config/cursor_agent_logger.py", line 88, in _tail_transcripts
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1047, in write_text
+    with self.open(mode='w', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/logs/.cursor-agent-actions.state.json'
+[25/Nov/2026 01:59:56] "HEAD / HTTP/1.1" 302 0
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/base.py", line 244, in _get_session
+AttributeError: 'SessionStore' object has no attribute '_session_cache'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 279, in ensure_connection
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 256, in connect
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 206, in get_new_connection
+sqlite3.OperationalError: unable to open database file
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/base.py", line 197, in _get_response
+  File "/Users/jckouassi/epdtcpfae-main/config/urls.py", line 14, in root_redirect
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/functional.py", line 251, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/functional.py", line 404, in _setup
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/auth/middleware.py", line 40, in <lambda>
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/auth/middleware.py", line 20, in get_user
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/auth/__init__.py", line 304, in get_user
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/auth/__init__.py", line 95, in _get_user_session_key
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/base.py", line 55, in __getitem__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/base.py", line 249, in _get_session
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/db.py", line 55, in load
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/db.py", line 34, in _get_session_from_db
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 631, in get
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 368, in __len__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 1954, in _fetch_all
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 93, in __iter__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1621, in execute_sql
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 320, in cursor
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 296, in _cursor
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 278, in ensure_connection
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 279, in ensure_connection
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 256, in connect
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 206, in get_new_connection
+django.db.utils.OperationalError: unable to open database file
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/wsgiref/handlers.py", line 137, in run
+    self.result = application(self.environ, self.start_response)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/staticfiles/handlers.py", line 80, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/wsgi.py", line 124, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/base.py", line 140, in get_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+[25/Nov/2026 02:00:09] "GET / HTTP/1.1" 500 59
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/base.py", line 244, in _get_session
+AttributeError: 'SessionStore' object has no attribute '_session_cache'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 279, in ensure_connection
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 256, in connect
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 206, in get_new_connection
+sqlite3.OperationalError: unable to open database file
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/base.py", line 197, in _get_response
+  File "/Users/jckouassi/epdtcpfae-main/config/urls.py", line 14, in root_redirect
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/functional.py", line 251, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/functional.py", line 404, in _setup
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/auth/middleware.py", line 40, in <lambda>
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/auth/middleware.py", line 20, in get_user
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/auth/__init__.py", line 304, in get_user
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/auth/__init__.py", line 95, in _get_user_session_key
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/base.py", line 55, in __getitem__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/base.py", line 249, in _get_session
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/db.py", line 55, in load
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/sessions/backends/db.py", line 34, in _get_session_from_db
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/manager.py", line 87, in manager_method
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 631, in get
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 368, in __len__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 1954, in _fetch_all
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/query.py", line 93, in __iter__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/models/sql/compiler.py", line 1621, in execute_sql
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 320, in cursor
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 296, in _cursor
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 278, in ensure_connection
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/utils.py", line 91, in __exit__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 279, in ensure_connection
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/base/base.py", line 256, in connect
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/asyncio.py", line 26, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/db/backends/sqlite3/base.py", line 206, in get_new_connection
+django.db.utils.OperationalError: unable to open database file
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 55, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/utils/deprecation.py", line 120, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/wsgiref/handlers.py", line 137, in run
+    self.result = application(self.environ, self.start_response)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/contrib/staticfiles/handlers.py", line 80, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/wsgi.py", line 124, in __call__
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/base.py", line 140, in get_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 57, in inner
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 141, in response_for_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/core/handlers/exception.py", line 182, in handle_uncaught_exception
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 69, in technical_500_response
+  File "/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/debug.py", line 426, in get_traceback_html
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_2/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/jckouassi/epdtcpfae-main/.venv/lib/python3.12/site-packages/django/views/templates/technical_500.html'
+[25/Nov/2026 02:00:49] "GET / HTTP/1.1" 500 59
+Performing system checks...
+
+System check identified no issues (0 silenced).
+November 25, 2026 - 01:40:41
+Django version 5.2.19, using settings 'config.settings'
+Starting development server at http://0.0.0.0:8000/
+Quit the server with CONTROL-C.
+
+WARNING: This is a development server. Do not use it in a production setting. Use a production WSGI or ASGI server instead.
+For more information on production servers see: https://docs.djangoproject.com/en/5.2/howto/deployment/

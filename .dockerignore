@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.sqlite3
+*.log
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.cursor/
+.tmp/
+logs/
+staticfiles/
+node_modules/
