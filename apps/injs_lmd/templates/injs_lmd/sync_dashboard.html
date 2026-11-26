@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Synchronisation Présences QR — SYGET-INJS{% endblock %}
+{% block topbar_title %}Synchronisation Emplois du Temps ↔ Présences QR{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4">
+  {% if messages %}
+  <div class="mb-3">
+    {% for message in messages %}
+    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show rounded-3">
+      {{ message }}<button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+    <div>
+      <h1 class="fw-bold mb-1" style="font-size:1.7rem;">
+        <i class="bi bi-qr-code-scan me-2 text-primary"></i>Synchronisation Présences QR &amp; Registre UUID
+      </h1>
+      <p class="text-muted mb-0">
+        Traçabilité des séances publiées, protection des séances pointées et file d'événements Outbox idempotente.
+      </p>
+    </div>
+    <div class="d-flex gap-2">
+      {% if perms.seances.change_seance %}
+      <form method="post" action="{% url 'injs_lmd:relancer_outbox_ui' %}" class="m-0">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary rounded-pill px-3">
+          <i class="bi bi-send-check me-1"></i>Relancer la livraison Outbox
+        </button>
+      </form>
+      {% endif %}
+      <a href="/api/interop/evenements/" target="_blank" class="btn btn-outline-primary rounded-pill px-3">
+        <i class="bi bi-braces me-1"></i>Flux JSON /api/interop/evenements/
+      </a>
+    </div>
+  </div>
+
+  <div class="row row-cols-2 row-cols-md-6 g-3 mb-4">
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Publiées actives</div><div class="fs-4 fw-bold text-success">{{ nb_publiees }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Pointées / Verrouillées</div><div class="fs-4 fw-bold text-danger">{{ nb_verrouillees }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Annulées tracées</div><div class="fs-4 fw-bold text-warning">{{ nb_annulees }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Outbox En attente</div><div class="fs-4 fw-bold text-primary">{{ nb_pending }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Outbox Livrées</div><div class="fs-4 fw-bold text-success">{{ nb_delivered }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Outbox En échec</div><div class="fs-4 fw-bold text-danger">{{ nb_failed }}</div></div></div>
+  </div>
+
+  <div class="card shadow-sm mb-4">
+    <div class="card-header py-3 px-4 fw-semibold bg-light">Registre permanent des séances (`seance_uuid`)</div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th class="px-3">UUID permanent</th>
+            <th>Formation / Groupe</th>
+            <th>Module</th>
+            <th>Date &amp; Horaire</th>
+            <th>Statut publication</th>
+            <th>État pointage QR</th>
+            <th>Version</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in registres %}
+          <tr>
+            <td class="px-3 font-monospace small">{{ r.seance_uuid }}</td>
+            <td class="small fw-semibold">{{ r.formation.intitule }} — {{ r.groupe_principal.nom|default:"—" }}</td>
+            <td class="small">{{ r.module.titre|default:"—" }}</td>
+            <td class="small">{{ r.snapshot_date|date:"d/m/Y" }} {{ r.snapshot_heure_debut|time:"H:i" }}–{{ r.snapshot_heure_fin|time:"H:i" }}</td>
+            <td><span class="badge bg-primary">{{ r.statut }}</span></td>
+            <td>
+              {% if r.est_verrouillee_par_pointage %}
+              <span class="badge bg-danger"><i class="bi bi-lock-fill me-1"></i>{{ r.etat_pointage }} ({{ r.nb_pointages_signales }})</span>
+              {% else %}
+              <span class="badge bg-light text-dark border">{{ r.etat_pointage }}</span>
+              {% endif %}
+            </td>
+            <td>v{{ r.version }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="7" class="text-center text-muted py-3">Aucune séance dans le registre de publication.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card shadow-sm">
+    <div class="card-header py-3 px-4 fw-semibold bg-light">Journal des événements Outbox (`SyncOutboxEvent`)</div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th class="px-3">#</th>
+            <th>Événement</th>
+            <th>Clé d'idempotence</th>
+            <th>Livraison</th>
+            <th>Tentatives</th>
+            <th>Horodatage</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in evenements %}
+          <tr>
+            <td class="px-3">{{ e.pk }}</td>
+            <td><span class="badge bg-dark">{{ e.event_type }}</span></td>
+            <td class="font-monospace small">{{ e.idempotency_key }}</td>
+            <td>
+              {% if e.statut_livraison == "DELIVERED" %}
+              <span class="badge bg-success">DELIVERED</span>
+              {% elif e.statut_livraison == "FAILED" %}
+              <span class="badge bg-danger" title="{{ e.derniere_erreur }}">FAILED</span>
+              {% else %}
+              <span class="badge bg-warning text-dark">PENDING</span>
+              {% endif %}
+            </td>
+            <td>{{ e.tentatives }}</td>
+            <td class="small">{{ e.created_at|date:"d/m/Y H:i:s" }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="6" class="text-center text-muted py-3">Aucun événement émis pour le moment.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

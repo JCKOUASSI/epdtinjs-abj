@@ -288,6 +288,28 @@ class FormationDetailView(RoleProtectedMixin, View):
         context["est_rup"] = utilisateur_est_rup(request.user)
         context["perimetre_partiel"] = not utilisateur_voit_formation_entierement(request.user, formation)
         context["modules_up_rup"] = list(modules_up_formation_pour_utilisateur(request.user, pk))
+
+        from apps.injs_lmd.models import (
+            AnneeAcademiqueRef,
+            FiliereRef,
+            FormationProfilLMD,
+            MaquetteLMDRef,
+            NiveauRef,
+            ParcoursRef,
+            SemestreRef,
+        )
+
+        context["profil_lmd"] = FormationProfilLMD.objects.filter(formation=formation).select_related(
+            "annee_academique", "filiere", "parcours", "niveau", "maquette"
+        ).first()
+        context["injs_annees"] = AnneeAcademiqueRef.objects.filter(actif=True)
+        context["injs_filieres"] = FiliereRef.objects.filter(actif=True).order_by("rang")
+        context["injs_parcours"] = ParcoursRef.objects.filter(actif=True).order_by("nature_cursus", "code")
+        context["injs_niveaux"] = NiveauRef.objects.filter(actif=True).order_by("ordre")
+        context["injs_maquettes"] = MaquetteLMDRef.objects.select_related("filiere", "niveau").order_by(
+            "filiere__rang", "niveau__ordre"
+        )
+        context["injs_semestres"] = SemestreRef.objects.filter(actif=True).order_by("numero")
         return render(
             request,
             self.template_name,

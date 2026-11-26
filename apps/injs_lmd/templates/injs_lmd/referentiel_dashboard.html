@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}Référentiels INJS-LMD & Géofence — SYGET-INJS{% endblock %}
+{% block nav_parametrage %}active-link{% endblock %}
+{% block topbar_title %}Référentiels académiques INJS-LMD & Géofencing Salles{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4">
+  {% if messages %}
+  <div class="mb-3">
+    {% for message in messages %}
+    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show rounded-3">
+      {{ message }}<button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-4">
+    <div>
+      <h1 class="fw-bold mb-1" style="font-size:1.7rem;color:#0f172a;">
+        <i class="bi bi-mortarboard-fill me-2 text-primary"></i>Référentiels académiques INJS-LMD
+      </h1>
+      <p class="text-muted mb-0">
+        Filières officielles F01–F08, Niveaux L1–M2, Semestres S1–S10, Maquettes, UE, ECUE et Géofencing GPS pour Présences QR.
+      </p>
+    </div>
+    <div class="d-flex gap-2">
+      {% if perms.parametrage.change_parametregeneral %}
+      <form method="post" action="{% url 'injs_lmd:importer_referentiel' %}" class="m-0">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary rounded-pill px-3">
+          <i class="bi bi-arrow-repeat me-1"></i>Synchroniser le référentiel officiel INJS
+        </button>
+      </form>
+      {% endif %}
+      <a href="{% url 'injs_lmd:sync_dashboard' %}" class="btn btn-outline-primary rounded-pill px-3">
+        <i class="bi bi-qr-code-scan me-1"></i>Sync Présences QR
+      </a>
+      <a href="{% url 'parametrage:index' %}" class="btn btn-outline-secondary rounded-pill px-3">
+        ← Paramétrage SYGET
+      </a>
+    </div>
+  </div>
+
+  <!-- Compteurs officiels -->
+  <div class="row row-cols-2 row-cols-md-5 g-3 mb-4">
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="text-muted small">Filières INJS</div><div class="fs-4 fw-bold text-primary">{{ nb_filieres }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="text-muted small">Niveaux / Semestres</div><div class="fs-4 fw-bold text-primary">{{ nb_niveaux }} / {{ nb_semestres }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="text-muted small">Maquettes LMD</div><div class="fs-4 fw-bold text-primary">{{ nb_maquettes }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="text-muted small">UE officielles</div><div class="fs-4 fw-bold text-success">{{ nb_ues }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="text-muted small">ECUE / Modules liés</div><div class="fs-4 fw-bold text-success">{{ nb_ecues }}</div></div></div>
+  </div>
+
+  <!-- 8 Filières officielles -->
+  <div class="card shadow-sm mb-4">
+    <div class="card-header py-3 px-4 fw-semibold bg-light">
+      <i class="bi bi-diagram-3 me-2 text-primary"></i>Les 8 Filières officielles INJS (ENSEPS / STAPS &amp; ENSEP / STASE)
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th class="px-3">Code</th>
+            <th>Sigle</th>
+            <th>Intitulé officiel</th>
+            <th>École / Mention</th>
+            <th>Diplômes préparés</th>
+            <th>Maquette UE/ECUE</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in filieres %}
+          <tr>
+            <td class="px-3 fw-bold font-monospace">{{ f.code }}</td>
+            <td><span class="badge bg-primary">{{ f.sigle }}</span></td>
+            <td class="fw-semibold">{{ f.libelle }}</td>
+            <td class="small">{{ f.ecole.code }} / {{ f.mention.sigle }}</td>
+            <td class="small text-muted">{{ f.diplomes_prepares }}</td>
+            <td>
+              {% if f.maquette_publiee %}
+              <span class="badge bg-success">Publiée</span>
+              {% else %}
+              <span class="badge bg-secondary">Non publiée (source officielle)</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Explorateur UE / ECUE -->
+  <div class="card shadow-sm mb-4">
+    <div class="card-header py-3 px-4 d-flex justify-content-between align-items-center flex-wrap gap-2 bg-light">
+      <span class="fw-semibold"><i class="bi bi-book me-2 text-primary"></i>Explorateur des Maquettes UE &amp; ECUE</span>
+      <form method="get" class="d-flex gap-2 align-items-center m-0">
+        <select name="filiere" class="form-select form-select-sm" style="width:auto;">
+          {% for f in filieres %}{% if f.maquette_publiee %}
+          <option value="{{ f.sigle }}" {% if filiere_active == f.sigle %}selected{% endif %}>{{ f.sigle }} — {{ f.libelle }}</option>
+          {% endif %}{% endfor %}
+        </select>
+        <select name="semestre" class="form-select form-select-sm" style="width:auto;">
+          {% for s in semestres %}
+          <option value="{{ s.numero }}" {% if semestre_actif == s.numero|stringformat:"s" %}selected{% endif %}>{{ s.code }} ({{ s.niveau.code }})</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-sm btn-primary">Filtrer</button>
+      </form>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th class="px-3">Code technique</th>
+            <th>Unité d'Enseignement (UE)</th>
+            <th>ECTS</th>
+            <th>Famille</th>
+            <th>ECUE rattachés (Modules SYGET)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ue in ues_filtrees %}
+          <tr>
+            <td class="px-3 font-monospace small">{{ ue.code_technique }}</td>
+            <td class="fw-semibold">{{ ue.intitule }}</td>
+            <td><span class="badge bg-info text-dark">{{ ue.credits_ects }}</span></td>
+            <td class="small">{{ ue.famille.libelle|default:"—" }}</td>
+            <td class="small">
+              {% for ecue in ue.ecues.all %}
+              <div>• {{ ecue.intitule }}</div>
+              {% endfor %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="5" class="text-center text-muted py-3">
+              Aucune UE publiée dans le classeur officiel INJS pour ce filtre (ex: Management du Sport S8 non publié officiellement).
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Géofencing Salles pour Présences QR -->
+  <div class="card shadow-sm mb-4">
+    <div class="card-header py-3 px-4 fw-semibold bg-light">
+      <i class="bi bi-geo-alt-fill me-2 text-danger"></i>Qualification Typologique &amp; Géofencing GPS des Salles (Présences QR)
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th class="px-3">Site / Bâtiment / Salle</th>
+            <th>Capacité</th>
+            <th>Type de lieu LMD</th>
+            <th>Latitude</th>
+            <th>Longitude</th>
+            <th>Rayon (m)</th>
+            <th>Actif</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for salle, prof in salles_enrichies %}
+          <tr>
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="salle_id" value="{{ salle.pk }}">
+              <td class="px-3 small fw-semibold">{{ salle.batiment.site.nom }} / {{ salle.batiment.nom }} / {{ salle.nom }}</td>
+              <td>{{ salle.capacite_max }}</td>
+              <td>
+                <select name="type_lieu" class="form-select form-select-sm">
+                  {% for code_l, lib_l in types_lieu %}
+                  <option value="{{ code_l }}" {% if prof and prof.type_lieu == code_l %}selected{% endif %}>{{ lib_l }}</option>
+                  {% endfor %}
+                </select>
+              </td>
+              <td><input type="text" name="latitude" class="form-control form-control-sm" value="{{ prof.latitude|default:'' }}" placeholder="5.302140"></td>
+              <td><input type="text" name="longitude" class="form-control form-control-sm" value="{{ prof.longitude|default:'' }}" placeholder="-3.982410"></td>
+              <td style="width:95px;"><input type="number" name="rayon_geofence_m" class="form-control form-control-sm" value="{{ prof.rayon_geofence_m|default:150 }}"></td>
+              <td class="text-center"><input type="checkbox" name="geofence_actif" value="1" {% if not prof or prof.geofence_actif %}checked{% endif %}></td>
+              <td><button type="submit" class="btn btn-sm btn-outline-primary">Enregistrer</button></td>
+            </form>
+          </tr>
+          {% empty %}
+          <tr><td colspan="8" class="text-center text-muted py-3">Aucune salle configurée dans le paramétrage SYGET.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,24 @@
+# SUIVI D'EXÉCUTION DES MISSIONS — PROJET SYGET-INJS LMD (SECTION 30)
+
+| Mission | Statut | Actions réalisées | Tests | Résultat | Blocages | Prochaine étape |
+|---|---|---|---|---|---|---|
+| **M01 — Audit SYGET** | **TERMINÉE** | Audit complet des 7 apps, 6 menus, calendriers, orchestrateur EDT, simulateur, exports, API. | Vérification code | `AUDIT_SYGET.md` | Aucun | — |
+| **M02 — Audit référentiels INJS** | **TERMINÉE** | Extraction certifiée des 8 filières F01–F08, 5 niveaux, 10 semestres, 20 maquettes, 323 UE, 397 ECUE, 1 170 ECTS, 12 familles, 34 offres hors-LMD. | Vérification JSON | `AUDIT_REFERENTIELS_INJS.md` | Aucun | — |
+| **M03 — Équivalences SYGET / INJS** | **TERMINÉE** | Matrice des correspondances par identifiants stables + résolution du doublon « Module ». | Croisement ORM | `MATRICE_EQUIVALENCES_SYGET_INJS.md` | Aucun | — |
+| **M04 — Audit Présences QR** | **TERMINÉE** | Analyse de `Pointage`, `QRToken`, `seances_edt_services.py`, `edts/models_interop.py`. | Analyse contrat | `AUDIT_PRESENCES_QR.md` | Aucun | — |
+| **M05 — Architecture cible** | **TERMINÉE** | Conception de `apps.injs_lmd`, gouvernance des sources de vérité, ADR-001 à ADR-004, roadmap. | Revue architecture | `ARCHITECTURE_SYGET_INJS.md` | Aucun | — |
+| **M06 — Adaptation académique (`apps.injs_lmd`)** | **TERMINÉE** | Création de `apps/injs_lmd/` (21 modèles : référentiels LMD, profils non-destructifs, registre UUID, Outbox) + migration `0001_initial.py`. | `test_models_and_import.py` | **PASS** | Aucun | — |
+| **M07 — Adaptation Formation** | **TERMINÉE** | Qualification LMD d'une formation (`FormationProfilLMD`) + assistant de chargement des UE/ECUE d'une maquette INJS sans altérer les calendriers SYGET. | `test_menus_parametrage_formation...` | **PASS** | Aucun | — |
+| **M08 — Adaptation Auditeurs** | **TERMINÉE** | Fiche académique LMD (`AuditeurProfilLMD` : année, filière, niveau, statut, sport, `dossier_etudiant_uuid`) + sous-groupes TD/TP (`GroupeProfilLMD`). | `test_menus_parametrage_formation...` | **PASS** | Aucun | — |
+| **M09 — Adaptation Formateurs** | **TERMINÉE** | `FormateurProfilLMD` + gestion UI & modèle `IndisponibiliteFormateur` + affichage de la charge horaire planifiée. | `test_indisponibilite_formateur...` | **PASS** | Aucun | — |
+| **M10 — Adaptation Paramétrage** | **TERMINÉE** | Tableau de bord UI `referentiel_dashboard.html` (8 filières, explorateur UE/ECUE, synchronisation 1 clic) + Géofencing GPS et type de lieu des salles (`SalleProfilINJS`). | `test_menus_parametrage_formation...` | **PASS** | Aucun | — |
+| **M11 — Adaptation Simulation** | **TERMINÉE** | Accès croisé aux maquettes INJS-LMD depuis Simulation, pré-remplissage compatible formations LMD, isolation stricte vis-à-vis de Présences QR. | `tests/simulation/` (336+) | **PASS** | Aucun | — |
+| **M12 — Adaptation du moteur EDT** | **TERMINÉE** | Respect des `IndisponibiliteFormateur` dans `trainer_allocator.py`, sanctuarisation des séances pointées et réconciliation des `seance_uuid` dans `orchestrator.py`. | `tests/seances/` + `S13` | **PASS** | Aucun | — |
+| **M13 — Mapping et import INJS** | **TERMINÉE** | Service `importer_referentiel_officiel_injs` + commande `import_referentiel_injs` + `ExternalEntityMapping` (776 mappings officiels idempotents). | `test_compteurs_officiels_exacts...` | **PASS** | Aucun | — |
+| **M14 — API de synchronisation** | **TERMINÉE** | Endpoints `/api/interop/{referentiel-injs,seances,evenements,outbox}` authentifiés par session ou Bearer token + mise à jour `docs/openapi.yaml`. | `test_sync_presences_19_scenarios.py` | **PASS** | Aucun | — |
+| **M15 — Synchronisation Présences QR** | **TERMINÉE** | Service `sync_presences.py`, UI `sync_dashboard.html`, bouton « Publier vers Présences QR », Outbox HMAC avec retries et reprise après panne. | `test_sync_presences_19_scenarios.py` | **PASS** | Aucun | — |
+| **M16 — Tests de régression** | **TERMINÉE** | Exécution complète de toute la suite SYGET : **347 passed, 0 failed**, couverture **78.67 %**. | `pytest` | **PASS** | Aucun | — |
+| **M17 — Tests d'intégration (19 scénarios)** | **TERMINÉE** | Automatisation et validation des **19 scénarios obligatoires S01 à S19**. | `test_sync_presences_19_scenarios.py` | **19/19 PASS** | Aucun | — |
+| **M18 — Validation globale** | **TERMINÉE** | Vérification migrations, base locale Live Preview, RBAC, exports et couverture. | `manage.py check` & `pytest` | **PASS** | Aucun | — |
+| **M19 — Documentation** | **TERMINÉE** | Synchronisation finale des 14 documents dans `docs/syget_injs_lmd/` + `docs/openapi.yaml`. | Revue complète | **LIVRÉE** | Aucun | — |
+| **M20 — Préparation intégration INJS-LMD** | **TERMINÉE** | `INJSLMDConnectorClient` (`apps/injs_lmd/services/injs_connector.py`) prêt à réconcilier étudiants, enseignants (anti-homonymie par `numerobadge`) et salles/géofences. | `test_connecteur_injs_lmd...` | **PASS** | Aucun | Prêt pour déploiement |

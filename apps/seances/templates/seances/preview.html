@@ -38,7 +38,17 @@
               hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
         <i class="bi bi-search me-2"></i>Prévisualiser
       </button>
+      <form method="post" action="{% url 'injs_lmd:publier_groupe_ui' groupe.pk %}" class="mb-0 d-inline"
+            data-confirm="Publier toutes les séances de ce groupe vers Présences QR ?">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-dark rounded-pill px-3 fw-semibold">
+          <i class="bi bi-qr-code-scan me-2"></i>Publier vers Présences QR
+        </button>
+      </form>
       {% endif %}
+      <a href="{% url 'injs_lmd:sync_dashboard' %}" class="btn btn-outline-dark rounded-pill px-3 fw-semibold" title="Suivi des publications et Outbox Présences QR">
+        <i class="bi bi-broadcast me-1"></i>État Sync QR
+      </a>
       {% if not perimetre_partiel %}
       <div class="dropdown">
         <button class="btn btn-success rounded-pill px-3 fw-semibold dropdown-toggle"

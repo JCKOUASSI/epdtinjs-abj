@@ -90,8 +90,12 @@ class GroupePlanningOrchestrator:
         )
         effectif_groupe = groupe.nb_auditeurs
 
+        seances_sanctuarisees: list[Seance] = []
+        registres_reconciliables: dict = {}
         if not dry_run and not for_preview:
-            self._service._repo.supprimer_pour_groupe(groupe_id)
+            from apps.injs_lmd.services.sync_presences import preparer_regeneration_groupe
+
+            seances_sanctuarisees, registres_reconciliables = preparer_regeneration_groupe(groupe_id)
 
         seances: list[Seance] = []
         echecs_modules: list[dict] = []
@@ -151,6 +155,28 @@ class GroupePlanningOrchestrator:
         salle_usage_counts: dict[str, int] = {}
         module_salle_usage_counts: dict[tuple[int, str], int] = {}
         module_par_date: dict[datetime.date, int] = {}
+        minutes_sanctuarisees_par_module: Counter[int] = Counter()
+        creneaux_sanctuarises_groupe: list[tuple[datetime.date, datetime.time, datetime.time]] = []
+        seances_jour_sanctuarisees: Counter[datetime.date] = Counter()
+        for s_lock in seances_sanctuarisees:
+            minutes_sanctuarisees_par_module[s_lock.module_id] += int(s_lock.duree_minutes or 0)
+            creneaux_sanctuarises_groupe.append((s_lock.date, s_lock.heure_debut, s_lock.heure_fin))
+            seances_jour_sanctuarisees[s_lock.date] += 1
+            module_par_date.setdefault(s_lock.date, s_lock.module_id)
+            if (s_lock.salle_nom or "").strip():
+                self._service._reserver_creneau(
+                    occupations,
+                    s_lock.date,
+                    s_lock.salle_nom,
+                    s_lock.heure_debut,
+                    s_lock.heure_fin,
+                    salle_id=s_lock.salle_id,
+                )
+            f_lock = planning_trainers.formateur_from_seance(s_lock)
+            if s_lock.formateur_referentiel_id:
+                f_lock["formateur_id"] = str(s_lock.formateur_referentiel_id)
+            if self._service._formateur_dict_est_renseigne(f_lock):
+                self._service._reserver_formateur(occupations_formateurs, s_lock.date, f_lock)
 
         modules_avec_volume: list[tuple[object, int]] = []
         for fm in formation_modules:
@@ -287,8 +313,8 @@ class GroupePlanningOrchestrator:
             )
             sites_module = self._service._split_noms(fm.site_nom)
             batiments_module = self._service._split_noms(fm.batiment_nom)
-            minutes_restants = heures_vol * 60
-            minutes_initial = minutes_restants
+            minutes_initial = heures_vol * 60
+            minutes_restants = max(0, minutes_initial - minutes_sanctuarisees_par_module.get(fm.module_id, 0))
             current_date = module_date_debut
             premiere_salle_choisie = salle_verrou_groupe if verrou_salle_groupe_actif else ""
             fallback_formateur = {
@@ -344,7 +370,7 @@ class GroupePlanningOrchestrator:
                     current_date += datetime.timedelta(days=1)
                     continue
 
-                seances_jour = 0
+                seances_jour = seances_jour_sanctuarisees.get(current_date, 0)
 
                 if (
                     config.matin_actif
@@ -354,7 +380,11 @@ class GroupePlanningOrchestrator:
                 ):
                     debut = config.matin_heure_debut
                     fin = config.matin_heure_fin
-                    if self._service._creneau_commence_apres_plancher(current_date, debut, not_before_dt):
+                    creneau_matin_pris = any(
+                        d_s == current_date and h_d < fin and debut < h_f
+                        for d_s, h_d, h_f in creneaux_sanctuarises_groupe
+                    )
+                    if not creneau_matin_pris and self._service._creneau_commence_apres_plancher(current_date, debut, not_before_dt):
                         duree = self._service._duree_minutes(debut, fin)
                         consommee = min(duree, minutes_restants, duree_seance_minutes)
                         fin_effective = self._service._ajouter_minutes(debut, consommee)
@@ -481,7 +511,11 @@ class GroupePlanningOrchestrator:
                 ):
                     debut = config.soir_heure_debut
                     fin = config.soir_heure_fin
-                    if self._service._creneau_commence_apres_plancher(current_date, debut, not_before_dt):
+                    creneau_soir_pris = any(
+                        d_s == current_date and h_d < fin and debut < h_f
+                        for d_s, h_d, h_f in creneaux_sanctuarises_groupe
+                    )
+                    if not creneau_soir_pris and self._service._creneau_commence_apres_plancher(current_date, debut, not_before_dt):
                         duree = self._service._duree_minutes(debut, fin)
                         consommee = min(duree, minutes_restants, duree_seance_minutes)
                         fin_effective = self._service._ajouter_minutes(debut, consommee)
@@ -773,6 +807,14 @@ class GroupePlanningOrchestrator:
 
         if not for_preview and not dry_run:
             seances = self._service._repo.bulk_create(seances)
+            from apps.injs_lmd.services.sync_presences import reconcilier_registres_apres_regeneration
+
+            reconcilier_registres_apres_regeneration(groupe_id, seances, registres_reconciliables)
+            if seances_sanctuarisees:
+                seances = sorted(
+                    list(seances_sanctuarisees) + list(seances),
+                    key=lambda s: (s.date, s.heure_debut, s.pk or 0),
+                )
 
         return PlanificationGroupeResult(
             seances=seances,

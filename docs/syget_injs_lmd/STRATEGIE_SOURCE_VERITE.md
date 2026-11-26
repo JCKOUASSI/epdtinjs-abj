@@ -1,0 +1,16 @@
+# STRATÉGIE OFFICIELLE DE SOURCE DE VÉRITÉ (SYGET-INJS LMD)
+
+## Règles de Gouvernance des Données Inter-Systèmes
+
+| Entité / Donnée | Système Maître (Source de vérité) | Système(s) Consommateur(s) | Mode de mise à jour autorisé |
+|---|---|---|---|
+| **Année académique, Écoles, Mentions, Filières (`F01`–`F08`), Parcours** | `INJS-LMD` (ou classeur officiel INJS en mode autonome) | `SYGET-INJS`, `Présences QR` | Import contrôlé / Sync entrante idempotente via `INJSAdapter` |
+| **Niveaux (`L1`–`M2`) & Semestres (`S1`–`S10`)** | `INJS-LMD` | `SYGET-INJS`, `Présences QR` | Mapping stable sur `Formation` et `FormationPeriode` |
+| **Maquettes, Familles de modules (12), UE (323), ECUE (397)** | `INJS-LMD` | `SYGET-INJS` | Import versionné en lecture vers le catalogue `Module` / `FormationModule` |
+| **Dossiers Étudiants (`Auditeurs`) & Inscriptions** | `INJS-LMD` (`Participant` / `DossierEtudiant`) | `SYGET-INJS`, `Présences QR` | Sync API ou Import Excel SYGET avec mapping `matricule` + `external_id` |
+| **Enseignants (`Formateurs`) & Grades enseignants** | `INJS-LMD` (`formations.Formateur`) | `SYGET-INJS`, `Présences QR` | Sync API ou Import Excel SYGET avec mapping `numero` ↔ `numerobadge` |
+| **Calendriers opérationnels, Périodes, Rythmes mensuels, Jours ouvrés, Jours fériés, Horaires** | **`SYGET-INJS`** | `INJS-LMD`, `Présences QR` | Édition exclusivement dans `SYGET-INJS` (Règle institutionnelle §8) |
+| **Paramètres de planification & Poids de scoring salles** | **`SYGET-INJS`** | Interne `SYGET-INJS` | Écrans `Paramétrage` global et par formation |
+| **Scénarios de Simulation capacitaire** | **`SYGET-INJS`** | Interne `SYGET-INJS` | Isolés en base SYGET — jamais publiés vers l'extérieur |
+| **Emplois du temps, Affectation salles/créneaux, Séances publiées/modifiées/annulées** | **`SYGET-INJS`** | `Présences QR`, `INJS-LMD` | Génération/édition dans SYGET + Publication tracée par `seance_uuid` |
+| **Pointages QR, Géolocalisation, Heartbeats, Émargements manuels, Retards, Absences, Clôtures** | **`Présences QR`** | `INJS-LMD` (Notes/Jurys/Finance), `SYGET-INJS` (Verrouillage séance) | Notification d'état vers SYGET pour interdire toute altération post-pointage |

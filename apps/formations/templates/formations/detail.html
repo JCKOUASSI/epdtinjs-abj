@@ -149,6 +149,125 @@
       </div>
     </div>
 
+    {% if not perimetre_partiel %}
+    <!-- Qualification académique INJS-LMD & Import Maquette (non destructif, calendriers SYGET préservés) -->
+    <div class="col-12">
+      <div class="card shadow-sm border-primary border-opacity-25">
+        <div class="card-header py-3 px-4 d-flex justify-content-between align-items-center flex-wrap gap-2" style="background:#f0f7ff;color:#0f172a;">
+          <span class="fw-semibold">
+            <i class="bi bi-mortarboard-fill me-2 text-primary"></i>Qualification académique INJS-LMD &amp; Assistant Maquette UE/ECUE
+          </span>
+          {% if profil_lmd and profil_lmd.est_cursus_lmd %}
+          <span class="badge bg-primary">
+            LMD : {{ profil_lmd.annee_academique.code|default:"" }} • {{ profil_lmd.filiere.sigle|default:"" }} • {{ profil_lmd.niveau.code|default:"" }}
+          </span>
+          {% else %}
+          <span class="badge bg-secondary">Mode SYGET standard / Hors-LMD</span>
+          {% endif %}
+        </div>
+        <div class="card-body">
+          {% if perms.formations.change_formation %}
+          <form method="post" action="{% url 'injs_lmd:formation_qualification_lmd' formation.pk %}" class="row g-2 align-items-end mb-3">
+            {% csrf_token %}
+            <div class="col-md-2">
+              <label class="form-label small fw-semibold mb-1">Année académique</label>
+              <select name="annee_academique" class="form-select form-select-sm">
+                <option value="">—</option>
+                {% for a in injs_annees %}
+                <option value="{{ a.pk }}" {% if profil_lmd and profil_lmd.annee_academique_id == a.pk %}selected{% endif %}>{{ a.code }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold mb-1">Filière INJS</label>
+              <select name="filiere" class="form-select form-select-sm">
+                <option value="">—</option>
+                {% for f in injs_filieres %}
+                <option value="{{ f.pk }}" {% if profil_lmd and profil_lmd.filiere_id == f.pk %}selected{% endif %}>{{ f.code }} ({{ f.sigle }}) — {{ f.libelle }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-semibold mb-1">Niveau</label>
+              <select name="niveau" class="form-select form-select-sm">
+                <option value="">—</option>
+                {% for n in injs_niveaux %}
+                <option value="{{ n.pk }}" {% if profil_lmd and profil_lmd.niveau_id == n.pk %}selected{% endif %}>{{ n.code }} — {{ n.libelle }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold mb-1">Maquette de référence</label>
+              <select name="maquette" class="form-select form-select-sm">
+                <option value="">—</option>
+                {% for m in injs_maquettes %}
+                <option value="{{ m.pk }}" {% if profil_lmd and profil_lmd.maquette_id == m.pk %}selected{% endif %}>{{ m.code }} — {{ m.intitule }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-2 d-flex align-items-center gap-2">
+              <div class="form-check mb-0">
+                <input class="form-check-input" type="checkbox" name="est_cursus_lmd" value="1" id="chkLmd" {% if profil_lmd and profil_lmd.est_cursus_lmd %}checked{% endif %}>
+                <label class="form-check-label small" for="chkLmd">Cursus LMD</label>
+              </div>
+              <button type="submit" class="btn btn-sm btn-primary ms-auto">Enregistrer</button>
+            </div>
+          </form>
+          {% if injs_maquettes %}
+          <hr class="my-2">
+          <form method="post" action="{% url 'injs_lmd:importer_maquette_formation' formation.pk %}" class="row g-2 align-items-end">
+            {% csrf_token %}
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold mb-1">Charger les UE/ECUE d'une maquette INJS</label>
+              <select name="maquette_id" class="form-select form-select-sm" required>
+                {% for m in injs_maquettes %}
+                <option value="{{ m.pk }}" {% if profil_lmd and profil_lmd.maquette_id == m.pk %}selected{% endif %}>{{ m.code }} — {{ m.intitule }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold mb-1">Filtrer sur un semestre</label>
+              <select name="semestre_id" class="form-select form-select-sm">
+                <option value="">Tous les semestres du niveau</option>
+                {% for s in injs_semestres %}
+                <option value="{{ s.pk }}">{{ s.code }} — {{ s.libelle }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small fw-semibold mb-1">Période SYGET cible</label>
+              <select name="periode_id" class="form-select form-select-sm">
+                <option value="">Dates globales formation</option>
+                {% for p in formation.periodes.all %}
+                <option value="{{ p.pk }}">{{ p.libelle }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-1">
+              <label class="form-label small fw-semibold mb-1">Vol. (h)</label>
+              <input type="number" name="volume_defaut_h" class="form-control form-control-sm" value="20" min="1">
+            </div>
+            <div class="col-md-2">
+              <button type="submit" class="btn btn-sm btn-outline-primary w-100">
+                <i class="bi bi-download me-1"></i>Charger UE/ECUE
+              </button>
+            </div>
+          </form>
+          {% endif %}
+          {% else %}
+          <div class="small text-muted">
+            {% if profil_lmd and profil_lmd.est_cursus_lmd %}
+              Filière : <strong>{{ profil_lmd.filiere|default:"—" }}</strong> • Niveau : <strong>{{ profil_lmd.niveau|default:"—" }}</strong> • Maquette : <strong>{{ profil_lmd.maquette.code|default:"—" }}</strong>
+            {% else %}
+              Aucune qualification LMD spécifique renseignée.
+            {% endif %}
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
     <!-- Périodes pédagogiques -->
     <div class="col-12">
       <div class="card shadow-sm">

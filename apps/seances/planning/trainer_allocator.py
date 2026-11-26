@@ -79,14 +79,45 @@ def formateur_disponible(
     date: datetime.date,
     formateur: FormateurDict,
     max_seances_jour: int,
+    *,
+    heure_debut: Optional[datetime.time] = None,
+    heure_fin: Optional[datetime.time] = None,
 ) -> bool:
-    """Retourne True si le formateur n'a pas atteint le max de séances sur la date."""
+    """Retourne True si le formateur n'a pas atteint le max de séances et n'est pas indisponible."""
     keys = formateur_occupation_keys(date, formateur)
     if not keys:
         return True
     for key in keys:
         if occupations.get(key, 0) >= max_seances_jour:
             return False
+
+    # Vérification des périodes d'indisponibilité déclarées sur le Formateur (Mission 9 / 12)
+    fid = formateur_pk_from_dict(formateur)
+    if fid is None and (formateur.get("numero") or "").strip():
+        from apps.formations.models import Formateur
+
+        f_obj = Formateur.objects.filter(numero__iexact=formateur["numero"].strip()).only("pk").first()
+        if f_obj is not None:
+            fid = f_obj.pk
+
+    if fid is not None:
+        from apps.injs_lmd.models import IndisponibiliteFormateur
+
+        indispos = IndisponibiliteFormateur.objects.filter(
+            formateur_id=fid,
+            actif=True,
+            date_debut__lte=date,
+            date_fin__gte=date,
+        )
+        for ind in indispos:
+            if heure_debut is not None and heure_fin is not None:
+                if ind.bloque_creneau(date, heure_debut, heure_fin):
+                    return False
+            elif ind.heure_debut is None or ind.heure_fin is None:
+                return False
+            else:
+                return False
+
     return True
 
 

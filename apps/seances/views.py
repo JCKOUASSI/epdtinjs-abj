@@ -506,6 +506,9 @@ class SeanceCreateView(PlanningWriteAccessMixin, View):
             dt_fin = datetime.datetime.combine(seance.date, seance.heure_fin)
             seance.duree_minutes = int((dt_fin - dt_debut).total_seconds() // 60)
             seance.save()
+            from apps.injs_lmd.services.sync_presences import synchroniser_snapshot_registre
+
+            synchroniser_snapshot_registre(seance)
             _log_planning_action(
                 request,
                 PlanningAuditLog.Action.CREATE,
@@ -554,11 +557,33 @@ class SeanceUpdateView(PlanningWriteAccessMixin, View):
         }
         form = SeanceForm(request.POST, instance=seance, formation=seance.groupe.formation)
         if form.is_valid():
+            from apps.injs_lmd.models import SeancePublicationRegistry
+            from apps.injs_lmd.services.sync_presences import (
+                SeanceVerrouilleeError,
+                _empreinte_metier_seance,
+                enregistrer_modification_seance,
+                verifier_seance_modifiable,
+            )
+
+            confirmer_proche = request.POST.get("confirmer_seance_proche") == "1"
+            try:
+                verifier_seance_modifiable(seance, confirmer_seance_proche=confirmer_proche)
+            except SeanceVerrouilleeError as exc:
+                messages.error(request, str(exc.message if hasattr(exc, "message") else exc))
+                return redirect("seances:preview", groupe_pk=seance.groupe_id)
+
+            reg_avant = SeancePublicationRegistry.objects.filter(seance_id=seance.pk).first()
+            empreinte_avant = _empreinte_metier_seance(seance, reg_avant)
             seance = form.save(commit=False)
             dt_debut = datetime.datetime.combine(seance.date, seance.heure_debut)
             dt_fin = datetime.datetime.combine(seance.date, seance.heure_fin)
             seance.duree_minutes = int((dt_fin - dt_debut).total_seconds() // 60)
             seance.save()
+            enregistrer_modification_seance(
+                seance,
+                empreinte_avant=empreinte_avant,
+                confirmer_seance_proche=confirmer_proche,
+            )
             _log_planning_action(
                 request,
                 PlanningAuditLog.Action.UPDATE,
@@ -704,12 +729,35 @@ class SeanceDeleteView(PlanningWriteAccessMixin, View):
             "formateur_organisation": seance.formateur_organisation,
         }
         groupe = seance.groupe
-        seance.delete()
+        from apps.injs_lmd.services.sync_presences import (
+            SeanceVerrouilleeError,
+            annuler_ou_supprimer_seance,
+        )
+
+        motif_annul = (request.POST.get("motif_annulation") or "Annulation administrative SYGET").strip()
+        confirmer_proche = request.POST.get("confirmer_seance_proche") == "1"
+        try:
+            mode_suppression, _ = annuler_ou_supprimer_seance(
+                seance,
+                motif=motif_annul,
+                confirmer_seance_proche=confirmer_proche,
+            )
+        except SeanceVerrouilleeError as exc:
+            messages.error(request, str(exc.message if hasattr(exc, "message") else exc))
+            return redirect("seances:preview", groupe_pk=groupe_pk)
+
+        details["mode_suppression"] = mode_suppression
         _log_planning_action(
             request,
             PlanningAuditLog.Action.DELETE,
             groupe=groupe,
             details=details,
         )
-        messages.success(request, "Séance supprimée.")
+        if mode_suppression == "ANNULEE_PUBLIEE":
+            messages.warning(
+                request,
+                "Séance publiée annulée avec traçabilité et notification SEANCE_ANNULEE envoyée à Présences QR.",
+            )
+        else:
+            messages.success(request, "Séance supprimée.")
         return redirect("seances:preview", groupe_pk=groupe_pk)

@@ -1,0 +1,20 @@
+# DÉCISIONS ARCHITECTURALES (ADR — SYGET-INJS LMD)
+
+## ADR-001 : Préservation intégrale du cœur SYGET et extension par application dédiée `apps.injs_lmd`
+- **Contexte :** SYGET est déjà opérationnel, testé (336 tests, 78 % de couverture) et validé par ses 6 menus métier.
+- **Décision :** Aucune réécriture ni suppression de modèle existant. Toutes les capacités LMD, le registre de publication UUID et l'Outbox Présences QR sont logés dans une nouvelle application Django découplée `apps.injs_lmd` reliée aux modèles SYGET par clés étrangères/OneToOne optionnelles et signaux/services explicites.
+- **Conséquence :** 100 % de rétrocompatibilité pour les formations continues / hors-LMD et fonctionnement autonome garanti sans dépendance bloquante envers le serveur `INJS-LMD`.
+
+## ADR-002 : Conservation des calendriers SYGET comme calendriers de référence
+- **Contexte :** Règle institutionnelle §8 du Prompt Maître.
+- **Décision :** `FormationPeriode`, `RythmeMensuel`, `ConfigGroupe`, `JourCours`, `JourFerie` et `PeriodeDisponibiliteSite` demeurent les seules structures pilotant les dates de génération. Un `Semestre` LMD (`S1`..`S10`) se mappe sur une `FormationPeriode` sans jamais forcer ni remplacer ses dates validées.
+
+## ADR-003 : Granularité `ECUE → Module SYGET` avec regroupement `UE` parent
+- **Contexte :** Dans INJS-LMD, une `UE` contient 1 à $N$ `ECUE` (323 UE pour 397 ECUE), et les volumes CM/TD/TP ainsi que les pointages LMD (`Pointage.ecue_lmd`) portent sur l'`ECUE`.
+- **Décision :** Chaque `ECUE` correspond à un `referentiels.Module` planifiable dans SYGET, rattaché à son `UE` parente dans l'adaptateur LMD. Pour les formations sans ECUE (cycles pro, formations à la carte), `Module` reste autonome.
+
+## ADR-004 : Identité immuable `seance_uuid` et protection absolue des séances pointées
+- **Contexte :** L'orchestrateur SYGET supprime et recrée les `Seance` d'un groupe lors d'une régénération, ce qui briserait les liens avec Présences QR.
+- **Décision :** Toute `Seance` reçoit un registre `SeanceRegistre` porteur d'un `uuid` permanent et d'une clé logique de réconciliation. Lors d'une régénération :
+  1. Les séances `DEJA_POINTEE`, `OUVERTE_EN_COURS` ou `CLOTUREE` sont **sanctuarisées** (conservées intactes et soustraites du volume horaire restant à planifier, leurs créneaux étant marqués occupés) ;
+  2. Les séances non pointées retrouvent leur `seance_uuid` par réconciliation déterministe, incrémentent leur `version` si l'horaire/salle/formateur a changé, et émettent `SEANCE_MODIFIEE` (ou `SEANCE_ANNULEE` si supprimées).

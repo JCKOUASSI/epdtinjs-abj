@@ -11,7 +11,71 @@ servers:
 tags:
   - name: formations
   - name: seances
+  - name: interop-injs-presences-qr
 paths:
+  /api/interop/referentiel-injs/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: État et compteurs du référentiel officiel INJS-LMD chargé dans SYGET
+      responses:
+        "200":
+          description: Résumé du référentiel INJS-LMD
+  /api/interop/seances/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Liste des séances publiées vers Présences QR (identifiées par seance_uuid)
+      responses:
+        "200":
+          description: Séances publiées
+  /api/interop/seances/{seance_uuid}/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Payload contractuel complet d'une séance publiée
+      parameters:
+        - name: seance_uuid
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Détail complet de la séance
+  /api/interop/seances/{seance_uuid}/etudiants-attendus/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Liste exacte et dédoublonnée des auditeurs/étudiants attendus (groupe, sous-groupe TD/TP ou mutualisation)
+      parameters:
+        - name: seance_uuid
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Étudiants attendus
+  /api/interop/seances/{seance_uuid}/notifier-pointage/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Callback Présences QR verrouillant une séance ouverte, déjà pointée ou clôturée
+      parameters:
+        - name: seance_uuid
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: État de pointage appliqué et séance protégée
+  /api/interop/evenements/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Flux incrémental Outbox (SEANCE_PUBLIEE, SEANCE_MODIFIEE, SEANCE_DEPUBLIEE, SEANCE_ANNULEE, SEANCE_REPROGRAMMEE, SEANCE_CLOTUREE)
+      responses:
+        "200":
+          description: Liste ordonnée des événements
   /api/formations/:
     get:
       tags: [formations]

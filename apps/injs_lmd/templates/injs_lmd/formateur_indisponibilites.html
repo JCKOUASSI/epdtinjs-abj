@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}Indisponibilités — {{ formateur.nom }} {{ formateur.prenom }}{% endblock %}
+{% block nav_formateurs %}active-link{% endblock %}
+{% block topbar_title %}Disponibilité & Charge horaire Formateur{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4">
+  {% if messages %}
+  <div class="mb-3">
+    {% for message in messages %}
+    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show rounded-3">
+      {{ message }}<button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h1 class="fw-bold mb-1" style="font-size:1.6rem;">
+        <i class="bi bi-calendar-x me-2 text-primary"></i>{{ formateur.nom }} {{ formateur.prenom }}
+      </h1>
+      <p class="text-muted mb-0">
+        N° / Badge : <code>{{ formateur.numero }}</code> • Charge planifiée : <strong>{{ heures_planifiees }} h</strong> ({{ nb_seances }} séance(s))
+      </p>
+    </div>
+    <a href="{% url 'formations:formateurs_list' %}" class="btn btn-outline-secondary rounded-pill px-3">← Retour Formateurs</a>
+  </div>
+
+  {% if perms.formations.change_formateur %}
+  <div class="card shadow-sm mb-4">
+    <div class="card-header py-3 px-4 fw-semibold bg-light">Déclarer une période d'indisponibilité (bloquée automatiquement au générateur EDT)</div>
+    <div class="card-body">
+      <form method="post" class="row g-3 align-items-end">
+        {% csrf_token %}
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold">Date début</label>
+          <input type="date" name="date_debut" class="form-control" required>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold">Date fin</label>
+          <input type="date" name="date_fin" class="form-control" required>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold">Heure début (opt.)</label>
+          <input type="time" name="heure_debut" class="form-control">
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold">Heure fin (opt.)</label>
+          <input type="time" name="heure_fin" class="form-control">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-semibold">Motif</label>
+          <input type="text" name="motif" class="form-control" placeholder="Mission, jury, congé...">
+        </div>
+        <div class="col-md-1">
+          <button type="submit" class="btn btn-primary w-100">Ajouter</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card shadow-sm">
+    <div class="card-header py-3 px-4 fw-semibold bg-light">Périodes d'indisponibilité enregistrées</div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th class="px-3">Du</th>
+            <th>Au</th>
+            <th>Plage horaire</th>
+            <th>Motif</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ind in indispos %}
+          <tr>
+            <td class="px-3">{{ ind.date_debut|date:"d/m/Y" }}</td>
+            <td>{{ ind.date_fin|date:"d/m/Y" }}</td>
+            <td>{% if ind.heure_debut %}{{ ind.heure_debut|time:"H:i" }} – {{ ind.heure_fin|time:"H:i" }}{% else %}<span class="badge bg-secondary">Journée entière</span>{% endif %}</td>
+            <td>{{ ind.motif|default:"—" }}</td>
+            <td class="text-end px-3">
+              {% if perms.formations.change_formateur %}
+              <form method="post" action="{% url 'injs_lmd:supprimer_indisponibilite' ind.pk %}" class="d-inline">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-outline-danger">Supprimer</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" class="text-center text-muted py-3">Aucune indisponibilité déclarée.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

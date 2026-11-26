@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     "apps.groupes",
     "apps.seances",
     "apps.simulation",
+    "apps.injs_lmd",
 ]
 
 MIDDLEWARE = [

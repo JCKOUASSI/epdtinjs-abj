@@ -32,6 +32,8 @@ urlpatterns = [
     path("groupes/", include("apps.groupes.urls")),
     path("seances/", include("apps.seances.urls")),
     path("simulation/", include("apps.simulation.urls")),
+    path("injs-lmd/", include("apps.injs_lmd.urls")),
+    path("api/interop/", include("apps.injs_lmd.interop_urls")),
     path("api/formations/", FormationsListAPIView.as_view(), name="api_formations_list"),
     path(
         "api/formations/<int:pk>/seances/",
