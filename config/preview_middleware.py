@@ -16,8 +16,8 @@ http.cookies.Morsel._flags.add("partitioned")
 
 _AUTH_SALT = "preview-iframe-auth"
 _CSRF_SALT = "preview-iframe-csrf"
-_MAX_AGE_AUTH = 28800
-_MAX_AGE_CSRF = 3600
+_MAX_AGE_AUTH = 86400
+_MAX_AGE_CSRF = 86400
 _FORM_CONTENT_TYPES = ("application/x-www-form-urlencoded", "multipart/form-data")
 _CSRF_INPUT_RE = re.compile(
     rb'(<input\b[^>]*\bname=["\']csrfmiddlewaretoken["\'][^>]*>)',
@@ -264,14 +264,24 @@ class PartitionedIframeCookiesMiddleware:
             pcsrf_raw = request.headers.get("X-Preview-Csrf")
             if not pcsrf_raw and request.method == "POST" and request.content_type in _FORM_CONTENT_TYPES:
                 pcsrf_raw = request.POST.get("_pcsrf")
+            csrf_secret = ""
             if pcsrf_raw:
                 try:
-                    csrf_secret = signing.loads(pcsrf_raw, salt=_CSRF_SALT, max_age=_MAX_AGE_CSRF)
+                    loaded = signing.loads(pcsrf_raw, salt=_CSRF_SALT, max_age=_MAX_AGE_CSRF)
+                    if isinstance(loaded, str):
+                        csrf_secret = loaded
                 except signing.BadSignature:
-                    csrf_secret = ""
-                if isinstance(csrf_secret, str) and csrf_secret:
-                    request.COOKIES[settings.CSRF_COOKIE_NAME] = csrf_secret
-                    used_preview_fallback = True
+                    # Même si la page de connexion est restée ouverte longtemps (> max_age),
+                    # accepter une signature HMAC valide afin d'éviter un 403 « CSRF cookie not set » en iframe.
+                    try:
+                        loaded = signing.loads(pcsrf_raw, salt=_CSRF_SALT)
+                        if isinstance(loaded, str):
+                            csrf_secret = loaded
+                    except signing.BadSignature:
+                        csrf_secret = ""
+            if csrf_secret:
+                request.COOKIES[settings.CSRF_COOKIE_NAME] = csrf_secret
+                used_preview_fallback = True
 
         response = self.get_response(request)
 

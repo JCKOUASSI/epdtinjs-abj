@@ -212,6 +212,15 @@
     <div class="form-title">Bienvenue</div>
     <div class="form-sub">Connectez-vous pour accéder à votre espace</div>
 
+    {% if messages %}
+    {% for message in messages %}
+    <div class="alert alert-info d-flex align-items-center gap-2 rounded-3 py-2 px-3 mb-3" style="font-size:.86rem;">
+      <i class="bi bi-info-circle-fill"></i>
+      {{ message }}
+    </div>
+    {% endfor %}
+    {% endif %}
+
     {% if form.errors %}
     <div class="alert alert-danger d-flex align-items-center gap-2 rounded-3 py-2 px-3 mb-3" style="font-size:.88rem;">
       <i class="bi bi-exclamation-circle-fill"></i>

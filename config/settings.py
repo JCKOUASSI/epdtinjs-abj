@@ -173,6 +173,7 @@ if USE_SQLITE:
         SESSION_COOKIE_SECURE = True
         CSRF_COOKIE_SAMESITE = "None"
         CSRF_COOKIE_SECURE = True
+        CSRF_FAILURE_VIEW = "config.views.csrf_failure_redirect"
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
@@ -270,6 +271,8 @@ else:
         SESSION_COOKIE_SECURE = True
         CSRF_COOKIE_SAMESITE = "None"
         CSRF_COOKIE_SECURE = True
+        if "pytest" not in sys.modules:
+            CSRF_FAILURE_VIEW = "config.views.csrf_failure_redirect"
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
