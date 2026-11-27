@@ -609,14 +609,18 @@ class ModuleAssocierView(RoleProtectedMixin, View):
         """Enregistre les niveaux INJS ; les anciens formulaires de grade restent compatibles."""
         from django.db import transaction
 
-        from apps.injs_lmd.models import NiveauRef
+        from apps.injs_lmd.models import NiveauRef, SemestreRef
 
         mode = request.POST.get("association_mode", "")
         if mode not in {"", "niveaux", "grades_historiques"}:
             messages.error(request, "Association non enregistrée : type de ciblage invalide.")
             return redirect("parametrage:index")
-        niveaux_mode = mode == "niveaux" or (not mode and "niveaux_cibles" in request.POST)
-        if niveaux_mode and "grade_cible" in request.POST:
+        niveaux_mode = mode == "niveaux" or (
+            not mode and ("niveaux_cibles" in request.POST or "semestres_cibles" in request.POST)
+        )
+        if (niveaux_mode and "grade_cible" in request.POST) or (
+            mode == "grades_historiques" and ("niveaux_cibles" in request.POST or "semestres_cibles" in request.POST)
+        ):
             messages.error(request, "Association non enregistrée : choisissez un ciblage par niveau ou par grade.")
             return redirect("parametrage:index")
         form_class = ModuleTypeFormationForm if niveaux_mode else ModuleTypeFormationGradeHistoriqueForm
@@ -628,13 +632,26 @@ class ModuleAssocierView(RoleProtectedMixin, View):
             volume = form.cleaned_data["volume_horaire_defaut"]
             if niveaux_mode:
                 niveau_ids = form.cleaned_data["niveaux_cibles"]
-                service.associer_niveaux(
-                    module_id=module_id,
-                    type_formation_id=type_formation_id,
-                    niveau_ids=niveau_ids,
-                    volume_horaire_defaut=volume,
-                )
-                if niveau_ids == [None]:
+                semestre_ids = form.cleaned_data["semestres_cibles"]
+                try:
+                    service.associer_niveaux(
+                        module_id=module_id,
+                        type_formation_id=type_formation_id,
+                        niveau_ids=niveau_ids,
+                        semestre_ids=semestre_ids,
+                        volume_horaire_defaut=volume,
+                    )
+                except ValueError as exc:
+                    messages.error(request, f"Association non enregistrée : {exc}")
+                    return redirect("parametrage:index")
+                if semestre_ids != [None]:
+                    codes = (
+                        SemestreRef.objects.filter(pk__in=semestre_ids)
+                        .order_by("numero")
+                        .values_list("code", flat=True)
+                    )
+                    messages.success(request, f"Association enregistrée pour les semestres INJS : {', '.join(codes)}.")
+                elif niveau_ids == [None]:
                     messages.success(request, "Association enregistrée pour tous les niveaux académiques INJS.")
                 else:
                     codes = (

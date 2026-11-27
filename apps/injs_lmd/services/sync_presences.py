@@ -41,6 +41,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.formations.models import FormationModule
+from apps.formations.occurrences import occurrence_pour_date
 from apps.groupes.models import Groupe, GroupeAuditeur
 from apps.injs_lmd.models import (
     AuditeurProfilLMD,
@@ -51,7 +52,6 @@ from apps.injs_lmd.models import (
     FormationProfilLMD,
     GroupeProfilLMD,
     InstantaneAttendusSeance,
-    PeriodeProfilLMD,
     SalleProfilINJS,
     SeancePublicationRegistry,
     SyncOutboxEvent,
@@ -245,16 +245,25 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
     return attendus
 
 
-def _enrichir_qualification_lmd_registre(registre: SeancePublicationRegistry, seance: Seance) -> None:
-    """Relie automatiquement `ue`, `ecue` et `type_seance` au registre depuis la formation/module."""
-    fm = (
-        FormationModule.objects.filter(
-            formation_id=seance.groupe.formation_id,
-            module_id=seance.module_id,
+def _formation_module_pour_seance(formation_id: int, module_id: int | None, date):
+    """Résout l'occurrence par date ; indique si plusieurs occurrences restent ambiguës."""
+    if not module_id:
+        return None, False
+    occurrences = list(
+        FormationModule.objects.filter(formation_id=formation_id, module_id=module_id).select_related(
+            "periode__profil_lmd__semestre"
         )
-        .select_related("periode")
-        .first()
     )
+    fm = occurrence_pour_date(occurrences, date)
+    return fm, len(occurrences) > 1 and fm is None
+
+
+def _enrichir_qualification_lmd_registre(registre: SeancePublicationRegistry, seance: Seance) -> None:
+    """Relie automatiquement `ue`, `ecue` et `type_seance` à la bonne occurrence."""
+    fm, ambigu = _formation_module_pour_seance(seance.groupe.formation_id, seance.module_id, seance.date)
+    if ambigu:
+        # Conserver les données du registre ; le payload masquera la qualification ambiguë.
+        return
     if fm is not None:
         fm_prof = FormationModuleProfilLMD.objects.filter(formation_module=fm).select_related("ue", "ecue").first()
         if fm_prof is not None:
@@ -262,8 +271,19 @@ def _enrichir_qualification_lmd_registre(registre: SeancePublicationRegistry, se
             registre.ecue = fm_prof.ecue
             registre.type_seance = fm_prof.type_seance_par_defaut
             return
+    profil_periode = getattr(fm.periode, "profil_lmd", None) if fm else None
+    if profil_periode and profil_periode.semestre_id:
+        if registre.ue_id and registre.ue.semestre_id != profil_periode.semestre_id:
+            registre.ue = None
+            registre.ecue = None
+        elif registre.ecue_id and registre.ecue.ue.semestre_id != profil_periode.semestre_id:
+            registre.ue = None
+            registre.ecue = None
     if registre.ecue_id is None and seance.module_id:
-        ecue_auto = ECUERef.objects.filter(module_syget_id=seance.module_id).select_related("ue").first()
+        ecues = ECUERef.objects.filter(module_syget_id=seance.module_id).select_related("ue")
+        if profil_periode and profil_periode.semestre_id:
+            ecues = ecues.filter(ue__semestre_id=profil_periode.semestre_id)
+        ecue_auto = ecues.first()
         if ecue_auto is not None:
             registre.ecue = ecue_auto
             registre.ue = ecue_auto.ue
@@ -336,15 +356,10 @@ def construire_payload_synchronisation(
     )
 
     semestre_dict = None
-    fm = None
-    if registre.module_id:
-        fm = (
-            FormationModule.objects.filter(formation=formation, module_id=registre.module_id)
-            .select_related("periode")
-            .first()
-        )
+    date_seance = seance.date if seance else registre.snapshot_date
+    fm, ambigu = _formation_module_pour_seance(formation.pk, registre.module_id, date_seance)
     if fm and fm.periode_id:
-        p_prof = PeriodeProfilLMD.objects.filter(periode=fm.periode).select_related("semestre").first()
+        p_prof = getattr(fm.periode, "profil_lmd", None)
         semestre_dict = {
             "periode_syget_id": fm.periode_id,
             "periode_libelle": fm.periode.libelle,
@@ -352,7 +367,7 @@ def construire_payload_synchronisation(
             "code": p_prof.semestre.code if (p_prof and p_prof.semestre_id) else "",
             "libelle_lmd": p_prof.semestre.libelle if (p_prof and p_prof.semestre_id) else "",
         }
-    elif registre.ue_id and registre.ue.semestre_id:
+    elif not ambigu and registre.ue_id and registre.ue.semestre_id:
         semestre_dict = {
             "periode_syget_id": None,
             "periode_libelle": "",
@@ -480,7 +495,7 @@ def construire_payload_synchronisation(
                     "intitule": registre.ue.intitule,
                     "credits_ects": registre.ue.credits_ects,
                 }
-                if registre.ue_id
+                if registre.ue_id and not ambigu
                 else None
             ),
             "ecue": (
@@ -488,7 +503,7 @@ def construire_payload_synchronisation(
                     "code_technique": registre.ecue.code_technique,
                     "intitule": registre.ecue.intitule,
                 }
-                if registre.ecue_id
+                if registre.ecue_id and not ambigu
                 else None
             ),
             "module": (

@@ -7,8 +7,10 @@ from typing import Optional
 
 import openpyxl
 
+from apps.formations.occurrences import occurrence_pour_date
 from apps.parametrage.services import (
     niveau_groupe_id,
+    semestre_periode,
     volume_horaire_effectif_formation_module,
     volume_horaire_effectif_formation_module_pour_dispatch,
 )
@@ -343,9 +345,12 @@ class ExportSeancesService:
 
         formation_modules = list(
             FormationModule.objects.filter(formation_id=formation.pk)
-            .select_related("module")
+            .select_related("module", "periode__profil_lmd__semestre")
             .order_by("date_debut", "module__titre")
         )
+        occurrences = defaultdict(list)
+        for fm in formation_modules:
+            occurrences[fm.module_id].append(fm)
 
         groupes = {
             s.groupe_id: s.groupe for s in sorted(seances, key=lambda seance: (seance.groupe.nom, seance.groupe_id))
@@ -364,6 +369,12 @@ class ExportSeancesService:
                     seances_par_module_groupe.get((groupe_id, fm.module_id), []),
                     key=lambda s: (s.date, s.heure_debut, s.heure_fin),
                 )
+                if len(occurrences[fm.module_id]) > 1:
+                    # Une séance historique ne porte pas d'identifiant FormationModule.
+                    # Ne l'affecter à une occurrence que si sa date est non ambiguë.
+                    seances_module = [
+                        s for s in seances_module if occurrence_pour_date(occurrences[fm.module_id], s.date) == fm
+                    ]
                 if seances_module:
                     dt_debut = datetime.datetime.combine(
                         seances_module[0].date,
@@ -489,6 +500,7 @@ class ExportSeancesService:
             grade_principal,
             fm.module.titre,
             niveau_id=niveau_id,
+            semestre=semestre_periode(fm.periode),
         )
         if v is not None:
             return int(v)
@@ -501,6 +513,7 @@ class ExportSeancesService:
                     grade_principal,
                     fm.module.titre,
                     niveau_id=niveau_id,
+                    semestre=semestre_periode(fm.periode),
                 )
             )
         except ValueError:

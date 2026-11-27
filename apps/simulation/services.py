@@ -620,13 +620,15 @@ def estimer_date_fin(
 
 
 def _volume_horaire_formation_module(fm, type_formation_id: int | None, *, formation=None) -> int:
-    """Volume horaire estimé pour le niveau de la formation ou les grades historiques."""
+    """Volume estimé pour le niveau, le semestre de la période ou les grades historiques."""
     from apps.parametrage.models import ModuleTypeFormation
-    from apps.parametrage.services import niveau_formation_id, resoudre_association_niveau
+    from apps.parametrage.services import niveau_formation_id, resoudre_association_niveau, semestre_periode
 
     if type_formation_id:
         formation = formation or fm.formation
-        resolution = resoudre_association_niveau(fm.module_id, type_formation_id, niveau_formation_id(formation))
+        resolution = resoudre_association_niveau(
+            fm.module_id, type_formation_id, niveau_formation_id(formation), semestre=semestre_periode(fm.periode)
+        )
         if resolution.utilise_niveaux:
             if resolution.association is None:
                 return 0

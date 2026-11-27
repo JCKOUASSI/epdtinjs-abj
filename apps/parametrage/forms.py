@@ -304,12 +304,20 @@ class ModuleTypeFormationForm(forms.ModelForm):
     """Associe un module aux niveaux actifs du référentiel INJS, pas aux grades."""
 
     TOUS_NIVEAUX_SENTINEL = "__ALL__"
+    TOUS_SEMESTRES_SENTINEL = "__ALL__"
     niveaux_cibles = forms.MultipleChoiceField(
         choices=[],
         required=False,
         widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
         label="Niveaux académiques INJS concernés",
         help_text="Sans sélection ou avec « Tous les niveaux », aucune restriction de niveau n'est appliquée.",
+    )
+    semestres_cibles = forms.MultipleChoiceField(
+        choices=[],
+        required=False,
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
+        label="Semestres",
+        help_text="Sans sélection ou avec « Tous les semestres », aucune restriction de semestre n'est appliquée.",
     )
 
     class Meta:
@@ -324,7 +332,7 @@ class ModuleTypeFormationForm(forms.ModelForm):
         }
 
     def __init__(self, *args, **kwargs):
-        from apps.injs_lmd.models import NiveauRef
+        from apps.injs_lmd.models import NiveauRef, SemestreRef
 
         super().__init__(*args, **kwargs)
         self.fields["module"].queryset = Module.objects.filter(actif=True).order_by("titre")
@@ -336,12 +344,38 @@ class ModuleTypeFormationForm(forms.ModelForm):
         self.fields["niveaux_cibles"].choices = [(self.TOUS_NIVEAUX_SENTINEL, "Tous les niveaux")] + [
             (str(n.pk), f"{n.code} — {n.libelle}") for n in niveaux
         ]
+        semestres = list(
+            SemestreRef.objects.filter(actif=True, niveau__actif=True).select_related("niveau").order_by("numero")
+        )
+        self.fields["semestres_cibles"].choices = [(self.TOUS_SEMESTRES_SENTINEL, "Tous les semestres")] + [
+            (str(s.pk), f"{s.code} — {s.libelle} ({s.niveau.code})") for s in semestres
+        ]
+        self.semestres_niveaux = {str(s.pk): str(s.niveau_id) for s in semestres}
 
     def clean_niveaux_cibles(self):
         valeurs = self.cleaned_data.get("niveaux_cibles") or []
         if not valeurs or self.TOUS_NIVEAUX_SENTINEL in valeurs:
             return [None]
         return list(dict.fromkeys(int(valeur) for valeur in valeurs))
+
+    def clean_semestres_cibles(self):
+        valeurs = self.cleaned_data.get("semestres_cibles") or []
+        if not valeurs or self.TOUS_SEMESTRES_SENTINEL in valeurs:
+            return [None]
+        return list(dict.fromkeys(int(valeur) for valeur in valeurs))
+
+    def clean(self):
+        from apps.parametrage.services import verifier_correspondance_niveaux_semestres
+
+        cleaned = super().clean()
+        niveaux = cleaned.get("niveaux_cibles")
+        semestres = cleaned.get("semestres_cibles")
+        if niveaux and semestres:
+            try:
+                verifier_correspondance_niveaux_semestres(niveaux, semestres)
+            except ValueError as exc:
+                self.add_error("semestres_cibles", str(exc))
+        return cleaned
 
 
 class JourFerieForm(forms.ModelForm):

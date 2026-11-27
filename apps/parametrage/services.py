@@ -325,14 +325,29 @@ class ModuleParametrageService:
 
     @transaction.atomic
     def associer_niveaux(
-        self, *, module_id: int, type_formation_id: int, niveau_ids: list[int | None], volume_horaire_defaut: int
+        self,
+        *,
+        module_id: int,
+        type_formation_id: int,
+        niveau_ids: list[int | None],
+        volume_horaire_defaut: int,
+        semestre_ids: list[int | None] | None = None,
     ) -> None:
-        """Crée ou met à jour atomiquement une règle par niveau (ou une règle générale)."""
-        for niveau_id in niveau_ids:
+        """Crée atomiquement des règles par semestre, par niveau ou générales."""
+        niveau_ids = niveau_ids or [None]
+        semestre_ids = semestre_ids or [None]
+        verifier_correspondance_niveaux_semestres(niveau_ids, semestre_ids)
+        if semestre_ids == [None]:
+            cibles = [(niveau_id, None) for niveau_id in niveau_ids]
+        else:
+            # Le niveau est porté par SemestreRef : ne pas dupliquer cette relation.
+            cibles = [(None, semestre_id) for semestre_id in semestre_ids]
+        for niveau_id, semestre_id in cibles:
             ModuleTypeFormationNiveau.objects.update_or_create(
                 module_id=module_id,
                 type_formation_id=type_formation_id,
                 niveau_id=niveau_id,
+                semestre_id=semestre_id,
                 defaults={"volume_horaire_defaut": volume_horaire_defaut},
             )
 
@@ -347,12 +362,36 @@ class ModuleParametrageService:
         ModuleTypeFormationNiveau.objects.filter(pk=association_id).delete()
 
 
+def verifier_correspondance_niveaux_semestres(niveau_ids: list[int | None], semestre_ids: list[int | None]) -> None:
+    """Refuse les sélections mixtes incohérentes ou les références inactives."""
+    from apps.injs_lmd.models import NiveauRef, SemestreRef
+
+    if None in niveau_ids and niveau_ids != [None] or None in semestre_ids and semestre_ids != [None]:
+        raise ValueError("Le choix « Tous » ne peut pas être mélangé à une sélection précise.")
+    if niveau_ids != [None]:
+        niveaux_actifs = set(NiveauRef.objects.filter(pk__in=niveau_ids, actif=True).values_list("pk", flat=True))
+        if niveaux_actifs != set(niveau_ids):
+            raise ValueError("Sélectionnez uniquement des niveaux INJS actifs.")
+    if semestre_ids == [None]:
+        return
+    semestres = list(SemestreRef.objects.filter(pk__in=semestre_ids, actif=True, niveau__actif=True))
+    if {s.pk for s in semestres} != set(semestre_ids):
+        raise ValueError("Sélectionnez uniquement des semestres actifs liés à un niveau actif.")
+    if niveau_ids != [None] and {s.niveau_id for s in semestres} != set(niveau_ids):
+        raise ValueError(
+            "Les semestres choisis doivent correspondre aux niveaux cochés, avec au moins un semestre par niveau. "
+            "Vous pouvez aussi choisir « Tous les semestres »."
+        )
+
+
 @dataclass(frozen=True)
 class ResolutionModuleNiveau:
-    """Si ``utilise_niveaux``, une association absente signifie que le niveau est exclu."""
+    """Une règle absente exclut le module ; ``semestre_requis`` indique comment y remédier."""
 
     utilise_niveaux: bool
     association: ModuleTypeFormationNiveau | None = None
+    semestre_requis: bool = False
+    niveau_semestre_incompatible: bool = False
 
 
 def niveau_formation_id(formation) -> int | None:
@@ -369,36 +408,62 @@ def niveau_groupe_id(groupe) -> int | None:
     return niveau_formation_id(groupe.formation)
 
 
-def choisir_association_niveau(
-    associations, niveau_id: int | None, *, historique_existe: bool
-) -> ResolutionModuleNiveau:
-    """Arbitre entre niveaux et anciennes règles de grade sans les confondre.
+def semestre_periode(periode):
+    """Semestre explicitement relié à une période, sans déduire de son nom ou de ses dates."""
+    profil = getattr(periode, "profil_lmd", None) if periode else None
+    return profil.semestre if profil and profil.semestre_id else None
 
-    Pour une formation non qualifiée, les règles historiques existantes gardent
-    leur comportement ; sinon seule une règle « tous niveaux » est applicable.
-    Pour une formation qualifiée, les règles de niveau priment sur l'historique.
+
+def choisir_association_niveau(
+    associations, niveau_id: int | None, *, historique_existe: bool, semestre=None
+) -> ResolutionModuleNiveau:
+    """Résout semestre précis > niveau précis > règle générale, sans convertir les grades.
+
+    Une nouvelle règle par semestre ne supprime ni ne remplace les règles antérieures :
+    sans semestre applicable, celles-ci conservent leur comportement historique.
     """
     associations = list(associations)
-    if not associations or (niveau_id is None and historique_existe):
+    if not associations:
         return ResolutionModuleNiveau(False)
-    exacte = next((a for a in associations if niveau_id is not None and a.niveau_id == niveau_id), None)
-    generale = next((a for a in associations if a.niveau_id is None), None)
-    return ResolutionModuleNiveau(True, exacte or generale)
+    if semestre is not None and niveau_id is not None and semestre.niveau_id != niveau_id:
+        return ResolutionModuleNiveau(True, niveau_semestre_incompatible=True)
+
+    regles_niveaux = [a for a in associations if a.semestre_id is None]
+    semestre_exact = next((a for a in associations if semestre is not None and a.semestre_id == semestre.pk), None)
+    if semestre_exact is not None:
+        return ResolutionModuleNiveau(True, semestre_exact)
+    if historique_existe and (not regles_niveaux or (niveau_id is None and semestre is None)):
+        return ResolutionModuleNiveau(False)
+
+    niveau_effectif = niveau_id or (semestre.niveau_id if semestre is not None else None)
+    niveau_exact = next(
+        (a for a in regles_niveaux if niveau_effectif is not None and a.niveau_id == niveau_effectif), None
+    )
+    generale = next((a for a in regles_niveaux if a.niveau_id is None), None)
+    association = niveau_exact or generale
+    semestre_requis = bool(
+        association is None
+        and semestre is None
+        and any(a.semestre_id and (niveau_id is None or a.semestre.niveau_id == niveau_id) for a in associations)
+    )
+    return ResolutionModuleNiveau(True, association, semestre_requis)
 
 
 def resoudre_association_niveau(
-    module_id: int, type_formation_id: int, niveau_id: int | None
+    module_id: int, type_formation_id: int, niveau_id: int | None, *, semestre=None
 ) -> ResolutionModuleNiveau:
-    """Résout la règle académique ; les niveaux inactifs existants restent valables."""
+    """Résout les règles académiques, y compris celles liées à un semestre inactif existant."""
     associations = list(
-        ModuleTypeFormationNiveau.objects.filter(module_id=module_id, type_formation_id=type_formation_id)
+        ModuleTypeFormationNiveau.objects.filter(
+            module_id=module_id, type_formation_id=type_formation_id
+        ).select_related("semestre")
     )
     historique_existe = bool(
         associations
-        and niveau_id is None
+        and (niveau_id is None or not any(a.semestre_id is None for a in associations))
         and ModuleTypeFormation.objects.filter(module_id=module_id, type_formation_id=type_formation_id).exists()
     )
-    return choisir_association_niveau(associations, niveau_id, historique_existe=historique_existe)
+    return choisir_association_niveau(associations, niveau_id, historique_existe=historique_existe, semestre=semestre)
 
 
 def resolve_module_type_formation_association(
@@ -468,6 +533,8 @@ def volume_horaire_effectif_formation_module_pour_dispatch(
     module_titre: str = "",
     *,
     niveau_id: int | None = None,
+    semestre=None,
+    exige_semestre: bool = False,
 ) -> int | None:
     """
     Volume pour la génération de planning par groupe.
@@ -484,9 +551,18 @@ def volume_horaire_effectif_formation_module_pour_dispatch(
     Si le grade du groupe est inconnu (chaîne vide), le repli sur le volume « tous grades » reste autorisé.
     Une règle académique applicable est résolue séparément, sans interpréter le niveau comme un grade.
     """
-    resolution = resoudre_association_niveau(module_id, type_formation_id, niveau_id)
+    resolution = resoudre_association_niveau(module_id, type_formation_id, niveau_id, semestre=semestre)
     if resolution.utilise_niveaux:
         if resolution.association is None:
+            if exige_semestre and (resolution.semestre_requis or resolution.niveau_semestre_incompatible):
+                titre = module_titre or f"module #{module_id}"
+                if resolution.semestre_requis:
+                    raise ValueError(
+                        f"Module « {titre} » : renseignez le semestre INJS de sa période avant de générer le planning."
+                    )
+                raise ValueError(
+                    f"Module « {titre} » : le semestre de sa période ne correspond pas au niveau INJS du groupe."
+                )
             return None
         if volume_horaire_stocke is not None:
             return int(volume_horaire_stocke)
@@ -542,6 +618,7 @@ def volume_horaire_effectif_formation_module(
     module_titre: str = "",
     *,
     niveau_id: int | None = None,
+    semestre=None,
 ) -> int:
     """
     Volume en heures pour un groupe : valeur explicite sur ``FormationModule`` si renseignée,
@@ -551,10 +628,10 @@ def volume_horaire_effectif_formation_module(
     Pour le **dispatch** (planning), utiliser ``volume_horaire_effectif_formation_module_pour_dispatch`` :
     le repli « tous grades » n'est pas appliqué lorsque le grade du groupe est connu.
     """
-    resolution = resoudre_association_niveau(module_id, type_formation_id, niveau_id)
+    resolution = resoudre_association_niveau(module_id, type_formation_id, niveau_id, semestre=semestre)
     if resolution.utilise_niveaux:
         if resolution.association is None:
-            raise ValueError("Ce module n'est pas associé au niveau académique INJS demandé.")
+            raise ValueError("Ce module n'est pas associé au niveau ou au semestre INJS demandé.")
         if volume_horaire_stocke is not None:
             return int(volume_horaire_stocke)
         return int(resolution.association.volume_horaire_defaut)

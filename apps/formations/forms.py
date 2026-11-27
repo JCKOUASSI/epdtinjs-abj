@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from django import forms
+from django.db.models import Q
 
+from apps.injs_lmd.models import SemestreRef
 from apps.parametrage.models import Batiment, Grade, Salle, Site
 from apps.referentiels.models import Module
 
@@ -70,6 +72,11 @@ class FormationForm(forms.ModelForm):
         return values[0]
 
 
+class SemestreChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, semestre):
+        return f"{semestre.code} — {semestre.libelle} ({semestre.niveau.code})"
+
+
 class FormationPeriodeForm(forms.Form):
     """Formulaire de création / modification d'une période pédagogique."""
 
@@ -93,11 +100,25 @@ class FormationPeriodeForm(forms.Form):
         label="Contrainte de rythme mensuel",
         help_text="Une seule option : semaines planifiables par mois ou tout le mois.",
     )
+    semestre = SemestreChoiceField(
+        queryset=SemestreRef.objects.none(),
+        required=False,
+        empty_label="— Aucun semestre INJS —",
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+        label="Semestre INJS",
+    )
 
     def __init__(self, *args, instance: FormationPeriode | None = None, formation: Formation | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.instance = instance
         self.formation = formation
+        profil_periode = getattr(instance, "profil_lmd", None) if instance is not None else None
+        semestre_actuel_id = profil_periode.semestre_id if profil_periode else None
+        choix = Q(actif=True, niveau__actif=True)
+        if semestre_actuel_id:
+            choix |= Q(pk=semestre_actuel_id)
+        self.fields["semestre"].queryset = SemestreRef.objects.filter(choix).select_related("niveau").order_by("numero")
+        self.fields["semestre"].initial = semestre_actuel_id
         if instance is not None:
             self.fields["libelle"].initial = instance.libelle
             self.fields["date_debut"].initial = instance.date_debut
@@ -124,6 +145,15 @@ class FormationPeriodeForm(forms.Form):
         fin = cleaned.get("date_fin")
         if debut and fin and fin < debut:
             raise forms.ValidationError("La date de fin doit être postérieure à la date de début.")
+        semestre = cleaned.get("semestre")
+        profil_formation = getattr(self.formation, "profil_lmd", None) if self.formation is not None else None
+        if (
+            semestre
+            and profil_formation
+            and profil_formation.niveau_id
+            and semestre.niveau_id != profil_formation.niveau_id
+        ):
+            self.add_error("semestre", "Le semestre doit appartenir au niveau académique INJS de la formation.")
         return cleaned
 
 

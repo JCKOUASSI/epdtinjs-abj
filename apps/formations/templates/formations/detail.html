@@ -280,6 +280,7 @@
               <thead class="table-light">
                 <tr>
                   <th>Libellé</th>
+                  <th>Semestre INJS</th>
                   <th class="text-center">Début</th>
                   <th class="text-center">Fin</th>
                   <th>Rythme mensuel</th>
@@ -291,6 +292,7 @@
                 {% for p in periodes %}
                 <tr>
                   <td class="fw-semibold">{{ p.libelle }}</td>
+                  <td class="small">{% if p.profil_lmd.semestre_id %}{{ p.profil_lmd.semestre.code }} — {{ p.profil_lmd.semestre.niveau.code }}{% else %}<span class="text-muted">Non renseigné</span>{% endif %}</td>
                   <td class="text-center small">{{ p.date_debut|date:"d/m/Y" }}</td>
                   <td class="text-center small">{{ p.date_fin|date:"d/m/Y" }}</td>
                   <td><span class="badge bg-secondary-subtle text-secondary">{{ p.get_rythme_mensuel_display }}</span></td>
@@ -310,12 +312,23 @@
                   </td>
                 </tr>
                 <tr class="collapse" id="periode-edit-{{ p.pk }}">
-                  <td colspan="6" class="bg-light">
+                  <td colspan="7" class="bg-light">
                     <form method="post" action="{% url 'formations:periode_edit' formation.pk p.pk %}" class="row g-2 align-items-end py-2">
                       {% csrf_token %}
                       <div class="col-md-3">
                         <label class="form-label small mb-0">Libellé</label>
                         <input type="text" name="libelle" class="form-control form-control-sm" value="{{ p.libelle }}" required>
+                      </div>
+                      <div class="col-md-2">
+                        <label class="form-label small mb-0" for="semestre_{{ p.pk }}">Semestre INJS</label>
+                        <select name="semestre" id="semestre_{{ p.pk }}" class="form-select form-select-sm">
+                          <option value="">— Aucun semestre INJS —</option>
+                          {% for s in semestres %}
+                            {% if s.actif and s.niveau.actif or p.profil_lmd.semestre_id == s.pk %}
+                            <option value="{{ s.pk }}" {% if p.profil_lmd.semestre_id == s.pk %}selected{% endif %}>{{ s.code }} — {{ s.niveau.code }}{% if not s.actif or not s.niveau.actif %} (inactif){% endif %}</option>
+                            {% endif %}
+                          {% endfor %}
+                        </select>
                       </div>
                       <div class="col-md-2">
                         <label class="form-label small mb-0">Début</label>
@@ -344,7 +357,7 @@
                   </td>
                 </tr>
                 {% empty %}
-                <tr><td colspan="6" class="text-muted text-center">Aucune période.</td></tr>
+                <tr><td colspan="7" class="text-muted text-center">Aucune période.</td></tr>
                 {% endfor %}
               </tbody>
             </table>
@@ -355,6 +368,10 @@
               <div class="col-md-3">
                 <label class="form-label small fw-semibold mb-1">Nouvelle période — libellé</label>
                 {{ periode_form.libelle }}
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small fw-semibold mb-1" for="{{ periode_form.semestre.id_for_label }}">Semestre INJS</label>
+                {{ periode_form.semestre }}
               </div>
               <div class="col-md-2">
                 <label class="form-label small fw-semibold mb-1">Début</label>
@@ -481,12 +498,18 @@
           <form method="post" action="{% url 'formations:module_add' formation.pk %}" class="border-top pt-3">
             {% csrf_token %}
             <p class="small text-muted mb-2">
-              Les modules associés à un niveau INJS sont filtrés selon la qualification académique de la formation.
+              Les modules sont filtrés selon le niveau INJS de la formation et le semestre de la période choisie.
               Les grades ci-dessous sont des critères administratifs distincts.
               {% if niveau_associations_sans_qualification %}
-              Renseignez le niveau de la formation ci-dessus pour voir les modules ciblés par niveau.
+              Renseignez le niveau de la formation ou le semestre de la période pour voir les modules ciblés.
               {% endif %}
             </p>
+            {% if semestre_associations_sans_periode %}
+            <div class="alert alert-info py-2 px-3 small">
+              Certaines associations exigent un semestre INJS : renseignez-le dans la période concernée pour afficher ces modules.
+              Les règles par niveau ou par grade déjà enregistrées restent utilisables.
+            </div>
+            {% endif %}
             {% if module_form.non_field_errors %}
             <div class="alert alert-danger py-2 px-3 small">
               {% for error in module_form.non_field_errors %}
@@ -617,7 +640,7 @@
 {{ batiments_data|json_script:"batiments-data" }}
 {{ salles_data|json_script:"salles-data" }}
 {{ periodes_data|json_script:"periodes-data" }}
-{{ module_volumes_data|json_script:"module-volumes-data" }}
+{{ module_volumes_par_periode_data|json_script:"module-volumes-par-periode-data" }}
 {{ modules_catalog_data|json_script:"modules-catalog-data" }}
 {{ module_form.selected_module_id_strs|json_script:"selected-module-ids" }}
 <script>
@@ -634,7 +657,8 @@
 
     if (!sitesWrap || !batimentsWrap || !sallesWrap || !modulesWrap) return;
     const periodesData = JSON.parse(document.getElementById("periodes-data").textContent);
-    const moduleVolumesData = JSON.parse(document.getElementById("module-volumes-data").textContent);
+    const moduleVolumesParPeriode = JSON.parse(document.getElementById("module-volumes-par-periode-data").textContent);
+    let moduleVolumesData = [];
     const modulesCatalogData = JSON.parse(document.getElementById("modules-catalog-data").textContent);
     const preselectedModuleIds = new Set(
       JSON.parse(document.getElementById("selected-module-ids").textContent).map((v) => Number(v))
@@ -835,7 +859,7 @@
       );
 
       if (generic && generic.niveau_injs) {
-        volumeHint.textContent = `Volume estimé : ${generic.volume_horaire_defaut}h (selon le niveau INJS de la formation).`;
+        volumeHint.textContent = `Volume estimé : ${generic.volume_horaire_defaut}h (selon le niveau et le semestre INJS).`;
         volumeHint.className = "small mt-1 text-primary fw-semibold";
         return;
       }
@@ -904,16 +928,22 @@
       if (!periodeSelect || !periodeHint) return;
       const id = Number(periodeSelect.value);
       const p = periodesData.find((item) => Number(item.id) === id);
+      moduleVolumesData = moduleVolumesParPeriode[String(id)] || [];
       if (!p) {
-        periodeHint.textContent = "";
+        periodeHint.textContent = "Choisissez une période pour afficher les modules disponibles.";
         return;
       }
+      const semestre = p.semestre ? ` — Semestre INJS : ${p.semestre}` : " — Semestre INJS non renseigné";
+      const avertissement = p.semestre_requis ? " Certains modules exigent de renseigner ce semestre." : "";
       periodeHint.textContent =
-        `Calendrier : ${p.date_debut} → ${p.date_fin} — Rythme : ${p.rythme}.`;
+        `Calendrier : ${p.date_debut} → ${p.date_fin} — Rythme : ${p.rythme}${semestre}.${avertissement}`;
     }
 
     if (periodeSelect) {
-      periodeSelect.addEventListener("change", updatePeriodeHint);
+      periodeSelect.addEventListener("change", () => {
+        updatePeriodeHint();
+        renderModules();
+      });
       updatePeriodeHint();
     }
 

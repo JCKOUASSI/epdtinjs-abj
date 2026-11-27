@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import datetime
 import logging
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
+from apps.formations.occurrences import occurrence_pour_date
 from apps.formations.rythme import rythme_mensuel_effectif_pour_module
-from apps.parametrage.services import niveau_groupe_id, volume_horaire_effectif_formation_module_pour_dispatch
+from apps.parametrage.services import (
+    niveau_groupe_id,
+    semestre_periode,
+    volume_horaire_effectif_formation_module_pour_dispatch,
+)
 from apps.seances.models import Seance
 from apps.seances.planning import trainer_allocator as planning_trainers
 
@@ -74,7 +79,9 @@ class GroupePlanningOrchestrator:
         grade_principal = self._service._grade_principal_groupe(groupe)
         niveau_id = niveau_groupe_id(groupe)
         formation_modules = list(
-            groupe.formation.modules.select_related("periode", "formation").order_by("date_debut", "module__titre")
+            groupe.formation.modules.select_related("periode__profil_lmd__semestre", "formation", "module").order_by(
+                "date_debut", "module__titre"
+            )
         )
         params = get_parametres_pour_formation(groupe.formation_id)
         jours_feries = set(JourFerie.objects.filter(actif=True).values_list("date", flat=True))
@@ -156,11 +163,22 @@ class GroupePlanningOrchestrator:
         salle_usage_counts: dict[str, int] = {}
         module_salle_usage_counts: dict[tuple[int, str], int] = {}
         module_par_date: dict[datetime.date, int] = {}
-        minutes_sanctuarisees_par_module: Counter[int] = Counter()
+        occurrences_par_module = defaultdict(list)
+        for fm in formation_modules:
+            occurrences_par_module[fm.module_id].append(fm)
+        minutes_sanctuarisees_par_occurrence: Counter[int] = Counter()
         creneaux_sanctuarises_groupe: list[tuple[datetime.date, datetime.time, datetime.time]] = []
         seances_jour_sanctuarisees: Counter[datetime.date] = Counter()
         for s_lock in seances_sanctuarisees:
-            minutes_sanctuarisees_par_module[s_lock.module_id] += int(s_lock.duree_minutes or 0)
+            occurrences = occurrences_par_module[s_lock.module_id]
+            occurrence = occurrence_pour_date(occurrences, s_lock.date)
+            if occurrence is None and len(occurrences) > 1:
+                raise ValueError(
+                    f"La séance protégée du {s_lock.date:%d/%m/%Y} ne peut pas être reliée sans ambiguïté "
+                    "à une période de ce module. Vérifiez les dates des périodes avant de régénérer."
+                )
+            if occurrence is not None:
+                minutes_sanctuarisees_par_occurrence[occurrence.pk] += int(s_lock.duree_minutes or 0)
             creneaux_sanctuarises_groupe.append((s_lock.date, s_lock.heure_debut, s_lock.heure_fin))
             seances_jour_sanctuarisees[s_lock.date] += 1
             module_par_date.setdefault(s_lock.date, s_lock.module_id)
@@ -207,6 +225,8 @@ class GroupePlanningOrchestrator:
                 grade_principal,
                 fm.module.titre,
                 niveau_id=niveau_id,
+                semestre=semestre_periode(fm.periode),
+                exige_semestre=True,
             )
             if heures_vol is None or heures_vol <= 0:
                 logger.info(
@@ -247,6 +267,7 @@ class GroupePlanningOrchestrator:
         salle_verrou_groupe: str = ""
 
         for fm, heures_vol in modules_avec_volume:
+            debut_seances_occurrence = len(seances)
             module_date_debut = fm.date_debut or formation.date_debut
             module_date_fin = fm.date_fin or formation.date_fin
             heures_prevues = float(heures_vol)
@@ -316,7 +337,7 @@ class GroupePlanningOrchestrator:
             sites_module = self._service._split_noms(fm.site_nom)
             batiments_module = self._service._split_noms(fm.batiment_nom)
             minutes_initial = heures_vol * 60
-            minutes_restants = max(0, minutes_initial - minutes_sanctuarisees_par_module.get(fm.module_id, 0))
+            minutes_restants = max(0, minutes_initial - minutes_sanctuarisees_par_occurrence.get(fm.pk, 0))
             current_date = module_date_debut
             premiere_salle_choisie = salle_verrou_groupe if verrou_salle_groupe_actif else ""
             fallback_formateur = {
@@ -655,7 +676,7 @@ class GroupePlanningOrchestrator:
                 )
 
             if repartir_reliquat_actif and minutes_restants > 0:
-                seances_module_courant = [se for se in seances if se.module_id == fm.module_id]
+                seances_module_courant = seances[debut_seances_occurrence:]
                 avant = minutes_restants
                 minutes_restants = self._service._etendre_seances_avec_reliquat(
                     seances_module_courant, seances, minutes_restants, occupations

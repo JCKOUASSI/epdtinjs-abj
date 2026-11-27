@@ -395,18 +395,24 @@ class FormationPeriodeAddView(RoleProtectedMixin, View):
         form = FormationPeriodeForm(request.POST, formation=formation)
         if form.is_valid():
             try:
-                FormationService(FormationRepository(), FormationModuleRepository()).ajouter_periode(
-                    formation_id=pk,
-                    libelle=form.cleaned_data["libelle"],
-                    date_debut=form.cleaned_data["date_debut"],
-                    date_fin=form.cleaned_data["date_fin"],
-                    rythme_mensuel=form.cleaned_data["rythme_mensuel"],
-                )
+                from apps.injs_lmd.models import PeriodeProfilLMD
+
+                with transaction.atomic():
+                    periode = FormationService(FormationRepository(), FormationModuleRepository()).ajouter_periode(
+                        formation_id=pk,
+                        libelle=form.cleaned_data["libelle"],
+                        date_debut=form.cleaned_data["date_debut"],
+                        date_fin=form.cleaned_data["date_fin"],
+                        rythme_mensuel=form.cleaned_data["rythme_mensuel"],
+                    )
+                    if form.cleaned_data["semestre"]:
+                        PeriodeProfilLMD.objects.create(periode=periode, semestre=form.cleaned_data["semestre"])
                 messages.success(request, "Période ajoutée.")
             except ValueError as e:
                 messages.error(request, str(e))
         else:
-            messages.error(request, "Merci de corriger le formulaire de période.")
+            details = " ".join(str(error) for errors in form.errors.values() for error in errors)
+            messages.error(request, f"Période non enregistrée. {details}")
         return redirect("formations:detail", pk=pk)
 
 
@@ -421,19 +427,28 @@ class FormationPeriodeUpdateView(RoleProtectedMixin, View):
         form = FormationPeriodeForm(request.POST, instance=periode, formation=formation)
         if form.is_valid():
             try:
-                FormationService(FormationRepository(), FormationModuleRepository()).modifier_periode(
-                    periode_id=periode.pk,
-                    formation_id=pk,
-                    libelle=form.cleaned_data["libelle"],
-                    date_debut=form.cleaned_data["date_debut"],
-                    date_fin=form.cleaned_data["date_fin"],
-                    rythme_mensuel=form.cleaned_data["rythme_mensuel"],
-                )
+                from apps.injs_lmd.models import PeriodeProfilLMD
+
+                with transaction.atomic():
+                    FormationService(FormationRepository(), FormationModuleRepository()).modifier_periode(
+                        periode_id=periode.pk,
+                        formation_id=pk,
+                        libelle=form.cleaned_data["libelle"],
+                        date_debut=form.cleaned_data["date_debut"],
+                        date_fin=form.cleaned_data["date_fin"],
+                        rythme_mensuel=form.cleaned_data["rythme_mensuel"],
+                    )
+                    # Les anciennes soumissions qui n'envoient pas ce champ ne modifient pas la qualification.
+                    if "semestre" in request.POST:
+                        PeriodeProfilLMD.objects.update_or_create(
+                            periode=periode, defaults={"semestre": form.cleaned_data["semestre"]}
+                        )
                 messages.success(request, "Période mise à jour.")
             except ValueError as e:
                 messages.error(request, str(e))
         else:
-            messages.error(request, "Merci de corriger le formulaire de période.")
+            details = " ".join(str(error) for errors in form.errors.values() for error in errors)
+            messages.error(request, f"Période non enregistrée. {details}")
         return redirect("formations:detail", pk=pk)
 
 

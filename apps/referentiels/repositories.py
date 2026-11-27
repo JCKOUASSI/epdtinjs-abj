@@ -73,9 +73,9 @@ class ModuleRepository(BaseRepository[Module]):
                 Prefetch("type_associations", queryset=ModuleTypeFormation.objects.select_related("type_formation")),
                 Prefetch(
                     "niveau_associations",
-                    queryset=ModuleTypeFormationNiveau.objects.select_related("type_formation", "niveau").order_by(
-                        "niveau__ordre", "niveau__code"
-                    ),
+                    queryset=ModuleTypeFormationNiveau.objects.select_related(
+                        "type_formation", "niveau", "semestre__niveau"
+                    ).order_by("niveau__ordre", "niveau__code", "semestre__numero"),
                 ),
             )
             .all()

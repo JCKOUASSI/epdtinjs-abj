@@ -56,12 +56,19 @@ class FormationService:
         self._module_repo = module_repo
 
     @staticmethod
-    def _verifier_niveau_module(formation: Formation, module_id: int):
-        from apps.parametrage.services import niveau_formation_id, resoudre_association_niveau
+    def _verifier_niveau_module(formation: Formation, module_id: int, *, periode: FormationPeriode | None = None):
+        from apps.parametrage.services import niveau_formation_id, resoudre_association_niveau, semestre_periode
 
         niveau_id = niveau_formation_id(formation)
-        resolution = resoudre_association_niveau(module_id, formation.type_formation_id, niveau_id)
+        semestre = semestre_periode(periode)
+        resolution = resoudre_association_niveau(module_id, formation.type_formation_id, niveau_id, semestre=semestre)
         if resolution.utilise_niveaux and resolution.association is None:
+            if resolution.semestre_requis:
+                raise ValueError(
+                    "Ce module est associé à des semestres INJS précis. Renseignez le semestre INJS de la période choisie."
+                )
+            if semestre is not None:
+                raise ValueError("Ce module n'est pas associé au semestre INJS de cette période ou à son niveau.")
             if niveau_id is None:
                 raise ValueError(
                     "Ce module est associé à des niveaux INJS précis. Renseignez le niveau académique de la formation."
@@ -694,7 +701,7 @@ class FormationService:
         batiment_noms = [b.strip() for b in (batiment_noms or []) if b.strip()]
         salle_noms = [s.strip() for s in (salle_noms or []) if s.strip()]
         grade_cible = encode_grade_cibles(grade_cible)
-        resolution_niveau = self._verifier_niveau_module(formation, module_id)
+        resolution_niveau = self._verifier_niveau_module(formation, module_id, periode=periode)
         if volume_horaire is None:
             volume_horaire = self._volume_horaire_stocke_depuis_parametrage(
                 formation, module_id, grade_cible, resolution_niveau
@@ -799,7 +806,7 @@ class FormationService:
         batiment_noms = [b.strip() for b in (batiment_noms or []) if b.strip()]
         salle_noms = [s.strip() for s in (salle_noms or []) if s.strip()]
         grade_cible = encode_grade_cibles(grade_cible)
-        resolution_niveau = self._verifier_niveau_module(formation, module_id)
+        resolution_niveau = self._verifier_niveau_module(formation, module_id, periode=periode)
 
         if volume_horaire is None:
             volume_horaire = self._volume_horaire_stocke_depuis_parametrage(

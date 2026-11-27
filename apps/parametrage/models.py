@@ -433,8 +433,9 @@ class ModuleTypeFormation(models.Model):
 class ModuleTypeFormationNiveau(models.Model):
     """Association académique INJS, distincte des règles de grades historiques.
 
-    Un niveau vide signifie « tous les niveaux », y compris les niveaux ajoutés
-    ultérieurement au référentiel. Une règle précise prime sur cette règle générale.
+    Une règle cible soit un semestre, soit un niveau, soit tous les niveaux.
+    Le niveau d'un semestre est toujours celui du référentiel SemestreRef.
+    Une règle par semestre prime sur une règle par niveau, puis sur la règle générale.
     """
 
     module = models.ForeignKey(
@@ -453,11 +454,19 @@ class ModuleTypeFormationNiveau(models.Model):
         null=True,
         blank=True,
         related_name="module_type_associations",
-        help_text="Niveau académique INJS ; vide signifie tous les niveaux.",
+        help_text="Niveau ciblé ; vide sans semestre signifie tous les niveaux INJS.",
+    )
+    semestre = models.ForeignKey(
+        "injs_lmd.SemestreRef",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="module_type_associations",
+        help_text="Semestre INJS ciblé ; vide signifie tous les semestres du niveau.",
     )
     volume_horaire_defaut = models.PositiveIntegerField(
         validators=[MinValueValidator(1)],
-        help_text="Volume horaire par défaut en heures pour ce type et ce niveau.",
+        help_text="Volume horaire par défaut en heures pour ce type, ce niveau ou ce semestre.",
     )
 
     class Meta:
@@ -466,19 +475,33 @@ class ModuleTypeFormationNiveau(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["module", "type_formation", "niveau"],
-                condition=models.Q(niveau__isnull=False),
+                condition=models.Q(niveau__isnull=False, semestre__isnull=True),
                 name="uniq_module_type_niveau_injs",
             ),
             models.UniqueConstraint(
                 fields=["module", "type_formation"],
-                condition=models.Q(niveau__isnull=True),
+                condition=models.Q(niveau__isnull=True, semestre__isnull=True),
                 name="uniq_module_type_tous_niveaux",
+            ),
+            models.UniqueConstraint(
+                fields=["module", "type_formation", "semestre"],
+                condition=models.Q(semestre__isnull=False),
+                name="uniq_module_type_semestre_injs",
+            ),
+            models.CheckConstraint(
+                check=models.Q(semestre__isnull=True) | models.Q(niveau__isnull=True),
+                name="module_niveau_ou_semestre",
             ),
         ]
 
     def __str__(self) -> str:
-        niveau = self.niveau.code if self.niveau_id else "Tous niveaux INJS"
-        return f"{self.module.titre} → {self.type_formation.code} [{niveau}] : {self.volume_horaire_defaut}h"
+        if self.semestre_id:
+            cible = f"{self.semestre.niveau.code} / {self.semestre.code}"
+        elif self.niveau_id:
+            cible = f"{self.niveau.code} / tous semestres"
+        else:
+            cible = "Tous niveaux et semestres INJS"
+        return f"{self.module.titre} → {self.type_formation.code} [{cible}] : {self.volume_horaire_defaut}h"
 
 
 class JourFerie(models.Model):

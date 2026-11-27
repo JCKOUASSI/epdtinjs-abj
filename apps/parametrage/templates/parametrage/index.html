@@ -279,14 +279,17 @@
                   {% endfor %}
                   {% for assoc in module.niveau_associations.all %}
                     {% if assoc.type_formation_id == tf.pk %}
-                      <span class="badge bg-info bg-opacity-10 text-info fw-semibold" title="{{ assoc.niveau.libelle|default:'Tous les niveaux INJS' }}">
-                        {% if assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% if not assoc.niveau.actif %} (inactif){% endif %}{% else %}Tous niveaux INJS{% endif %} : {{ assoc.volume_horaire_defaut }}h
+                      <span class="badge bg-info bg-opacity-10 text-info fw-semibold">
+                        {% if assoc.semestre_id %}{{ assoc.semestre.niveau.code }} / {{ assoc.semestre.code }}{% if not assoc.semestre.actif or not assoc.semestre.niveau.actif %} (inactif){% endif %}
+                        {% elif assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% if not assoc.niveau.actif %} (inactif){% endif %} / Tous semestres
+                        {% else %}Tous niveaux et semestres INJS{% endif %} : {{ assoc.volume_horaire_defaut }}h
                       </span>
                       {% if perms.parametrage.delete_moduletypeformation %}
                       <form method="post" action="{% url 'parametrage:module_niveau_dissocier' assoc.pk %}" class="d-inline"
-                            data-confirm="Retirer cette association par niveau INJS ?">
+                            data-confirm="Retirer cette association par niveau ou semestre INJS ?">
                         {% csrf_token %}
-                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger" aria-label="Retirer l'association de niveau">
+                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger"
+                                aria-label="Retirer {{ module.titre }} / {{ tf.code }} / {% if assoc.semestre_id %}{{ assoc.semestre.code }}{% elif assoc.niveau_id %}{{ assoc.niveau.code }}{% else %}tous niveaux et semestres{% endif %}">
                           <i class="bi bi-x-circle-fill"></i>
                         </button>
                       </form>
@@ -305,7 +308,7 @@
                   {% endfor %}
                   {% for assoc in module.niveau_associations.all %}
                     <span class="badge rounded-pill modules-dispo-badge" style="background:#eff6ff;color:#1d4ed8;">
-                      {{ assoc.type_formation.code }} / {% if assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% else %}Tous niveaux INJS{% endif %}
+                      {{ assoc.type_formation.code }} / {% if assoc.semestre_id %}{{ assoc.semestre.niveau.code }} / {{ assoc.semestre.code }}{% elif assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% else %}Tous niveaux INJS{% endif %}
                     </span>
                   {% endfor %}
                   {% if not module.type_associations.all and not module.niveau_associations.all %}
@@ -356,7 +359,8 @@
                 <label for="{{ module_type_form.type_formation.id_for_label }}" class="form-label small fw-semibold mb-1">Type de formation</label>
                 {{ module_type_form.type_formation }}
               </div>
-              <fieldset class="border rounded px-2 py-1 bg-white" style="min-width:220px;" aria-describedby="niveaux-association-help">
+              <div class="flex-grow-1" style="min-width:260px;">
+              <fieldset class="border rounded px-2 py-1 bg-white" aria-describedby="niveaux-association-help">
                 <legend class="small fw-semibold text-muted mb-1 float-none w-auto">Niveaux académiques INJS concernés</legend>
                 <div class="d-flex flex-wrap gap-2">
                   {% for choice in module_type_form.niveaux_cibles %}
@@ -372,6 +376,23 @@
                   {% if not ctx.stats.nb_niveaux_academiques_actifs %}Aucun niveau actif n'est disponible : vérifiez le référentiel INJS.{% endif %}
                 </small>
               </fieldset>
+              <fieldset class="border rounded px-2 py-1 mt-2 bg-white" aria-describedby="semestres-association-help">
+                <legend class="small fw-semibold text-muted mb-1 float-none w-auto">Semestres</legend>
+                <div class="d-flex flex-wrap gap-2">
+                  {% for choice in module_type_form.semestres_cibles %}
+                    <div class="form-check form-check-inline m-0">
+                      {{ choice.tag }}
+                      <label class="form-check-label small ms-1" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+                    </div>
+                  {% endfor %}
+                </div>
+                <small id="semestres-association-help" class="text-muted d-block mt-1" style="font-size:.7rem;">
+                  Choisissez au moins un semestre pour chaque niveau coché. « Tous les semestres » ou aucun choix :
+                  aucune restriction de semestre, y compris pour les prochains semestres du référentiel.
+                  {% if module_type_form.fields.semestres_cibles.choices|length == 1 %}Aucun semestre actif associé à un niveau actif n'est disponible.{% endif %}
+                </small>
+              </fieldset>
+              </div>
               <div style="width:120px;">
                 <label for="{{ module_type_form.volume_horaire_defaut.id_for_label }}" class="form-label small fw-semibold mb-1">Volume (h)</label>
                 {{ module_type_form.volume_horaire_defaut }}
@@ -382,16 +403,19 @@
               </button>
             </div>
             <small class="text-muted d-block mt-2">
-              Le module existe déjà dans le référentiel : aucune copie n'est créée. Les niveaux proviennent du
-              {% if perms.injs_lmd.view_niveauref %}<a href="{% url 'injs_lmd:referentiel_dashboard' %}#niveaux-academiques">référentiel INJS-LMD</a>{% else %}référentiel INJS-LMD{% endif %}.
-              Si l'association existe déjà pour le même niveau, son volume est mis à jour ; une règle précise prime sur « Tous les niveaux ».
-              Renseignez le niveau académique de la formation pour utiliser une association ciblée.
+              Le module existe déjà dans le référentiel : aucune copie n'est créée. Les niveaux et semestres proviennent du
+              {% if perms.injs_lmd.view_niveauref %}<a href="{% url 'injs_lmd:referentiel_dashboard' %}#niveaux-academiques">référentiel INJS-LMD</a>{% else %}référentiel INJS-LMD{% endif %}
+              {% if perms.injs_lmd.view_semestreref %}(<a href="{% url 'injs_lmd:referentiel_dashboard' %}#semestres">semestres</a>){% endif %}.
+              Une règle par semestre prime sur une règle par niveau, puis sur la règle générale. Les anciennes règles restent actives :
+              retirez une règle « Tous semestres » si vous souhaitez limiter le module à certains semestres.
+              Renseignez le niveau de la formation et le semestre de sa période pour utiliser une association ciblée.
               Les grades administratifs restent distincts et leurs associations historiques sont conservées.
               {% if not perms.parametrage.add_moduletypeformation %}Vous ne disposez pas du droit d'association.{% endif %}
             </small>
           </div>
         </div>
       </form>
+      {{ module_type_form.semestres_niveaux|json_script:"semestres-niveaux-data" }}
       {% if perms.parametrage.view_grade or perms.parametrage.add_grade or perms.parametrage.delete_grade %}
       <details class="border-top mt-3 pt-3" id="grades-historiques">
         <summary class="small fw-semibold text-muted">Gérer les grades administratifs historiques</summary>
@@ -1313,6 +1337,40 @@
         status.textContent = matching.length + " module" + suffix + " actif" + suffix + " disponible" + suffix + ".";
       }
     });
+  })();
+
+  (function () {
+    const form = document.getElementById("module-association-form");
+    const donnees = document.getElementById("semestres-niveaux-data");
+    if (!form || !donnees) return;
+    const niveauxParSemestre = JSON.parse(donnees.textContent);
+    const niveaux = Array.from(form.querySelectorAll('input[name="niveaux_cibles"]'));
+    const semestres = Array.from(form.querySelectorAll('input[name="semestres_cibles"]'));
+    const tous = "__ALL__";
+
+    function selectionExclusive(caseModifiee, cases) {
+      if (!caseModifiee.checked) return;
+      cases.forEach((caseOption) => {
+        if (caseOption !== caseModifiee && (caseModifiee.value === tous || caseOption.value === tous)) {
+          caseOption.checked = false;
+        }
+      });
+    }
+    function filtrerSemestres() {
+      const selection = niveaux.filter((n) => n.checked && n.value !== tous).map((n) => n.value);
+      const restreint = selection.length > 0 && !niveaux.some((n) => n.checked && n.value === tous);
+      semestres.forEach((s) => {
+        if (s.value === tous) return;
+        s.disabled = restreint && !selection.includes(niveauxParSemestre[s.value]);
+        if (s.disabled) s.checked = false;
+      });
+    }
+    niveaux.forEach((n) => n.addEventListener("change", () => {
+      selectionExclusive(n, niveaux);
+      filtrerSemestres();
+    }));
+    semestres.forEach((s) => s.addEventListener("change", () => selectionExclusive(s, semestres)));
+    filtrerSemestres();
   })();
 
   (function () {
