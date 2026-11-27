@@ -808,9 +808,7 @@ class TestFormationService:
         f = Formateur.objects.get(numero="+2250102099955")
         assert f.specialites.filter(code="GENERAL").exists()
 
-    def test_import_formateurs_module_titre_sans_affectation_groupe(
-        self, formation, module_referentiel, parametres
-    ):
+    def test_import_formateurs_module_titre_sans_affectation_groupe(self, formation, module_referentiel, parametres):
         """module_titre sert à la spécialité uniquement, sans créer d'affectation groupe."""
         from io import BytesIO
 

@@ -55,7 +55,6 @@ from apps.injs_lmd.models import (
     SalleProfilINJS,
     SeancePublicationRegistry,
     SyncOutboxEvent,
-    TypeSeanceLMDChoices,
 )
 from apps.seances.models import Seance
 
@@ -73,9 +72,7 @@ def _construire_cle_logique(formation_id: int, groupe_id: int | None, module_id:
 
 def _empreinte_metier_seance(seance: Seance, registre: SeancePublicationRegistry | None = None) -> dict[str, Any]:
     mutualises_ids = (
-        sorted(registre.groupes_mutualises.values_list("pk", flat=True))
-        if (registre and registre.pk)
-        else []
+        sorted(registre.groupes_mutualises.values_list("pk", flat=True)) if (registre and registre.pk) else []
     )
     return {
         "groupe_id": seance.groupe_id,
@@ -181,7 +178,9 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
             return list(snap_cloture.attendus_json)
 
     groupe_ids: list[int] = []
-    gid_principal = registre.seance.groupe_id if registre.seance_id and registre.seance else registre.groupe_principal_id
+    gid_principal = (
+        registre.seance.groupe_id if registre.seance_id and registre.seance else registre.groupe_principal_id
+    )
     if gid_principal:
         groupe_ids.append(gid_principal)
     if registre.pk:
@@ -200,9 +199,7 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
     auditeur_ids = [m.auditeur_id for m in membres]
     profils_map = {
         p.auditeur_id: p
-        for p in AuditeurProfilLMD.objects.filter(auditeur_id__in=auditeur_ids).select_related(
-            "niveau", "filiere"
-        )
+        for p in AuditeurProfilLMD.objects.filter(auditeur_id__in=auditeur_ids).select_related("niveau", "filiere")
     }
     ext_map = {
         m.syget_id: m
@@ -279,9 +276,8 @@ def synchroniser_snapshot_registre(
     registre_existant: SeancePublicationRegistry | None = None,
 ) -> SeancePublicationRegistry:
     """Crée ou met à jour le `SeancePublicationRegistry` associé à une `Seance` SYGET."""
-    seance_full = (
-        Seance.objects.select_related("groupe__formation", "module", "salle", "formateur_referentiel")
-        .get(pk=seance.pk)
+    seance_full = Seance.objects.select_related("groupe__formation", "module", "salle", "formateur_referentiel").get(
+        pk=seance.pk
     )
     reg = registre_existant or SeancePublicationRegistry.objects.filter(seance_id=seance_full.pk).first()
     if reg is None:
@@ -333,9 +329,11 @@ def construire_payload_synchronisation(
     """Construit le payload JSON contractuel complet destiné à Présences QR et INJS-LMD."""
     seance = registre.seance
     formation = registre.formation
-    f_prof = FormationProfilLMD.objects.filter(formation=formation).select_related(
-        "annee_academique", "filiere", "parcours", "niveau", "maquette"
-    ).first()
+    f_prof = (
+        FormationProfilLMD.objects.filter(formation=formation)
+        .select_related("annee_academique", "filiere", "parcours", "niveau", "maquette")
+        .first()
+    )
 
     semestre_dict = None
     fm = None
@@ -494,9 +492,7 @@ def construire_payload_synchronisation(
                 else None
             ),
             "module": (
-                {"syget_id": registre.module_id, "titre": registre.module.titre}
-                if registre.module_id
-                else None
+                {"syget_id": registre.module_id, "titre": registre.module.titre} if registre.module_id else None
             ),
         },
         "programmation": {
@@ -620,9 +616,7 @@ def publier_seance(
 def publier_planning_groupe(groupe: Groupe, *, actor=None) -> list[SyncOutboxEvent]:
     """Publie l'ensemble des séances actives d'un groupe vers Présences QR."""
     events: list[SyncOutboxEvent] = []
-    seances = list(
-        Seance.objects.filter(groupe=groupe).order_by("date", "heure_debut", "pk")
-    )
+    seances = list(Seance.objects.filter(groupe=groupe).order_by("date", "heure_debut", "pk"))
     par_module_rang: dict[int | None, int] = defaultdict(int)
     for s in seances:
         par_module_rang[s.module_id] += 1
@@ -885,7 +879,9 @@ def reconcilier_registres_apres_regeneration(
                 "groupes_mutualises_ids": sorted(ancien_reg.groupes_mutualises.values_list("pk", flat=True)),
                 "module_id": ancien_reg.module_id,
                 "date": ancien_reg.snapshot_date.isoformat() if ancien_reg.snapshot_date else "",
-                "heure_debut": ancien_reg.snapshot_heure_debut.strftime("%H:%M") if ancien_reg.snapshot_heure_debut else "",
+                "heure_debut": (
+                    ancien_reg.snapshot_heure_debut.strftime("%H:%M") if ancien_reg.snapshot_heure_debut else ""
+                ),
                 "heure_fin": ancien_reg.snapshot_heure_fin.strftime("%H:%M") if ancien_reg.snapshot_heure_fin else "",
                 "salle_id": ancien_reg.snapshot_salle_id,
                 "salle_nom": (ancien_reg.snapshot_salle_nom or "").strip(),
@@ -962,15 +958,12 @@ def livrer_evenements_outbox_vers_presences_qr(
     sender = transport or _default_http_transport
     secret = getattr(settings, "PRESENCES_QR_WEBHOOK_SECRET", "syget-injs-presences-secret")
 
-    qs = (
-        SyncOutboxEvent.objects.filter(
-            statut_livraison__in=[
-                SyncOutboxEvent.DeliveryStatus.PENDING,
-                SyncOutboxEvent.DeliveryStatus.FAILED,
-            ]
-        )
-        .order_by("id")[:limit]
-    )
+    qs = SyncOutboxEvent.objects.filter(
+        statut_livraison__in=[
+            SyncOutboxEvent.DeliveryStatus.PENDING,
+            SyncOutboxEvent.DeliveryStatus.FAILED,
+        ]
+    ).order_by("id")[:limit]
 
     stats = {"processed": 0, "delivered": 0, "failed": 0, "skipped_no_url": 0}
     if not target_url and transport is None:

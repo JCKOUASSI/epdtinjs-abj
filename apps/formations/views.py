@@ -299,9 +299,11 @@ class FormationDetailView(RoleProtectedMixin, View):
             SemestreRef,
         )
 
-        context["profil_lmd"] = FormationProfilLMD.objects.filter(formation=formation).select_related(
-            "annee_academique", "filiere", "parcours", "niveau", "maquette"
-        ).first()
+        context["profil_lmd"] = (
+            FormationProfilLMD.objects.filter(formation=formation)
+            .select_related("annee_academique", "filiere", "parcours", "niveau", "maquette")
+            .first()
+        )
         context["injs_annees"] = AnneeAcademiqueRef.objects.filter(actif=True)
         context["injs_filieres"] = FiliereRef.objects.filter(actif=True).order_by("rang")
         context["injs_parcours"] = ParcoursRef.objects.filter(actif=True).order_by("nature_cursus", "code")

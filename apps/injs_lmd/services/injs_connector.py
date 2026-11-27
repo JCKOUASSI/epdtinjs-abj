@@ -84,16 +84,8 @@ class INJSLMDConnectorClient:
                 if item.get("annee_academique")
                 else None
             )
-            filiere = (
-                FiliereRef.objects.filter(code=item["filiere_code"]).first()
-                if item.get("filiere_code")
-                else None
-            )
-            niveau = (
-                NiveauRef.objects.filter(code=item["niveau_code"]).first()
-                if item.get("niveau_code")
-                else None
-            )
+            filiere = FiliereRef.objects.filter(code=item["filiere_code"]).first() if item.get("filiere_code") else None
+            niveau = NiveauRef.objects.filter(code=item["niveau_code"]).first() if item.get("niveau_code") else None
             dossier_uuid = None
             if item.get("dossier_uuid"):
                 try:

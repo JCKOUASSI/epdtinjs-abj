@@ -227,9 +227,7 @@ class TestRupAffectations:
         assert seance.formateur_prenom == "New"
         assert seance.formateur_referentiel_id == f2.pk
 
-    def test_rup_refuse_autre_module(
-        self, rup_user, formation_avec_modules, groupe, module_autre, formateur
-    ):
+    def test_rup_refuse_autre_module(self, rup_user, formation_avec_modules, groupe, module_autre, formateur):
         from django.test import Client
 
         client = Client()
@@ -283,9 +281,7 @@ class TestRupAffectations:
         assert resp.status_code == 302
         assert not AffectationFormateurGroupe.objects.filter(groupe=groupe, module=module_up).exists()
 
-    def test_page_rup_un_seul_module(
-        self, rup_user, formation_avec_modules, groupe, module_up
-    ):
+    def test_page_rup_un_seul_module(self, rup_user, formation_avec_modules, groupe, module_up):
         from django.test import Client
 
         client = Client()

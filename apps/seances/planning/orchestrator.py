@@ -384,7 +384,9 @@ class GroupePlanningOrchestrator:
                         d_s == current_date and h_d < fin and debut < h_f
                         for d_s, h_d, h_f in creneaux_sanctuarises_groupe
                     )
-                    if not creneau_matin_pris and self._service._creneau_commence_apres_plancher(current_date, debut, not_before_dt):
+                    if not creneau_matin_pris and self._service._creneau_commence_apres_plancher(
+                        current_date, debut, not_before_dt
+                    ):
                         duree = self._service._duree_minutes(debut, fin)
                         consommee = min(duree, minutes_restants, duree_seance_minutes)
                         fin_effective = self._service._ajouter_minutes(debut, consommee)
@@ -515,7 +517,9 @@ class GroupePlanningOrchestrator:
                         d_s == current_date and h_d < fin and debut < h_f
                         for d_s, h_d, h_f in creneaux_sanctuarises_groupe
                     )
-                    if not creneau_soir_pris and self._service._creneau_commence_apres_plancher(current_date, debut, not_before_dt):
+                    if not creneau_soir_pris and self._service._creneau_commence_apres_plancher(
+                        current_date, debut, not_before_dt
+                    ):
                         duree = self._service._duree_minutes(debut, fin)
                         consommee = min(duree, minutes_restants, duree_seance_minutes)
                         fin_effective = self._service._ajouter_minutes(debut, consommee)

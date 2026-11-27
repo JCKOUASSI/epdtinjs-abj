@@ -266,9 +266,13 @@ def build_groupe_list_context(request, formation_pk: int) -> dict:
                 from apps.formations.models import Formateur
 
                 formateurs_qs = (
-                    Formateur.objects.filter(pk__in=formateurs_qs.values("pk"))
-                    | Formateur.objects.filter(pk__in=assigned_ids)
-                ).distinct().order_by("nom", "prenom")
+                    (
+                        Formateur.objects.filter(pk__in=formateurs_qs.values("pk"))
+                        | Formateur.objects.filter(pk__in=assigned_ids)
+                    )
+                    .distinct()
+                    .order_by("nom", "prenom")
+                )
             formateurs_rup = list(formateurs_qs.prefetch_related("specialites"))
         peut_affecter_formateur = request.user.has_perm(
             "formations.change_affectationformateurgroupe"

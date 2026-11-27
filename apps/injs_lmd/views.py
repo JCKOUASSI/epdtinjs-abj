@@ -16,7 +16,6 @@ from django.views import View
 from apps.formations.models import Formation, FormationModule, FormationPeriode, Formateur
 from apps.groupes.models import Groupe
 from apps.injs_lmd.models import (
-    AnneeAcademiqueRef,
     ECUERef,
     EcoleRef,
     FamilleModuleRef,
@@ -206,17 +205,12 @@ class ImporterMaquetteDansFormationView(RoleProtectedMixin, View):
         ajoutes = 0
         deja_presents = 0
         for ue in ues_qs:
-            spec = (
-                ue.famille.specialite_syget
-                if (ue.famille_id and ue.famille.specialite_syget_id)
-                else default_spec
-            )
+            spec = ue.famille.specialite_syget if (ue.famille_id and ue.famille.specialite_syget_id) else default_spec
             for ecue in ue.ecues.all():
                 mod_syget = ecue.module_syget
                 if mod_syget is None:
-                    mod_syget = (
-                        Module.objects.filter(titre__iexact=ecue.intitule).first()
-                        or Module.objects.create(titre=ecue.intitule[:200], actif=True, specialite=spec)
+                    mod_syget = Module.objects.filter(titre__iexact=ecue.intitule).first() or Module.objects.create(
+                        titre=ecue.intitule[:200], actif=True, specialite=spec
                     )
                     ecue.module_syget = mod_syget
                     ecue.save(update_fields=["module_syget"])
@@ -329,12 +323,9 @@ class SyncPresencesDashboardView(RoleProtectedMixin, View):
     template_name = "injs_lmd/sync_dashboard.html"
 
     def get(self, request):
-        registres = (
-            SeancePublicationRegistry.objects.select_related(
-                "formation", "groupe_principal", "module", "seance"
-            )
-            .order_by("-updated_at")[:100]
-        )
+        registres = SeancePublicationRegistry.objects.select_related(
+            "formation", "groupe_principal", "module", "seance"
+        ).order_by("-updated_at")[:100]
         evenements = SyncOutboxEvent.objects.select_related("registre").order_by("-id")[:80]
         return render(
             request,
@@ -342,9 +333,7 @@ class SyncPresencesDashboardView(RoleProtectedMixin, View):
             {
                 "registres": registres,
                 "evenements": evenements,
-                "nb_publiees": SeancePublicationRegistry.objects.filter(
-                    statut__in=["PUBLIEE", "MODIFIEE"]
-                ).count(),
+                "nb_publiees": SeancePublicationRegistry.objects.filter(statut__in=["PUBLIEE", "MODIFIEE"]).count(),
                 "nb_verrouillees": SeancePublicationRegistry.objects.exclude(etat_pointage="AUCUN").count(),
                 "nb_annulees": SeancePublicationRegistry.objects.filter(statut="ANNULEE").count(),
                 "nb_pending": SyncOutboxEvent.objects.filter(statut_livraison="PENDING").count(),

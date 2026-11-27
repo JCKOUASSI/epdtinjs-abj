@@ -86,9 +86,7 @@ class InteropReferentielSummaryAPIView(View):
         return JsonResponse(
             {
                 "source": "SYGET-INJS LMD",
-                "annees_academiques": list(
-                    AnneeAcademiqueRef.objects.values("id", "code", "libelle", "est_courante")
-                ),
+                "annees_academiques": list(AnneeAcademiqueRef.objects.values("id", "code", "libelle", "est_courante")),
                 "compteurs": {
                     "filieres": FiliereRef.objects.count(),
                     "parcours_et_offres": ParcoursRef.objects.count(),

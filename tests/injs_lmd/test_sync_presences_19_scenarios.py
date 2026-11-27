@@ -11,7 +11,6 @@ import json
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.urls import reverse
 from django.utils import timezone
 
 from apps.auditeurs.models import Auditeur
@@ -20,7 +19,6 @@ from apps.groupes.models import ConfigGroupe, Groupe, GroupeAuditeur, JourCours
 from apps.injs_lmd.models import (
     GroupeProfilLMD,
     SalleProfilINJS,
-    SeancePublicationRegistry,
     SyncOutboxEvent,
     TypeGroupeLMDChoices,
     TypeLieuINJSChoices,

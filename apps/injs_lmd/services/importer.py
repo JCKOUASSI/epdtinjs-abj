@@ -380,9 +380,7 @@ def importer_referentiel_officiel_injs(
         fil_obj = filieres_by_sigle[sigle]
         maquettes_par_niveau: dict[str, MaquetteLMDRef] = {}
         for code_niv, niv_obj in niveaux_map.items():
-            cycle_key = (
-                CycleLMDChoices.LICENCE if code_niv.startswith("L") else CycleLMDChoices.MASTER
-            )
+            cycle_key = CycleLMDChoices.LICENCE if code_niv.startswith("L") else CycleLMDChoices.MASTER
             anomalies_niv = []
             for s_num, s_niv in semestre_niveau_codes.items():
                 if s_niv == code_niv and (sigle, s_num) in anomalies_index:

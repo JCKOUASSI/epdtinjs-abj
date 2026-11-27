@@ -51,11 +51,7 @@ def module_rup_id_pour_utilisateur(user: UserLike) -> Optional[int]:
         return None
     from apps.formations.models import ResponsableUnitePedagogique
 
-    return (
-        ResponsableUnitePedagogique.objects.filter(user=user)
-        .values_list("module_id", flat=True)
-        .first()
-    )
+    return ResponsableUnitePedagogique.objects.filter(user=user).values_list("module_id", flat=True).first()
 
 
 def modules_up_ids_pour_utilisateur(user: UserLike) -> frozenset[int]:

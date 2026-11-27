@@ -150,9 +150,9 @@ class AuditeurDetailView(RoleProtectedMixin, View):
             self.template_name,
             {
                 "auditeur": auditeur,
-                "profil_lmd": AuditeurProfilLMD.objects.filter(auditeur=auditeur).select_related(
-                    "annee_academique", "filiere", "niveau"
-                ).first(),
+                "profil_lmd": AuditeurProfilLMD.objects.filter(auditeur=auditeur)
+                .select_related("annee_academique", "filiere", "niveau")
+                .first(),
                 "injs_annees": AnneeAcademiqueRef.objects.filter(actif=True),
                 "injs_filieres": FiliereRef.objects.filter(actif=True).order_by("rang"),
                 "injs_niveaux": NiveauRef.objects.filter(actif=True).order_by("ordre"),

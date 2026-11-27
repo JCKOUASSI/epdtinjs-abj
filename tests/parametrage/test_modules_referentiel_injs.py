@@ -110,9 +110,7 @@ def test_referentiel_injs_importe_est_charge_sans_liste_figee(admin_client):
 
 
 @pytest.mark.django_db
-def test_creation_modification_et_desactivation_dans_le_referentiel_sont_refletees(
-    admin_client, specialite_generale
-):
+def test_creation_modification_et_desactivation_dans_le_referentiel_sont_refletees(admin_client, specialite_generale):
     reference_page = admin_client.get(reverse("referentiels:module_list"))
     assert b'name="specialite"' in reference_page.content
 

@@ -15,13 +15,11 @@ Principes architecturaux (ADR-001 à ADR-004) :
 from __future__ import annotations
 
 import uuid
-from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-
 
 # =============================================================================
 # 1. SOCLE RÉFÉRENTIEL ACADÉMIQUE INJS-LMD
@@ -90,7 +88,9 @@ class FiliereRef(models.Model):
     """Filière officielle INJS (`F01` à `F08`)."""
 
     code = models.CharField(max_length=16, unique=True, help_text="Code officiel F01..F08")
-    sigle = models.CharField(max_length=20, unique=True, help_text="Sigle opérationnel (EM, APA, ES, MS, AND, LOI, ECJP, GER)")
+    sigle = models.CharField(
+        max_length=20, unique=True, help_text="Sigle opérationnel (EM, APA, ES, MS, AND, LOI, ECJP, GER)"
+    )
     sigle_source = models.CharField(
         max_length=30,
         blank=True,
@@ -227,7 +227,9 @@ class MaquetteLMDRef(models.Model):
     code = models.CharField(max_length=50, unique=True, help_text="Ex: MAQ-EM-L1")
     intitule = models.CharField(max_length=220)
     filiere = models.ForeignKey(FiliereRef, on_delete=models.CASCADE, related_name="maquettes")
-    parcours = models.ForeignKey(ParcoursRef, on_delete=models.SET_NULL, null=True, blank=True, related_name="maquettes")
+    parcours = models.ForeignKey(
+        ParcoursRef, on_delete=models.SET_NULL, null=True, blank=True, related_name="maquettes"
+    )
     niveau = models.ForeignKey(NiveauRef, on_delete=models.PROTECT, related_name="maquettes")
     annee_academique = models.ForeignKey(
         AnneeAcademiqueRef,
@@ -603,11 +605,7 @@ class GroupeProfilLMD(models.Model):
         super().clean()
         if self.groupe_parent_id and self.groupe_id and self.groupe_parent_id == self.groupe_id:
             raise ValidationError({"groupe_parent": "Un groupe ne peut pas être son propre parent."})
-        if (
-            self.groupe_parent_id
-            and self.groupe_id
-            and self.groupe_parent.formation_id != self.groupe.formation_id
-        ):
+        if self.groupe_parent_id and self.groupe_id and self.groupe_parent.formation_id != self.groupe.formation_id:
             raise ValidationError({"groupe_parent": "Le groupe parent doit appartenir à la même formation."})
 
     def __str__(self) -> str:

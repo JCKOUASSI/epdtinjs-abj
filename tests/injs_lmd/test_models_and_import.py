@@ -19,7 +19,7 @@ from django.db.models import Sum
 from django.urls import reverse
 
 from apps.auditeurs.models import Auditeur
-from apps.formations.models import AffectationFormateurGroupe, Formation, FormationModule, Formateur
+from apps.formations.models import Formation, FormationModule, Formateur
 from apps.groupes.models import ConfigGroupe, Groupe, GroupeAuditeur, JourCours
 from apps.injs_lmd.models import (
     ECUERef,
@@ -31,7 +31,6 @@ from apps.injs_lmd.models import (
     MaquetteLMDRef,
     MentionRef,
     NiveauRef,
-    ParcoursRef,
     SemestreRef,
     UniteEnseignementRef,
 )
@@ -236,8 +235,20 @@ class TestAdaptationMenusEtMoteurEDT:
         # Deux formateurs homonymes exacts mais avec `numerobadge` distincts -> aucun écrasement !
         res_f = connector.reconcilier_enseignants(
             [
-                {"id": 101, "numerobadge": "ENS-INJS-101", "nom": "KOUASSI", "prenom": "Jean", "grade": "Maître-Assistant"},
-                {"id": 102, "numerobadge": "ENS-INJS-102", "nom": "KOUASSI", "prenom": "Jean", "grade": "Professeur Certifié"},
+                {
+                    "id": 101,
+                    "numerobadge": "ENS-INJS-101",
+                    "nom": "KOUASSI",
+                    "prenom": "Jean",
+                    "grade": "Maître-Assistant",
+                },
+                {
+                    "id": 102,
+                    "numerobadge": "ENS-INJS-102",
+                    "nom": "KOUASSI",
+                    "prenom": "Jean",
+                    "grade": "Professeur Certifié",
+                },
             ]
         )
         assert res_f == {"created": 2, "updated": 0}
