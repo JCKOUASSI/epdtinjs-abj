@@ -196,36 +196,42 @@ class FormationModule(models.Model):
         max_length=150,
         blank=True,
         default="",
-        help_text="Formateur affecté au module (un seul nom)",
+        verbose_name="Nom de l'enseignant",
+        help_text="Enseignant affecté au module (un seul nom)",
     )
     formateur_prenom = models.CharField(
         max_length=150,
         blank=True,
         default="",
-        help_text="Prénom du formateur affecté au module",
+        verbose_name="Prénom de l'enseignant",
+        help_text="Prénom de l'enseignant affecté au module",
     )
     formateur_numero = models.CharField(
         max_length=30,
         blank=True,
         default="",
-        help_text="Numéro de téléphone du formateur",
+        verbose_name="Numéro de l'enseignant",
+        help_text="Numéro de l'enseignant",
     )
     formateur_email = models.EmailField(
         blank=True,
         default="",
-        help_text="Email du formateur",
+        verbose_name="E-mail de l'enseignant",
+        help_text="E-mail de l'enseignant",
     )
     formateur_telephone = models.CharField(
         max_length=30,
         blank=True,
         default="",
-        help_text="Téléphone du formateur",
+        verbose_name="Téléphone de l'enseignant",
+        help_text="Téléphone de l'enseignant",
     )
     formateur_organisation = models.CharField(
         max_length=150,
         blank=True,
         default="",
-        help_text="Organisation du formateur",
+        verbose_name="Organisation de l'enseignant",
+        help_text="Organisation de l'enseignant",
     )
     date_debut = models.DateField(
         null=True,
@@ -304,8 +310,8 @@ class Formateur(models.Model):
     )
 
     class Meta:
-        verbose_name = "Formateur"
-        verbose_name_plural = "Formateurs"
+        verbose_name = "Enseignant"
+        verbose_name_plural = "Enseignants"
         ordering = ["nom", "prenom"]
         constraints = [
             models.UniqueConstraint(fields=["numero"], name="uniq_formateur_numero_global"),
@@ -337,12 +343,13 @@ class AffectationFormateurGroupe(models.Model):
         Formateur,
         on_delete=models.CASCADE,
         related_name="affectations_groupes",
+        verbose_name="Enseignant",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        verbose_name = "Affectation formateur/groupe"
-        verbose_name_plural = "Affectations formateurs/groupes"
+        verbose_name = "Affectation d'enseignant au groupe"
+        verbose_name_plural = "Affectations d'enseignants aux groupes"
         ordering = ["groupe__nom", "module__titre", "formateur__nom", "formateur__prenom"]
         constraints = [
             models.UniqueConstraint(
@@ -408,6 +415,7 @@ class Inscription(models.Model):
         "auditeurs.Auditeur",
         on_delete=models.CASCADE,
         related_name="inscriptions",
+        verbose_name="Étudiant",
     )
     date_inscription = models.DateTimeField(auto_now_add=True)
 

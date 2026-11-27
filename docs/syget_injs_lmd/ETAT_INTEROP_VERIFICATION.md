@@ -1,0 +1,22 @@
+# État de vérification de l'interopérabilité
+
+## Périmètre et niveau de preuve
+
+Cette note compare le code SYGET de cette branche au code public `JCKOUASSI/backend-injs2026` examiné au commit [`93e439ecc1611bdd9a1351b992b5794ffc67bdd7`](https://github.com/JCKOUASSI/backend-injs2026/tree/93e439ecc1611bdd9a1351b992b5794ffc67bdd7/backend). Elle ne constate ni la configuration ni les données des services effectivement déployés. Le projet QR présent dans le dossier de travail n'a pas été identifié comme étant la cible opérationnelle. Les scénarios automatisés de SYGET sont des tests **locaux**, pas une validation entre systèmes.
+
+## Constatations et points à traiter séparément
+
+1. **Identités et données.** SYGET conserve `Auditeur.matricule`, `Formateur.numero`, des profils facultatifs et `ExternalEntityMapping`. Le connecteur sait réconcilier des enregistrements fournis, mais une collecte complète automatisée et une réconciliation sans conflits en production ne sont pas démontrées. Les identifiants observés côté INJS peuvent atteindre 50 caractères, contre 30 pour ces deux champs SYGET : définir une politique explicite, sans troncature silencieuse, avant tout import. Le connecteur SYGET utilise actuellement `niveau_code` comme repli du grade administratif : ces deux notions doivent rester distinctes.
+2. **Inscriptions et groupes.** Les attendus SYGET sont résolus à partir de `GroupeAuditeur` ; le chemin QR INJS examiné utilise des affectations de groupe actives (`AffectationGroupe`). Le maître des données, les règles de synchronisation, les dates d'effet et les instantanés doivent être décidés et testés, y compris pour les personnes hors LMD. Dans le parcours local de copie depuis une formation source, `ids_auditeurs_formation_source` utilise les membres des groupes dès qu'il en existe ; des inscrits encore sans groupe ne figurent alors pas dans cette sélection. Vérifier si cette règle historique est bien souhaitée avant de la modifier.
+3. **Contrats.** SYGET expose localement la liste sous `etudiants_attendus` et un objet `enseignant`. Les API EDT INJS inspectées emploient notamment `etudiants` et, dans un autre payload de placement, une chaîne `enseignant`. Ces interfaces ne sont pas nécessairement les deux extrémités d'un même échange : identifier les véritables endpoints, convenir d'un contrat versionné et tester un adaptateur si nécessaire. L'inspection limitée des URLs Présences n'a pas identifié de webhook SYGET ; cela ne prouve pas qu'aucun récepteur n'existe ailleurs.
+4. **Badgeage des occurrences datées.** Dans `presences/seances_edt_services.py` au commit cité, le chemin de badgeage examiné refuse une affectation possédant `cle_occurrence_v2` ou `date_seance`. C'est un blocage potentiel à vérifier sur le parcours réellement utilisé, et non la preuve que tous les chemins QR sont bloqués.
+5. **Configuration et signature.** Les paramètres d'URL et de secret sont lus via `getattr` dans SYGET, mais ne sont pas chargés depuis l'environnement par `config/settings.py`. Le code de livraison HMAC signe un JSON à clés triées alors que le transport HTTP par défaut envoie un JSON sans ce tri ; une vérification portant sur les octets reçus peut donc échouer. Le secret de repli intégré n'est pas adapté à la production. Définir la configuration sécurisée, le format exact signé, TLS, les reprises, l'idempotence et la supervision avec le destinataire réel.
+6. **Fuseaux horaires.** SYGET est configuré en `Europe/Paris`, le backend INJS examiné en `Africa/Abidjan`, les deux avec `USE_TZ=True`. Définir une convention commune et tester les dates, horaires et transitions sans modifier silencieusement les données historiques.
+
+## Ordre de validation recommandé
+
+1. Identifier les instances et responsables, arrêter les sources de vérité et les contrats, puis préparer des données de test non sensibles.
+2. Vérifier les correspondances d'identité et de groupes, y compris les conflits et les identifiants trop longs ; corriger séparément le repli grade/niveau.
+3. Implémenter et tester le transport signé et les paramètres sécurisés ; confirmer les réponses, les reprises et l'idempotence contre le véritable récepteur.
+4. Exerciser en environnement de test le cycle complet : publication d'une séance datée, attendus, ouverture QR, pointage, retour d'état, modification et clôture. Inclure les cas d'erreur, de fuseau et de formation hors LMD.
+5. Ne qualifier l'intégration d'opérationnelle qu'après ces tests et la validation des responsables concernés.

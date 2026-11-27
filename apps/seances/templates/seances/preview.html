@@ -16,7 +16,7 @@
       {% if perimetre_partiel %}
       <p class="small text-info mb-0 mt-2">
         <i class="bi bi-info-circle me-1"></i>Vue limitée à votre module (matière référentiel).
-        <a href="{% url 'formations:rup_unite' groupe.formation_id %}">Gérer les formateurs</a>.
+        <a href="{% url 'formations:rup_unite' groupe.formation_id %}">Gérer les enseignants</a>.
       </p>
       {% endif %}
     </div>
@@ -71,9 +71,10 @@
           </li>
           <li>
             <a class="dropdown-item" href="{% url 'seances:export' groupe.pk %}?format=formateurs">
-              <i class="bi bi-person-badge me-2"></i>Formateurs (module)
+              <i class="bi bi-person-badge me-2"></i>Enseignants (module)
             </a>
           </li>
+          <li><span class="dropdown-item-text small text-muted px-3 py-1">Onglet Excel historique : « Formateurs ».</span></li>
           <li><hr class="dropdown-divider"></li>
           {% endif %}
           <li>
@@ -247,12 +248,12 @@
           {% for err in create_form.heure_fin.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
         </div>
         <div class="col-md-4">
-          <label class="form-label small fw-semibold mb-1" for="{{ create_form.formateur_nom.id_for_label }}">Formateur — nom</label>
+          <label class="form-label small fw-semibold mb-1" for="{{ create_form.formateur_nom.id_for_label }}">Enseignant — nom</label>
           {{ create_form.formateur_nom }}
           {% for err in create_form.formateur_nom.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
         </div>
         <div class="col-md-4">
-          <label class="form-label small fw-semibold mb-1" for="{{ create_form.formateur_prenom.id_for_label }}">Formateur — prénom</label>
+          <label class="form-label small fw-semibold mb-1" for="{{ create_form.formateur_prenom.id_for_label }}">Enseignant — prénom</label>
           {{ create_form.formateur_prenom }}
           {% for err in create_form.formateur_prenom.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
         </div>
@@ -321,7 +322,7 @@
             <th>Fin</th>
             <th class="text-center">Durée</th>
             <th>Module</th>
-            <th>Formateur</th>
+            <th>Enseignant</th>
             <th>Site</th>
             <th>Bâtiment</th>
             <th>Salle</th>
@@ -412,11 +413,11 @@
                 {{ edit_form.heure_fin }}
               </div>
               <div class="col-6">
-                <label class="form-label small fw-semibold mb-1" for="{{ edit_form.formateur_nom.id_for_label }}">Formateur — nom</label>
+                <label class="form-label small fw-semibold mb-1" for="{{ edit_form.formateur_nom.id_for_label }}">Enseignant — nom</label>
                 {{ edit_form.formateur_nom }}
               </div>
               <div class="col-6">
-                <label class="form-label small fw-semibold mb-1" for="{{ edit_form.formateur_prenom.id_for_label }}">Formateur — prénom</label>
+                <label class="form-label small fw-semibold mb-1" for="{{ edit_form.formateur_prenom.id_for_label }}">Enseignant — prénom</label>
                 {{ edit_form.formateur_prenom }}
               </div>
               {{ edit_form.formateur_numero.as_hidden }}

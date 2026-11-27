@@ -1,17 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Auditeurs{% endblock %}
+{% block title %}Étudiants{% endblock %}
 {% block nav_auditeurs %}active-link{% endblock %}
 
 {% block content %}
 <div class="container-fluid px-4">
   <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
-      <h1 class="fw-bold mb-1" style="font-size:1.7rem;color:#0f172a;">Auditeurs</h1>
-      <p class="text-muted mb-0">Répertoire de tous les auditeurs enregistrés.</p>
+      <h1 class="fw-bold mb-1" style="font-size:1.7rem;color:#0f172a;">Étudiants</h1>
+      <p class="text-muted mb-0">Répertoire des étudiants et des participants des formations hors LMD.</p>
     </div>
     <div class="d-flex gap-2">
       <a href="{% url 'auditeurs:create' %}" class="btn btn-primary rounded-pill px-4">
-        <i class="bi bi-person-plus me-2"></i>Nouvel auditeur
+        <i class="bi bi-person-plus me-2"></i>Nouvel étudiant
       </a>
       <a href="{% url 'auditeurs:import' %}" class="btn btn-success rounded-pill px-4">
         <i class="bi bi-upload me-2"></i>Importer Excel
@@ -94,7 +94,7 @@
           <tr>
             <td colspan="8" class="text-center text-muted py-5">
               <i class="bi bi-inbox fs-3 d-block mb-2 opacity-25"></i>
-              {% if query %}Aucun résultat pour « {{ query }} ».{% else %}Aucun auditeur enregistré.{% endif %}
+              {% if query %}Aucun résultat pour « {{ query }} ».{% else %}Aucun étudiant enregistré.{% endif %}
             </td>
           </tr>
           {% endfor %}
@@ -104,7 +104,7 @@
     {% if page_obj.paginator.num_pages > 1 %}
     <div class="card-footer bg-white d-flex justify-content-between align-items-center py-2">
       <span class="text-muted small">
-        {{ page_obj.paginator.count }} auditeur(s) — page {{ page_obj.number }}/{{ page_obj.paginator.num_pages }}
+        {{ page_obj.paginator.count }} étudiant(s) — page {{ page_obj.number }}/{{ page_obj.paginator.num_pages }}
       </span>
       <nav>
         <ul class="pagination pagination-sm mb-0">

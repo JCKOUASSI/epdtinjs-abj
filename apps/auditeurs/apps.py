@@ -6,4 +6,4 @@ class AuditeursConfig(AppConfig):
 
     default_auto_field = "django.db.models.BigAutoField"
     name = "apps.auditeurs"
-    verbose_name = "Auditeurs"
+    verbose_name = "Étudiants"

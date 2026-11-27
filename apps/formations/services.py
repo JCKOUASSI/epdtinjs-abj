@@ -874,7 +874,7 @@ class InscriptionService:
         if formation_module is None:
             raise ValueError(f"Module de formation {formation_module_id} introuvable.")
         if Inscription.objects.filter(formation_module_id=formation_module_id, auditeur_id=auditeur_id).exists():
-            raise ValueError("Cet auditeur est déjà inscrit à ce module.")
+            raise ValueError("Cet étudiant est déjà inscrit à ce module.")
         return self._repo.save(
             Inscription(
                 formation_id=formation_module.formation_id,

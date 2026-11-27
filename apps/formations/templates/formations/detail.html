@@ -51,7 +51,7 @@
   <div class="alert alert-info rounded-3 mb-4">
     <i class="bi bi-info-circle me-1"></i>
     Vue restreinte : seul votre module (matière référentiel) est affiché dans cette formation.
-    <a href="{% url 'formations:rup_unite' formation.pk %}" class="alert-link ms-1">Gérer les formateurs par groupe</a>.
+    <a href="{% url 'formations:rup_unite' formation.pk %}" class="alert-link ms-1">Gérer les enseignants par groupe</a>.
   </div>
   {% endif %}
 
@@ -629,7 +629,7 @@
       <span class="badge bg-primary ms-1">{{ formation.nb_groupes }}</span>
     </a>
     <a href="{% url 'formations:inscription_copier' formation.pk %}" class="btn btn-outline-success rounded-pill px-4 fw-semibold">
-      <i class="bi bi-people-fill me-2"></i>Inscrire des auditeurs d'une autre formation
+      <i class="bi bi-people-fill me-2"></i>Inscrire des étudiants d'une autre formation
       {% if formation.nb_inscrits %}<span class="badge bg-success ms-1">{{ formation.nb_inscrits }}</span>{% endif %}
     </a>
   </div>

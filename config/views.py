@@ -46,7 +46,7 @@ class HomeView(LoginRequiredMixin, View):
                 "sous_texte": None,
             },
             {
-                "label": "Auditeurs",
+                "label": "Étudiants",
                 "valeur": nb_auditeurs,
                 "icon": "bi bi-people-fill",
                 "color": "#10b981",

@@ -151,14 +151,14 @@ def messages_rapport_planning_formation(
         messages.success(
             request,
             f"Planning régénéré pour {nb_total} groupe(s) — {nb_seances} séance(s) au total. "
-            "Les affectations d'auditeurs aux groupes sont inchangées.",
+            "Les affectations d'étudiants aux groupes sont inchangées.",
         )
     elif nb_seances:
         messages.success(
             request,
             f"Planning régénéré : {nb_seances} séance(s) créée(s) pour "
             f"{nb_ok}/{nb_total} groupe(s) sans erreur bloquante. "
-            "Les affectations d'auditeurs aux groupes sont inchangées.",
+            "Les affectations d'étudiants aux groupes sont inchangées.",
         )
     elif nb_total:
         messages.warning(

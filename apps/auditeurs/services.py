@@ -127,7 +127,7 @@ class AuditeurService:
         """
         auditeur = self._repo.get_by_id(pk)
         if auditeur is None:
-            raise ValueError(f"Auditeur {pk} introuvable.")
+            raise ValueError(f"Étudiant {pk} introuvable.")
         auditeur.nom = nom.strip().upper()
         auditeur.prenom = prenom.strip()
         auditeur.genre = genre.strip()
@@ -152,7 +152,7 @@ class AuditeurService:
         from apps.formations.models import Inscription
 
         if Inscription.objects.filter(auditeur_id=pk).exists():
-            raise ValueError("Cet auditeur est inscrit à un ou plusieurs modules.")
+            raise ValueError("Cet étudiant est inscrit à un ou plusieurs modules.")
         self._repo.delete(pk)
 
     def _inscrire_nouveaux_a_formation(self, matricules: list[str], formation_id: int) -> tuple[int, list[str]]:

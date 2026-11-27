@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Copier des auditeurs — {{ formation.intitule }}{% endblock %}
+{% block title %}Copier des étudiants — {{ formation.intitule }}{% endblock %}
 {% block nav_formations %}active-link{% endblock %}
 
 {% block content %}
@@ -8,7 +8,7 @@
   <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
       <h1 class="fw-bold mb-1" style="font-size: 1.5rem; color: #0f172a;">
-        <i class="bi bi-people-fill me-2 text-primary"></i>Inscrire des auditeurs
+        <i class="bi bi-people-fill me-2 text-primary"></i>Inscrire des étudiants
       </h1>
       <p class="text-muted mb-0">
         Formation cible :
@@ -38,7 +38,7 @@
     <div class="card-body">
       <form method="get" class="d-flex align-items-end gap-3 flex-wrap">
         <div class="flex-grow-1">
-          <label class="form-label small fw-semibold mb-1">Formation dont les auditeurs seront repris</label>
+          <label class="form-label small fw-semibold mb-1">Formation dont les étudiants seront repris</label>
           <select name="source_formation" class="form-select">
             <option value="">— Sélectionner une formation —</option>
             {% for f in toutes_formations %}
@@ -50,7 +50,7 @@
           </select>
         </div>
         <button type="submit" class="btn btn-primary px-4">
-          <i class="bi bi-search me-1"></i>Charger les auditeurs
+          <i class="bi bi-search me-1"></i>Charger les étudiants
         </button>
       </form>
     </div>
@@ -60,21 +60,21 @@
   <!-- Étape 2 : sélectionner les auditeurs -->
   <div class="card shadow-sm">
     <div class="card-header py-3 px-4 fw-semibold d-flex justify-content-between align-items-center" style="background: #f8fafc; color: #0f172a;">
-      <span><i class="bi bi-2-circle me-2 text-primary"></i>Sélectionner les auditeurs à inscrire</span>
-      <span class="badge bg-secondary">{{ auditeurs_source|length }} auditeur(s)</span>
+      <span><i class="bi bi-2-circle me-2 text-primary"></i>Sélectionner les étudiants à inscrire</span>
+      <span class="badge bg-secondary">{{ auditeurs_source|length }} étudiant(s)</span>
     </div>
     <div class="card-body">
 
       {% if not auditeurs_source %}
       <div class="text-center text-muted py-4">
         <i class="bi bi-inbox fs-2 opacity-50 d-block mb-2"></i>
-        Aucun auditeur trouvé dans la formation source.
+        Aucun étudiant trouvé dans la formation source.
       </div>
       {% else %}
       <div class="alert alert-info py-2 mb-3 d-flex align-items-start gap-2">
         <i class="bi bi-info-circle-fill mt-1 flex-shrink-0"></i>
         <span>
-          Les auditeurs sélectionnés seront inscrits à
+          Les étudiants sélectionnés seront inscrits à
           <strong>tous les modules</strong> de <em>{{ formation.intitule }}</em>.
           S'ils appartiennent à un groupe dans la formation source, un groupe du <strong>même nom</strong>
           sera créé sur cette formation si nécessaire, puis ils y seront affectés.

@@ -366,10 +366,9 @@ def test_referentiel_vide_et_autorisations_protegent_les_associations(
     assert ModuleTypeFormationNiveau.objects.get().semestre_id is None
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_migration_conserve_les_associations_de_niveau_et_de_grade(module_referentiel, type_formation):
     old_target = ("parametrage", "0020_moduletypeformationniveau")
-    new_target = ("parametrage", "0021_remove_moduletypeformationniveau_uniq_module_type_niveau_injs_and_more")
     try:
         executor = MigrationExecutor(connection)
         executor.migrate([old_target])
@@ -394,7 +393,8 @@ def test_migration_conserve_les_associations_de_niveau_et_de_grade(module_refere
             volume_horaire_defaut=28,
         ).pk
     finally:
-        MigrationExecutor(connection).migrate([new_target])
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
     assert ModuleTypeFormationNiveau.objects.get(pk=niveau_id).semestre_id is None
     assert ModuleTypeFormationNiveau.objects.get(pk=niveau_id).niveau_id == niveau.pk
     assert ModuleTypeFormationNiveau.objects.get(pk=generale_id).semestre_id is None

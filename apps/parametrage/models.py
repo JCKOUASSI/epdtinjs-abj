@@ -210,7 +210,9 @@ PARAMETRES_PLANIFICATION_FIELD_NAMES = (
 class ParametresPlanificationMixin(models.Model):
     """Champs de planification partagés entre le modèle global et le modèle par formation."""
 
-    max_auditeurs_groupe_defaut = models.PositiveIntegerField(default=25, validators=[MinValueValidator(1)])
+    max_auditeurs_groupe_defaut = models.PositiveIntegerField(
+        default=25, validators=[MinValueValidator(1)], verbose_name="Nombre maximal d'étudiants par groupe"
+    )
     groupes_auto_mixage_grades = models.BooleanField(
         default=False,
         help_text=(
@@ -248,9 +250,9 @@ class ParametresPlanificationMixin(models.Model):
     tolerance_capacite_salle = models.PositiveIntegerField(
         default=0,
         help_text=(
-            "Tolérance (auditeurs) pour le veto de capacité salle : une salle est exclue "
+            "Tolérance (étudiants) pour le veto de capacité salle : une salle est exclue "
             "si capacite_max < effectif − tolerance. 0 = veto strict (capacité ≥ effectif). "
-            "Augmenter pour autoriser une légère surcharge (ex. 2 → tolère 2 auditeurs en trop)."
+            "Augmenter pour autoriser une légère surcharge (ex. 2 → tolère 2 étudiants en trop)."
         ),
     )
     verrouiller_salle_groupe_formation = models.BooleanField(

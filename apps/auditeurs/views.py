@@ -70,7 +70,7 @@ class AuditeurCreateView(RoleProtectedMixin, View):
             try:
                 service = AuditeurService(AuditeurRepository())
                 auditeur = service.creer(**_extraire_champs_auditeur(form))
-                messages.success(request, f"Auditeur {auditeur.nom_complet} créé (matricule : {auditeur.matricule}).")
+                messages.success(request, f"Étudiant {auditeur.nom_complet} créé (matricule : {auditeur.matricule}).")
                 return redirect("auditeurs:detail", pk=auditeur.pk)
             except ValueError as e:
                 messages.error(request, str(e))
@@ -96,7 +96,7 @@ class AuditeurUpdateView(RoleProtectedMixin, View):
         if form.is_valid():
             try:
                 AuditeurService(AuditeurRepository()).modifier(pk=pk, **_extraire_champs_auditeur(form))
-                messages.success(request, "Auditeur mis à jour.")
+                messages.success(request, "Étudiant mis à jour.")
                 return redirect("auditeurs:detail", pk=pk)
             except ValueError as e:
                 messages.error(request, str(e))
@@ -114,7 +114,7 @@ class AuditeurDeleteView(RoleProtectedMixin, View):
         nom = auditeur.nom_complet
         try:
             AuditeurService(AuditeurRepository()).supprimer(pk)
-            messages.success(request, f"Auditeur {nom} supprimé.")
+            messages.success(request, f"Étudiant {nom} supprimé.")
         except ValueError as e:
             messages.error(request, str(e))
             return redirect("auditeurs:detail", pk=pk)
@@ -175,7 +175,7 @@ class AuditeurDetailView(RoleProtectedMixin, View):
         prof.statut_etudiant = request.POST.get("statut_etudiant") or prof.statut_etudiant
         prof.sport_specialite = (request.POST.get("sport_specialite") or "").strip()
         prof.save()
-        messages.success(request, "Dossier académique INJS-LMD de l'auditeur mis à jour.")
+        messages.success(request, "Dossier académique INJS-LMD de l'étudiant mis à jour.")
         return redirect("auditeurs:detail", pk=pk)
 
 
@@ -217,7 +217,7 @@ class AuditeurImportView(RoleProtectedMixin, View):
             request.session["last_import_report_formation"] = formation.intitule
             messages.success(
                 request,
-                f"Import terminé ({formation.intitule}) : {report.nb_crees} auditeur(s) créé(s), "
+                f"Import terminé ({formation.intitule}) : {report.nb_crees} étudiant(s) créé(s), "
                 f"{report.nb_inscriptions} inscription(s) aux modules, "
                 f"{report.nb_ignores} ligne(s) ignorée(s), {report.nb_erreurs} erreur(s).",
             )

@@ -92,8 +92,8 @@ def _executer_import_formateurs(request, fichier) -> HttpResponseRedirect:
             messages.warning(request, err)
     messages.success(
         request,
-        f"Import formateurs terminé: {report.nb_lignes} ligne(s) lue(s), "
-        f"{report.nb_formateurs_importes} formateur(s) importé(s), "
+        f"Import des enseignants terminé : {report.nb_lignes} ligne(s) lue(s), "
+        f"{report.nb_formateurs_importes} enseignant(s) importé(s), "
         f"{report.nb_formateurs_mis_a_jour} mis à jour, {report.nb_erreurs} erreur(s).",
     )
     return redirect(redirect_url)
@@ -246,7 +246,7 @@ class FormationAuditeursExportView(RoleProtectedMixin, View):
         if not Groupe.objects.filter(formation_id=pk).exists():
             return HttpResponse(
                 "Créez d'abord les groupes (par ex. « Régénérer auto » sur la page Groupes) "
-                "avant d'exporter la liste des auditeurs.",
+                "avant d'exporter la liste des étudiants.",
                 status=400,
                 content_type="text/plain; charset=utf-8",
             )
@@ -597,7 +597,7 @@ class InscriptionAddView(RoleProtectedMixin, View):
             except ValueError as e:
                 messages.warning(request, str(e))
         if nb_ok:
-            messages.success(request, f"{nb_ok} auditeur(s) inscrit(s).")
+            messages.success(request, f"{nb_ok} étudiant(s) inscrit(s).")
         target = reverse("formations:detail", kwargs={"pk": pk})
         return redirect(target)
 
@@ -620,7 +620,7 @@ class InscriptionDeleteView(RoleProtectedMixin, View):
             formation_module_id=formation_module.pk,
             auditeur_id=auditeur_pk,
         )
-        messages.success(request, "Auditeur désinscrit.")
+        messages.success(request, "Étudiant désinscrit.")
         target = reverse("formations:detail", kwargs={"pk": pk})
         return redirect(target)
 
@@ -715,14 +715,14 @@ class InscriptionCopierView(RoleProtectedMixin, View):
                 pass
 
         if not auditeur_ids:
-            messages.warning(request, "Aucun auditeur sélectionné.")
+            messages.warning(request, "Aucun étudiant sélectionné.")
             return redirect(reverse("formations:inscription_copier", kwargs={"pk": pk}))
 
         modules_cible = list(FormationModule.objects.filter(formation_id=pk).values_list("pk", flat=True))
         if not modules_cible:
             messages.warning(
                 request,
-                "Cette formation n'a pas encore de modules. Ajoutez des modules avant d'inscrire des auditeurs.",
+                "Cette formation n'a pas encore de modules. Ajoutez des modules avant d'inscrire des étudiants.",
             )
             return redirect(reverse("formations:detail", kwargs={"pk": pk}))
 
@@ -754,7 +754,7 @@ class InscriptionCopierView(RoleProtectedMixin, View):
         nb_inscrits = len({ins.auditeur_id for ins in a_creer})
         messages.success(
             request,
-            f"{nb_inscrits} auditeur(s) inscrit(s) à {len(modules_cible)} module(s) de la formation.",
+            f"{nb_inscrits} étudiant(s) inscrit(s) à {len(modules_cible)} module(s) de la formation.",
         )
 
         if source_formation_id and source_formation_id != pk:
@@ -779,14 +779,14 @@ class InscriptionCopierView(RoleProtectedMixin, View):
             if stats["ajoutes"]:
                 messages.success(
                     request,
-                    f"{stats['ajoutes']} auditeur(s) affecté(s) à leur groupe homologue "
+                    f"{stats['ajoutes']} étudiant(s) affecté(s) à leur groupe homologue "
                     f"(même nom que dans la formation source).",
                 )
             if stats["ignores"]:
                 messages.warning(
                     request,
                     f"{stats['ignores']} affectation(s) de groupe ignorée(s) "
-                    "(groupe homologue absent sur cette formation ou auditeur déjà affecté).",
+                    "(groupe homologue absent sur cette formation ou étudiant déjà affecté).",
                 )
 
         return redirect(reverse("formations:detail", kwargs={"pk": pk}))
@@ -905,7 +905,7 @@ class RupAffectationFormateurView(RoleProtectedMixin, View):
             if utilisateur_est_rup(request.user) and not formateur_eligible_pour_module(formateur, module_pk):
                 messages.error(
                     request,
-                    "Ce formateur n'a pas la spécialité requise pour ce module.",
+                    "Cet enseignant n'a pas la spécialité requise pour ce module.",
                 )
                 return _redirect_apres_affectation_rup(request, formation_pk)
             AffectationFormateurGroupe.objects.update_or_create(
@@ -914,7 +914,7 @@ class RupAffectationFormateurView(RoleProtectedMixin, View):
                 defaults={"formateur_id": formateur.pk},
             )
             nb = _appliquer_formateur_aux_seances(groupe_pk, module_pk, formateur)
-            msg = f"Formateur affecté pour {groupe.nom}."
+            msg = f"Enseignant affecté pour {groupe.nom}."
             if nb:
                 msg += f" {nb} séance(s) mise(s) à jour."
             messages.success(request, msg)

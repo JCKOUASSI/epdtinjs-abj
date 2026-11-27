@@ -381,7 +381,7 @@ def _diagnostiquer(
                 titre="Capacité des salles",
                 niveau="ok",
                 message=(
-                    f"Un groupe de {inputs.capacite_groupe} auditeurs tient dans une salle "
+                    f"Un groupe de {inputs.capacite_groupe} étudiants tient dans une salle "
                     f"de {inputs.capacite_salle_moyenne} (+{inputs.tolerance_capacite_pct}\u00a0% "
                     f"= {capacite_salle_effective})."
                 ),
@@ -395,13 +395,13 @@ def _diagnostiquer(
                 niveau="ko",
                 message=(
                     f"Un groupe de {inputs.capacite_groupe} dépasse la capacité salle "
-                    f"de {manque} auditeur(s) "
+                    f"de {manque} étudiant(s) "
                     f"(capacité effective\u00a0: {capacite_salle_effective})."
                 ),
             )
         )
         capacite_cible = capacite_salle_effective
-        recommandations.append(f"Réduisez la capacité d'un groupe à {capacite_cible} auditeurs ou moins.")
+        recommandations.append(f"Réduisez la capacité d'un groupe à {capacite_cible} étudiants ou moins.")
         recommandations.append(f"Ou choisissez des salles d'au moins {inputs.capacite_groupe} places.")
         tolerance_necessaire = (
             math.ceil((inputs.capacite_groupe / inputs.capacite_salle_moyenne - 1) * 100)
@@ -478,7 +478,7 @@ def _diagnostiquer(
                 niveau="warning",
                 message=(
                     f"Taux d'occupation élevé\u00a0: {taux_occupation:.0%}. "
-                    "Très peu de marge en cas d'imprévu (absence formateur, salle indisponible)."
+                    "Très peu de marge en cas d'imprévu (absence d'enseignant, salle indisponible)."
                 ),
             )
         )

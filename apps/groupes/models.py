@@ -31,6 +31,7 @@ class Groupe(models.Model):
     max_auditeurs = models.PositiveIntegerField(
         default=25,
         validators=[MinValueValidator(1)],
+        verbose_name="Capacité maximale d'étudiants",
     )
     rythme_mensuel = models.CharField(
         max_length=1,
@@ -77,6 +78,7 @@ class GroupeAuditeur(models.Model):
         "auditeurs.Auditeur",
         on_delete=models.CASCADE,
         related_name="groupes",
+        verbose_name="Étudiant",
     )
 
     class Meta:

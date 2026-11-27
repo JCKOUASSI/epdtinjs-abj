@@ -33,8 +33,8 @@ LIVRABLES_CATALOGUE = [
         "slug": "copie-syget",
         "titre": "Une copie complète et opérationnelle de SYGET",
         "description": (
-            "Copie autonome prête à démarrer incluant l'application, la base SQLite pré-remplie "
-            "(40 auditeurs, 6 formateurs, 3 groupes, 36 séances), le dump JSON et les scripts de lancement."
+            "Copie historique autonome prête à démarrer incluant l'application, la base SQLite pré-remplie "
+            "(40 participants, 6 intervenants, 3 groupes, 36 séances), le dump JSON et les scripts de lancement."
         ),
         "filename": "02_copie_complete_SYGET_INJS.zip",
         "icon": "bi bi-box-seam-fill",
@@ -46,8 +46,9 @@ LIVRABLES_CATALOGUE = [
         "slug": "captures-modules",
         "titre": "Des captures d'écran de tous les modules",
         "description": (
-            "11 captures HD (PNG 1600×1000) couvrant Connexion, Accueil, Formations, Auditeurs, "
-            "Formateurs, Groupes, Séances, Chevauchements/Audit, Paramétrage, Simulation et Admin + Catalogue PDF."
+            "11 captures HD historiques (PNG 1600×1000) couvrant Connexion, Accueil, Formations, "
+            "Étudiants et Enseignants (anciens menus Auditeurs et Formateurs), Groupes, Séances, "
+            "Chevauchements/Audit, Paramétrage, Simulation et Admin + Catalogue PDF."
         ),
         "filename": "03_captures_ecran_modules_SYGET_INJS.zip",
         "icon": "bi bi-images",
@@ -91,8 +92,9 @@ LIVRABLES_CATALOGUE = [
         "slug": "exemples-seances-exportees",
         "titre": "Des exemples de séances exportées",
         "description": (
-            "20 fichiers d'exemples exportés dans tous les formats SYGET : Excel (séances, cours, formateurs "
-            "par formation et par groupe), PDF A4 Paysage, Synthèse DOCX UP, CSV, API JSON et archive multi-groupes."
+            "20 fichiers d'exemples historiques exportés dans les formats SYGET : Excel (séances, cours, "
+            "enseignants, au format historique « formateurs »), PDF A4 Paysage, Synthèse DOCX UP, CSV, API JSON "
+            "et archive multi-groupes."
         ),
         "filename": "06_exemples_seances_exportees_SYGET_INJS.zip",
         "icon": "bi bi-collection-fill",

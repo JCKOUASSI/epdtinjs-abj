@@ -189,7 +189,7 @@ class GradeService:
         if grade is None:
             raise ValueError(f"Grade {pk} introuvable.")
         if Auditeur.objects.filter(grade=grade.libelle).exists():
-            raise ValueError("Ce grade est utilisé par des auditeurs et ne peut pas être supprimé.")
+            raise ValueError("Ce grade est utilisé par des étudiants et ne peut pas être supprimé.")
         self._repo.delete(pk)
 
     def toggle_actif(self, pk: int) -> Grade:

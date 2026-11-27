@@ -855,12 +855,12 @@ class GroupeService:
         if groupe is None:
             raise ValueError(f"Groupe {groupe_id} introuvable.")
         if GroupeAuditeur.objects.filter(groupe_id=groupe_id, auditeur_id=auditeur_id).exists():
-            raise ValueError("Cet auditeur est déjà dans ce groupe.")
+            raise ValueError("Cet étudiant est déjà dans ce groupe.")
         if GroupeAuditeur.objects.filter(
             auditeur_id=auditeur_id,
             groupe__formation_id=groupe.formation_id,
         ).exists():
-            raise ValueError("Cet auditeur appartient déjà à un autre groupe de cette formation.")
+            raise ValueError("Cet étudiant appartient déjà à un autre groupe de cette formation.")
         if groupe.nb_auditeurs >= groupe.max_auditeurs:
             raise ValueError(f"Le groupe a atteint sa capacité maximale ({groupe.max_auditeurs}).")
         return GroupeAuditeur.objects.create(groupe_id=groupe_id, auditeur_id=auditeur_id)
@@ -873,4 +873,4 @@ class GroupeService:
             raise ValueError(f"Groupe {groupe_id} introuvable.")
         deleted, _ = GroupeAuditeur.objects.filter(groupe_id=groupe_id, auditeur_id=auditeur_id).delete()
         if not deleted:
-            raise ValueError("Cet auditeur n'est pas membre de ce groupe.")
+            raise ValueError("Cet étudiant n'est pas membre de ce groupe.")

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Indisponibilités — {{ formateur.nom }} {{ formateur.prenom }}{% endblock %}
 {% block nav_formateurs %}active-link{% endblock %}
-{% block topbar_title %}Disponibilité & Charge horaire Formateur{% endblock %}
+{% block topbar_title %}Disponibilité et charge horaire de l'enseignant{% endblock %}
 
 {% block content %}
 <div class="container-fluid px-4">
@@ -24,7 +24,7 @@
         N° / Badge : <code>{{ formateur.numero }}</code> • Charge planifiée : <strong>{{ heures_planifiees }} h</strong> ({{ nb_seances }} séance(s))
       </p>
     </div>
-    <a href="{% url 'formations:formateurs_list' %}" class="btn btn-outline-secondary rounded-pill px-3">← Retour Formateurs</a>
+    <a href="{% url 'formations:formateurs_list' %}" class="btn btn-outline-secondary rounded-pill px-3">← Retour aux enseignants</a>
   </div>
 
   {% if perms.formations.change_formateur %}

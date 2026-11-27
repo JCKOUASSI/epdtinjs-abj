@@ -391,8 +391,8 @@ class ExternalEntityMapping(models.Model):
         PERIODE = "PERIODE", "Période de formation"
         MODULE = "MODULE", "Module SYGET"
         GROUPE = "GROUPE", "Groupe / Sous-groupe"
-        AUDITEUR = "AUDITEUR", "Auditeur / Étudiant"
-        FORMATEUR = "FORMATEUR", "Formateur / Enseignant"
+        AUDITEUR = "AUDITEUR", "Étudiant / Participant"
+        FORMATEUR = "FORMATEUR", "Enseignant / Intervenant"
         SITE = "SITE", "Site"
         BATIMENT = "BATIMENT", "Bâtiment"
         SALLE = "SALLE", "Salle"
@@ -619,6 +619,7 @@ class AuditeurProfilLMD(models.Model):
         "auditeurs.Auditeur",
         on_delete=models.CASCADE,
         related_name="profil_lmd",
+        verbose_name="Étudiant",
     )
     annee_academique = models.ForeignKey(
         AnneeAcademiqueRef,
@@ -661,8 +662,8 @@ class AuditeurProfilLMD(models.Model):
     dossier_etudiant_uuid = models.UUIDField(null=True, blank=True, db_index=True)
 
     class Meta:
-        verbose_name = "Dossier académique LMD d'Auditeur"
-        verbose_name_plural = "Dossiers académiques LMD d'Auditeurs"
+        verbose_name = "Profil académique LMD d'étudiant"
+        verbose_name_plural = "Profils académiques LMD d'étudiants"
 
     def __str__(self) -> str:
         return f"Profil LMD — {self.auditeur}"
@@ -680,6 +681,7 @@ class FormateurProfilLMD(models.Model):
         "formations.Formateur",
         on_delete=models.CASCADE,
         related_name="profil_lmd",
+        verbose_name="Enseignant",
     )
     grade_enseignant = models.CharField(max_length=100, blank=True, default="")
     statut_enseignant = models.CharField(
@@ -700,8 +702,8 @@ class FormateurProfilLMD(models.Model):
     injs_formateur_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
 
     class Meta:
-        verbose_name = "Profil Enseignant INJS de Formateur"
-        verbose_name_plural = "Profils Enseignant INJS de Formateurs"
+        verbose_name = "Profil enseignant INJS"
+        verbose_name_plural = "Profils enseignants INJS"
 
     def __str__(self) -> str:
         return f"Profil Enseignant — {self.formateur}"
@@ -714,6 +716,7 @@ class IndisponibiliteFormateur(models.Model):
         "formations.Formateur",
         on_delete=models.CASCADE,
         related_name="indisponibilites",
+        verbose_name="Enseignant",
     )
     date_debut = models.DateField()
     date_fin = models.DateField()
@@ -728,8 +731,8 @@ class IndisponibiliteFormateur(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        verbose_name = "Indisponibilité Formateur"
-        verbose_name_plural = "Indisponibilités Formateurs"
+        verbose_name = "Indisponibilité d'enseignant"
+        verbose_name_plural = "Indisponibilités d'enseignants"
         ordering = ["-date_debut", "formateur__nom"]
 
     def clean(self) -> None:

@@ -1,6 +1,8 @@
-# STRATÉGIE OFFICIELLE DE SOURCE DE VÉRITÉ (SYGET-INJS LMD)
+# Stratégie cible de source de vérité (SYGET-INJS LMD)
 
-## Règles de Gouvernance des Données Inter-Systèmes
+> **À valider avec les responsables des systèmes.** Le tableau décrit une gouvernance cible, pas la preuve qu'une synchronisation automatique ou une source de vérité opérationnelle est déjà établie. Les contrats, les droits, les données réelles et les services déployés doivent être vérifiés avant toute mise en production.
+
+## Règles de gouvernance proposées pour les données inter-systèmes
 
 | Entité / Donnée | Système Maître (Source de vérité) | Système(s) Consommateur(s) | Mode de mise à jour autorisé |
 |---|---|---|---|

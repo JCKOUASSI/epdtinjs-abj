@@ -1,4 +1,6 @@
-# AUDIT COMPLET DU MODULE PRÉSENCES QR & INTEROPÉRABILITÉ EDT (PHASE 4)
+# Audit du module Présences QR et interopérabilité EDT (phase 4)
+
+> **Prudence :** ce document décrit du code et des objectifs de conception, pas un test de bout en bout sur les instances déployées. Les affirmations de compatibilité ci-dessous doivent être confrontées aux points ouverts recensés dans [État de vérification de l'interopérabilité](ETAT_INTEROP_VERIFICATION.md).
 
 **Projet :** SYGET-INJS LMD  
 **Sources auditées dans `JCKOUASSI/backend-injs2026` :**

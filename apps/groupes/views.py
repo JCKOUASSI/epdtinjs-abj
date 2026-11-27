@@ -200,7 +200,7 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
         else:
             messages.warning(
                 request,
-                "Aucun groupe généré (vérifiez les inscriptions et les grades des auditeurs).",
+                "Aucun groupe généré (vérifiez les inscriptions et les grades des étudiants).",
             )
             logger.warning(
                 "GROUPES_AUTO_HTTP_RESULT formation_id=%s created=0",
@@ -272,7 +272,7 @@ class GroupeReporterDepuisSourceView(RoleProtectedMixin, View):
         if stats["ajoutes"]:
             messages.success(
                 request,
-                f"{stats['ajoutes']} auditeur(s) affecté(s) selon les groupes de la formation source.",
+                f"{stats['ajoutes']} étudiant(s) affecté(s) selon les groupes de la formation source.",
             )
         if stats["ignores"]:
             messages.warning(
@@ -280,7 +280,7 @@ class GroupeReporterDepuisSourceView(RoleProtectedMixin, View):
                 f"{stats['ignores']} affectation(s) ignorée(s) (déjà affecté, sans groupe source ou groupe plein).",
             )
         if not stats["ajoutes"] and not stats["ignores"]:
-            messages.info(request, "Aucun auditeur à reporter depuis la formation source.")
+            messages.info(request, "Aucun étudiant à reporter depuis la formation source.")
         return _redirect_liste_groupes(formation_pk, source_formation_id=source_formation_id)
 
 
@@ -501,10 +501,10 @@ class MembreAddView(RoleProtectedMixin, View):
                 if source_formation_id:
                     nom_source = GroupeService.nom_groupe_source_pour_auditeur(source_formation_id, auditeur_id)
                     if nom_source is None:
-                        raise ValueError("Cet auditeur n'appartient à aucun groupe dans la formation source.")
+                        raise ValueError("Cet étudiant n'appartient à aucun groupe dans la formation source.")
                     if nom_source != groupe.nom:
                         raise ValueError(
-                            f"Cet auditeur doit être ajouté au groupe « {nom_source} » "
+                            f"Cet étudiant doit être ajouté au groupe « {nom_source} » "
                             f"(groupe homologue dans la formation source)."
                         )
                 service.affecter_ou_deplacer_auditeur(groupe_id=groupe_pk, auditeur_id=auditeur_id)
@@ -512,9 +512,9 @@ class MembreAddView(RoleProtectedMixin, View):
             except ValueError as e:
                 messages.warning(request, str(e))
         if nb_ok:
-            messages.success(request, f"{nb_ok} auditeur(s) ajouté(s) au groupe.")
+            messages.success(request, f"{nb_ok} étudiant(s) ajouté(s) au groupe.")
         elif not auditeur_ids:
-            messages.warning(request, "Aucun auditeur sélectionné.")
+            messages.warning(request, "Aucun étudiant sélectionné.")
         if request.POST.get("from_page") == "membres":
             url = reverse("groupes:membre_add", kwargs={"groupe_pk": groupe_pk})
             if source_formation_id:
@@ -548,7 +548,7 @@ class MembreDeleteView(RoleProtectedMixin, View):
                     url = f"{url}?source_formation={source_formation_id}"
                 return redirect(url)
             return _redirect_liste_groupes(groupe.formation_id, source_formation_id=source_formation_id)
-        messages.success(request, "Auditeur retiré du groupe.")
+        messages.success(request, "Étudiant retiré du groupe.")
         if request.POST.get("redirect_to") == "membres":
             url = reverse("groupes:membre_add", kwargs={"groupe_pk": groupe_pk})
             if source_formation_id:

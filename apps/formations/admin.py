@@ -137,7 +137,7 @@ class ResponsableUnitePedagogiqueAdmin(AdminModelAdmin):
         if "module" in form.base_fields:
             form.base_fields["module"].help_text = (
                 "Module du référentiel (matière plateforme) dont cet utilisateur est responsable. "
-                "Il gère les formateurs de ce module dans toutes les formations où il figure au programme."
+                "Il gère les enseignants de ce module dans toutes les formations où il figure au programme."
             )
         return form
 

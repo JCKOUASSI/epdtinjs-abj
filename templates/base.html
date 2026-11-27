@@ -288,12 +288,12 @@
     {% endif %}
     {% if perms.auditeurs.view_auditeur %}
     <a class="side-link {% block nav_auditeurs %}{% endblock %}" href="{% url 'auditeurs:list' %}">
-      <i class="bi bi-people"></i>Auditeurs
+      <i class="bi bi-people"></i>Étudiants
     </a>
     {% endif %}
     {% if perms.formations.view_formateur %}
     <a class="side-link {% block nav_formateurs %}{% endblock %}" href="{% url 'formations:formateurs_list' %}">
-      <i class="bi bi-person-badge"></i>Formateurs
+      <i class="bi bi-person-badge"></i>Enseignants
     </a>
     {% endif %}
     {% if perms.parametrage.view_parametregeneral %}

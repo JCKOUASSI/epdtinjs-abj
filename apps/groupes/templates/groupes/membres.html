@@ -19,7 +19,7 @@
       {% if perms.groupes.view_groupe %}
       <a href="{% url 'groupes:export_auditeurs' groupe.pk %}"
          class="btn btn-success rounded-pill px-3">
-        <i class="bi bi-file-earmark-excel me-1"></i>Exporter auditeurs (Excel)
+        <i class="bi bi-file-earmark-excel me-1"></i>Exporter les étudiants (Excel)
       </a>
       {% endif %}
       <a href="{% url 'groupes:list' groupe.formation_id %}{% if source_formation_id %}?source_formation={{ source_formation_id }}{% endif %}"
@@ -44,9 +44,9 @@
     <span>
       Filtre formation source : <strong>{{ source_formation.intitule }}</strong>.
       {% if filtrer_homologue %}
-      Seuls les auditeurs du groupe homologue « {{ groupe.nom }} » sont affichés.
+      Seuls les étudiants du groupe homologue « {{ groupe.nom }} » sont affichés.
       {% else %}
-      Tous les auditeurs éligibles de la source sont affichés.
+      Tous les étudiants éligibles de la source sont affichés.
       {% endif %}
     </span>
     {% if filtrer_homologue %}
@@ -75,7 +75,7 @@
             <table class="table table-hover align-middle mb-0">
               <thead class="table-light sticky-top">
                 <tr>
-                  <th class="px-4">Auditeur</th>
+                  <th class="px-4">Étudiant</th>
                   <th>Grade</th>
                   {% if can_remove %}<th></th>{% endif %}
                 </tr>
@@ -120,11 +120,11 @@
       <div class="card shadow-sm h-100">
         <div class="card-header py-3 px-4 bg-white border-bottom">
           <h6 class="mb-0 fw-bold">
-            <i class="bi bi-person-plus-fill me-2 text-primary"></i>Auditeurs à affecter
+            <i class="bi bi-person-plus-fill me-2 text-primary"></i>Étudiants à affecter
           </h6>
           <p class="text-muted small mt-1 mb-0">
             Inscrits à la formation non présents dans ce groupe.
-            Un auditeur déjà dans un autre groupe sera <strong>déplacé</strong> ici.
+            Un étudiant déjà dans un autre groupe sera <strong>déplacé</strong> ici.
           </p>
         </div>
         <div class="card-body">
@@ -149,7 +149,7 @@
 
           {% if not can_add %}
           <div class="alert alert-warning small mb-3">
-            Vous n'avez pas le droit d'affecter des auditeurs (lecture seule).
+            Vous n'avez pas le droit d'affecter des étudiants (lecture seule).
           </div>
           {% endif %}
 
@@ -158,7 +158,7 @@
               <thead class="table-light sticky-top">
                 <tr>
                   {% if can_add %}<th class="px-3" style="width:40px;"></th>{% endif %}
-                  <th>Auditeur</th>
+                  <th>Étudiant</th>
                   <th>Grade</th>
                   <th>Groupe actuel</th>
                 </tr>
@@ -189,23 +189,23 @@
                 <tr>
                   <td colspan="{% if can_add %}4{% else %}3{% endif %}" class="text-center text-muted py-5">
                     {% if q %}
-                    Aucun auditeur ne correspond à la recherche.
+                    Aucun étudiant ne correspond à la recherche.
                     {% elif nb_inscrits_formation == 0 and not source_formation %}
-                    Aucun auditeur inscrit à cette formation.
+                    Aucun étudiant inscrit à cette formation.
                     <div class="mt-2">
                       <a href="{% url 'formations:inscription_copier' groupe.formation_id %}" class="btn btn-sm btn-primary">
-                        Inscrire des auditeurs
+                        Inscrire des étudiants
                       </a>
                     </div>
                     {% elif filtrer_homologue and source_formation %}
-                    Aucun auditeur du groupe homologue « {{ groupe.nom }} » dans la formation source,
+                    Aucun étudiant du groupe homologue « {{ groupe.nom }} » dans la formation source,
                     ou ils sont déjà tous ici.
                     <div class="mt-2">
                       <a href="{% url 'groupes:membre_add' groupe.pk %}?source_formation={{ source_formation_id }}"
                          class="btn btn-sm btn-outline-primary">Voir toute la source</a>
                     </div>
                     {% else %}
-                    Tous les auditeurs éligibles sont déjà dans ce groupe.
+                    Tous les étudiants éligibles sont déjà dans ce groupe.
                     {% endif %}
                   </td>
                 </tr>

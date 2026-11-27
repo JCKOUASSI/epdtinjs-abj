@@ -43,7 +43,7 @@ class GroupeAdmin(AdminModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("formation").annotate(_nb_auditeurs=Count("membres"))
 
-    @admin.display(description="Auditeurs", ordering="_nb_auditeurs")
+    @admin.display(description="Étudiants", ordering="_nb_auditeurs")
     def nb_auditeurs_display(self, obj: Groupe) -> int:
         if hasattr(obj, "_nb_auditeurs"):
             return obj._nb_auditeurs

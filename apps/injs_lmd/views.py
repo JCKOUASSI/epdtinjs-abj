@@ -301,7 +301,7 @@ class FormateurIndisponibilitesView(RoleProtectedMixin, View):
         try:
             ind.full_clean()
             ind.save()
-            messages.success(request, "Période d'indisponibilité enregistrée pour ce formateur.")
+            messages.success(request, "Période d'indisponibilité enregistrée pour cet enseignant.")
         except ValidationError as exc:
             messages.error(request, f"Erreur : {exc}")
         return redirect("injs_lmd:formateur_indisponibilites", formateur_pk=formateur_pk)
