@@ -36,6 +36,7 @@ from apps.injs_lmd.models import (
     UniteEnseignementRef,
 )
 from apps.injs_lmd.services.sync_presences import (
+    InteropConfigurationError,
     SeanceVerrouilleeError,
     construire_payload_synchronisation,
     depublier_seance,
@@ -63,7 +64,12 @@ def _verifier_acces_interop(request: HttpRequest, *, write: bool = False) -> Jso
     bearer_token = auth_header[7:].strip() if auth_header.startswith("Bearer ") else ""
     provided = bearer_token or header_token
 
-    if configured_token and provided and hmac.compare_digest(provided, configured_token):
+    if (
+        isinstance(configured_token, str)
+        and configured_token.strip()
+        and provided
+        and hmac.compare_digest(provided.encode("utf-8"), configured_token.encode("utf-8"))
+    ):
         return None
 
     user = getattr(request, "user", None)
@@ -360,5 +366,8 @@ class InteropFlushOutboxAPIView(View):
         denied = _verifier_acces_interop(request, write=True)
         if denied:
             return denied
-        stats = livrer_evenements_outbox_vers_presences_qr()
+        try:
+            stats = livrer_evenements_outbox_vers_presences_qr()
+        except InteropConfigurationError as exc:
+            return JsonResponse({"detail": str(exc)}, status=503)
         return JsonResponse(stats)

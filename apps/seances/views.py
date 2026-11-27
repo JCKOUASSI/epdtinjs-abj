@@ -756,7 +756,7 @@ class SeanceDeleteView(PlanningWriteAccessMixin, View):
         if mode_suppression == "ANNULEE_PUBLIEE":
             messages.warning(
                 request,
-                "Séance publiée annulée avec traçabilité et notification SEANCE_ANNULEE envoyée à Présences QR.",
+                "Séance publiée annulée avec traçabilité ; notification SEANCE_ANNULEE disponible dans l'Outbox.",
             )
         else:
             messages.success(request, "Séance supprimée.")

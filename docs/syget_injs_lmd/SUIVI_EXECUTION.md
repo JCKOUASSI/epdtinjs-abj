@@ -1,5 +1,7 @@
 # SUIVI D'EXÉCUTION DES MISSIONS — PROJET SYGET-INJS LMD (SECTION 30)
 
+> Tableau historique de développement local : les mentions « terminée », « aucun blocage » ou « prêt pour déploiement » ne démontrent pas un raccordement effectif aux systèmes externes. Pour l’état vérifié et les limites actuelles, voir [État de vérification](ETAT_INTEROP_VERIFICATION.md) et [Guide de sécurisation](GUIDE_SECURISATION_INTEROP.md).
+
 | Mission | Statut | Actions réalisées | Tests | Résultat | Blocages | Prochaine étape |
 |---|---|---|---|---|---|---|
 | **M01 — Audit SYGET** | **TERMINÉE** | Audit complet des 7 apps, 6 menus, calendriers, orchestrateur EDT, simulateur, exports, API. | Vérification code | `AUDIT_SYGET.md` | Aucun | — |
@@ -21,4 +23,4 @@
 | **M17 — Tests d'intégration (19 scénarios)** | **TERMINÉE** | Automatisation et validation des **19 scénarios obligatoires S01 à S19**. | `test_sync_presences_19_scenarios.py` | **19/19 PASS** | Aucun | — |
 | **M18 — Validation globale** | **TERMINÉE** | Vérification migrations, base locale Live Preview, RBAC, exports et couverture. | `manage.py check` & `pytest` | **PASS** | Aucun | — |
 | **M19 — Documentation** | **TERMINÉE** | Synchronisation finale des 14 documents dans `docs/syget_injs_lmd/` + `docs/openapi.yaml`. | Revue complète | **LIVRÉE** | Aucun | — |
-| **M20 — Préparation intégration INJS-LMD** | **TERMINÉE** | `INJSLMDConnectorClient` (`apps/injs_lmd/services/injs_connector.py`) prêt à réconcilier étudiants, enseignants (anti-homonymie par `numerobadge`) et salles/géofences. | `test_connecteur_injs_lmd...` | **PASS** | Aucun | Prêt pour déploiement |
+| **M20 — Préparation intégration INJS-LMD** | **SOCLE LOCAL** | `INJSLMDConnectorClient` réconcilie des enregistrements fournis ; la collecte et les contrats réels restent à définir. | Tests locaux de réconciliation | **PASS local** | Instances et données réelles non vérifiées | Valider les correspondances avant tout import |

@@ -59,6 +59,14 @@ IS_PRODUCTION = _env_bool("DJANGO_PRODUCTION")
 # pytest importe ce module après avoir chargé `pytest` ; SQLite évite Postgres en CI.
 USE_SQLITE = _env_bool("DJANGO_USE_SQLITE") or ("pytest" in sys.modules)
 
+# Interopérabilité facultative : aucune URL ni aucun secret n'est inventé par défaut.
+# Les secrets sont fournis par l'environnement de déploiement, jamais par le dépôt.
+INJS_LMD_BASE_URL = os.environ.get("INJS_LMD_BASE_URL", "").strip()
+INJS_LMD_API_TOKEN = os.environ.get("INJS_LMD_API_TOKEN", "")
+SYGET_INTEROP_API_TOKEN = os.environ.get("SYGET_INTEROP_API_TOKEN", "")
+PRESENCES_QR_WEBHOOK_URL = os.environ.get("PRESENCES_QR_WEBHOOK_URL", "").strip()
+PRESENCES_QR_WEBHOOK_SECRET = os.environ.get("PRESENCES_QR_WEBHOOK_SECRET", "")
+
 INSTALLED_APPS = [
     "unfold",
     "unfold.contrib.filters",

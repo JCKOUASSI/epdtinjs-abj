@@ -291,7 +291,8 @@ class Test19ScenariosSynchronisationPresencesQR:
         assert evt_reprog.event_type == "SEANCE_REPROGRAMMEE"
         assert evt_reprog.payload["annulation"]["seance_origine_uuid"] == str(orig_uuid)
 
-    def test_s10_s11_s12_idempotence_panne_presences_qr_et_reprise_auto(self, env_sync):
+    def test_s10_s11_s12_idempotence_panne_presences_qr_et_reprise_auto(self, env_sync, settings):
+        settings.PRESENCES_QR_WEBHOOK_SECRET = "secret-de-test-dedie-au-webhook"
         s = env_sync["seance"]
         reg, evt1 = publier_seance(s)
         # S10 : Republication répétée sans changement -> aucun doublon d'événement
@@ -312,13 +313,13 @@ class Test19ScenariosSynchronisationPresencesQR:
         evt1.refresh_from_db()
         assert evt1.statut_livraison == "FAILED"
         assert evt1.tentatives == 1
-        assert "injoignable" in evt1.derniere_erreur
+        assert "ConnectionError" in evt1.derniere_erreur
 
-        # S12 : Retour du service -> reprise automatique et livraison idempotente
-        recus: list[tuple[str, dict]] = []
+        # S12 : Retour du service -> reprise et livraison idempotente
+        recus: list[tuple[str, bytes]] = []
 
-        def transport_ok(url, payload, headers):
-            recus.append((headers["X-Idempotency-Key"], payload))
+        def transport_ok(url, body, headers):
+            recus.append((headers["X-Idempotency-Key"], body))
             return 200, '{"status":"ok"}'
 
         stats_ok = livrer_evenements_outbox_vers_presences_qr(
@@ -478,3 +479,29 @@ class Test19ScenariosSynchronisationPresencesQR:
             enregistrer_modification_seance(s, confirmer_seance_proche=True)
         with pytest.raises(SeanceVerrouilleeError):
             annuler_ou_supprimer_seance(s, confirmer_seance_proche=True)
+
+
+@pytest.mark.django_db
+def test_publication_et_depublication_ui_ne_pretendent_pas_une_livraison(env_sync, client):
+    from django.contrib.messages import get_messages
+    from django.urls import reverse
+
+    client.force_login(env_sync["admin"])
+    seance = env_sync["seance"]
+    response = client.post(reverse("injs_lmd:publier_seance_ui", args=[seance.pk]))
+    textes = [str(message) for message in get_messages(response.wsgi_request)]
+    assert any("publiée dans SYGET" in texte and "Outbox" in texte for texte in textes)
+    evt = SyncOutboxEvent.objects.get(registre__seance=seance)
+    assert evt.statut_livraison == "PENDING"
+
+    response = client.post(reverse("injs_lmd:publier_groupe_ui", args=[env_sync["g1"].pk]))
+    textes = [str(message) for message in get_messages(response.wsgi_request)]
+    assert any("publiée(s) dans SYGET" in texte and "Outbox" in texte for texte in textes)
+    assert not any("synchronisée(s)" in texte for texte in textes)
+    evt.refresh_from_db()
+    assert evt.statut_livraison == "PENDING"
+
+    response = client.post(reverse("injs_lmd:depublier_seance_ui", args=[evt.registre.seance_uuid]))
+    textes = [str(message) for message in get_messages(response.wsgi_request)]
+    assert any("dépubliée dans SYGET" in texte and "Outbox" in texte for texte in textes)
+    assert SyncOutboxEvent.objects.filter(registre=evt.registre, event_type="SEANCE_DEPUBLIEE").exists()

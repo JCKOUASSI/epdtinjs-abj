@@ -38,8 +38,10 @@ from apps.injs_lmd.models import (
 )
 from apps.injs_lmd.services.importer import importer_referentiel_officiel_injs
 from apps.injs_lmd.services.sync_presences import (
+    InteropConfigurationError,
     SeanceVerrouilleeError,
     depublier_seance,
+    diagnostiquer_livraison_presences_qr,
     livrer_evenements_outbox_vers_presences_qr,
     publier_planning_groupe,
     publier_seance,
@@ -335,6 +337,7 @@ class SyncPresencesDashboardView(RoleProtectedMixin, View):
             {
                 "registres": registres,
                 "evenements": evenements,
+                "etat_livraison": diagnostiquer_livraison_presences_qr(),
                 "nb_publiees": SeancePublicationRegistry.objects.filter(statut__in=["PUBLIEE", "MODIFIEE"]).count(),
                 "nb_verrouillees": SeancePublicationRegistry.objects.exclude(etat_pointage="AUCUN").count(),
                 "nb_annulees": SeancePublicationRegistry.objects.filter(statut="ANNULEE").count(),
@@ -353,7 +356,8 @@ class PublierPlanningGroupeUIView(RoleProtectedMixin, View):
         events = publier_planning_groupe(groupe, actor=request.user)
         messages.success(
             request,
-            f"{len(events)} séance(s) du groupe « {groupe.nom} » publiée(s) et synchronisée(s) pour Présences QR.",
+            f"{len(events)} séance(s) du groupe « {groupe.nom} » publiée(s) dans SYGET ; "
+            "événements disponibles dans l'Outbox.",
         )
         return redirect("seances:preview", groupe_pk=groupe.pk)
 
@@ -365,7 +369,9 @@ class PublierSeanceUIView(RoleProtectedMixin, View):
         seance = get_object_or_404(Seance, pk=seance_pk)
         try:
             reg, _ = publier_seance(seance, actor=request.user)
-            messages.success(request, f"Séance publiée vers Présences QR (UUID : {reg.seance_uuid}).")
+            messages.success(
+                request, f"Séance publiée dans SYGET ; événement disponible dans l'Outbox (UUID : {reg.seance_uuid})."
+            )
         except SeanceVerrouilleeError as exc:
             messages.error(request, str(exc))
         return redirect("seances:preview", groupe_pk=seance.groupe_id)
@@ -379,7 +385,9 @@ class DepublierSeanceUIView(RoleProtectedMixin, View):
         gpk = reg.seance.groupe_id if reg.seance_id else reg.groupe_principal_id
         try:
             depublier_seance(reg)
-            messages.info(request, f"Séance {reg.seance_uuid} dépubliée de Présences QR.")
+            messages.info(
+                request, f"Séance {reg.seance_uuid} dépubliée dans SYGET ; événement disponible dans l'Outbox."
+            )
         except (SeanceVerrouilleeError, ValidationError) as exc:
             messages.error(request, str(exc))
         if gpk:
@@ -391,15 +399,22 @@ class RelancerOutboxUIView(RoleProtectedMixin, View):
     permission_required = "seances.change_seance"
 
     def post(self, request):
-        stats = livrer_evenements_outbox_vers_presences_qr()
-        if stats["skipped_no_url"]:
+        try:
+            stats = livrer_evenements_outbox_vers_presences_qr()
+        except InteropConfigurationError as exc:
+            messages.error(request, f"Livraison push impossible : {exc}")
+            return redirect("injs_lmd:sync_dashboard")
+        if diagnostiquer_livraison_presences_qr()["mode"] == "pull":
             messages.info(
                 request,
-                f"Mode Pull actif ({stats['skipped_no_url']} événement(s) disponibles sur /api/interop/evenements/).",
+                f"Flux pull disponible : {stats['skipped_no_url']} événement(s) en attente ; "
+                "la consommation par un service externe n'est pas confirmée.",
+            )
+        elif stats["failed"]:
+            messages.warning(
+                request,
+                f"Relance Outbox : {stats['delivered']} livré(s), {stats['failed']} en échec et à reprendre.",
             )
         else:
-            messages.success(
-                request,
-                f"Relance Outbox exécutée : {stats['delivered']} livré(s), {stats['failed']} en attente de reprise.",
-            )
+            messages.success(request, f"Relance Outbox exécutée : {stats['delivered']} livré(s).")
         return redirect("injs_lmd:sync_dashboard")

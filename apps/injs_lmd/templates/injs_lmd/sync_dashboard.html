@@ -38,6 +38,21 @@
     </div>
   </div>
 
+  {% if etat_livraison.mode == "erreur" %}
+  <div class="alert alert-danger" role="alert">
+    Livraison push non configurée : {{ etat_livraison.message }} Le flux pull reste disponible sous réserve d'authentification.
+  </div>
+  {% elif etat_livraison.mode == "pull" %}
+  <div class="alert alert-info" role="status">
+    Aucune URL push configurée : le flux pull est disponible sous réserve d'authentification.
+    Cela ne confirme pas qu'un service le consomme.
+  </div>
+  {% else %}
+  <div class="alert alert-info" role="status">
+    Configuration push présente. Vérifiez le statut de chaque événement : sa publication locale ne prouve pas sa livraison.
+  </div>
+  {% endif %}
+
   <div class="row row-cols-2 row-cols-md-6 g-3 mb-4">
     <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Publiées actives</div><div class="fs-4 fw-bold text-success">{{ nb_publiees }}</div></div></div>
     <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Pointées / Verrouillées</div><div class="fs-4 fw-bold text-danger">{{ nb_verrouillees }}</div></div></div>

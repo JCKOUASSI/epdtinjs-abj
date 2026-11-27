@@ -34,9 +34,11 @@ import urllib.error
 import urllib.request
 from collections import defaultdict
 from typing import Any, Callable, Iterable
+from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.validators import URLValidator
 from django.db import transaction
 from django.utils import timezone
 
@@ -950,14 +952,73 @@ def reconcilier_registres_apres_regeneration(
 # =============================================================================
 
 
-TransportCallable = Callable[[str, dict[str, Any], dict[str, str]], tuple[int, str]]
+# Le transport personnalisé reçoit les octets déjà sérialisés et signés, non un dict.
+# Il doit les transmettre tels quels, sans modifier le corps ni suivre de redirection.
+TransportCallable = Callable[[str, bytes, dict[str, str]], tuple[int, str]]
 
 
-def _default_http_transport(url: str, payload: dict[str, Any], headers: dict[str, str]) -> tuple[int, str]:
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+class InteropConfigurationError(ImproperlyConfigured):
+    """Configuration de livraison push absente ou dangereuse."""
+
+
+def _configuration_livraison_presences_qr(webhook_url: str | None = None) -> tuple[str, str]:
+    url = webhook_url if webhook_url is not None else getattr(settings, "PRESENCES_QR_WEBHOOK_URL", "")
+    if not isinstance(url, str):
+        raise InteropConfigurationError("PRESENCES_QR_WEBHOOK_URL doit être une URL HTTPS.")
+    url = url.strip()
+    # L'absence d'URL laisse le mode pull disponible sans exiger de secret push.
+    if not url:
+        return "", ""
+    try:
+        URLValidator(schemes=["https"])(url)
+        parsed = urlsplit(url)
+        # L'accès à .port vérifie également la plage numérique autorisée (1–65535).
+        port = parsed.port
+        if parsed.username is not None or parsed.password is not None or parsed.fragment or port == 0:
+            raise ValueError("identifiants, fragment ou port interdits")
+    except (ValidationError, ValueError):
+        raise InteropConfigurationError(
+            "PRESENCES_QR_WEBHOOK_URL doit être une URL HTTPS valide, avec port valide, sans identifiants ni fragment."
+        ) from None
+    secret = getattr(settings, "PRESENCES_QR_WEBHOOK_SECRET", "")
+    if not isinstance(secret, str) or not secret.strip():
+        raise InteropConfigurationError(
+            "PRESENCES_QR_WEBHOOK_SECRET est obligatoire lorsque PRESENCES_QR_WEBHOOK_URL est configurée."
+        )
+    if secret == "syget-injs-presences-secret":
+        raise InteropConfigurationError(
+            "PRESENCES_QR_WEBHOOK_SECRET ne doit pas être l'ancien secret public par défaut ; configurez un secret dédié."
+        )
+    return url, secret
+
+
+def diagnostiquer_livraison_presences_qr() -> dict[str, str]:
+    """Diagnostic non sensible : ne retourne ni l'URL ni le secret."""
+    try:
+        url, _ = _configuration_livraison_presences_qr()
+    except InteropConfigurationError as exc:
+        return {"mode": "erreur", "message": str(exc)}
+    return {"mode": "push" if url else "pull", "message": ""}
+
+
+class _RefuserRedirections(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Ne pas transférer signature/données vers un autre endpoint, ni considérer
+        # une redirection POST→GET comme un acquittement du destinataire prévu.
+        return None
+
+
+def _default_http_transport(url: str, body: bytes, headers: dict[str, str]) -> tuple[int, str]:
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
-        return resp.status, resp.read().decode("utf-8", errors="replace")
+    opener = urllib.request.build_opener(_RefuserRedirections())
+    try:
+        with opener.open(req, timeout=10) as resp:  # noqa: S310
+            return resp.status, ""
+    except urllib.error.HTTPError as exc:
+        try:
+            return exc.code, ""
+        finally:
+            exc.close()
 
 
 def livrer_evenements_outbox_vers_presences_qr(
@@ -967,38 +1028,40 @@ def livrer_evenements_outbox_vers_presences_qr(
     limit: int = 200,
 ) -> dict[str, int]:
     """
-    Livre dans l'ordre chronologique les événements `PENDING` ou `FAILED` vers Présences QR (S10, S11, S12).
-    """
-    target_url = webhook_url if webhook_url is not None else getattr(settings, "PRESENCES_QR_WEBHOOK_URL", "")
-    sender = transport or _default_http_transport
-    secret = getattr(settings, "PRESENCES_QR_WEBHOOK_SECRET", "syget-injs-presences-secret")
+    Livre les événements PENDING ou FAILED dans l'ordre des identifiants.
 
+    Sans URL, le flux pull reste disponible et l'Outbox n'est pas modifiée. En push,
+    chaque signature HMAC-SHA256 porte sur les octets UTF-8 envoyés tels quels.
+    Un transport injecté doit accepter ces octets, et non un dictionnaire JSON.
+    """
+    target_url, secret = _configuration_livraison_presences_qr(webhook_url)
+    sender = transport or _default_http_transport
     qs = SyncOutboxEvent.objects.filter(
         statut_livraison__in=[
             SyncOutboxEvent.DeliveryStatus.PENDING,
             SyncOutboxEvent.DeliveryStatus.FAILED,
         ]
     ).order_by("id")[:limit]
-
     stats = {"processed": 0, "delivered": 0, "failed": 0, "skipped_no_url": 0}
-    if not target_url and transport is None:
+    if not target_url:
         stats["skipped_no_url"] = qs.count()
         return stats
 
     now = timezone.now()
     for evt in qs:
         stats["processed"] += 1
-        raw_json = json.dumps(evt.payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        signature = hmac.new(secret.encode("utf-8"), raw_json, hashlib.sha256).hexdigest()
-        headers = {
-            "Content-Type": "application/json; charset=utf-8",
-            "X-Idempotency-Key": evt.idempotency_key,
-            "X-SYGET-Event-Type": evt.event_type,
-            "X-SYGET-Signature": f"sha256={signature}",
-        }
+        evt.tentatives += 1
         try:
-            status_code, _ = sender(target_url or "https://presences-qr.injs.local/webhook", evt.payload, headers)
-            evt.tentatives += 1
+            # Une seule sérialisation : le HMAC et le POST utilisent le même objet bytes.
+            body = json.dumps(evt.payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+            signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+            headers = {
+                "Content-Type": "application/json; charset=utf-8",
+                "X-Idempotency-Key": evt.idempotency_key,
+                "X-SYGET-Event-Type": evt.event_type,
+                "X-SYGET-Signature": f"sha256={signature}",
+            }
+            status_code, _ = sender(target_url, body, headers)
             evt.code_http_dernier = status_code
             if 200 <= status_code < 300:
                 evt.statut_livraison = SyncOutboxEvent.DeliveryStatus.DELIVERED
@@ -1010,13 +1073,17 @@ def livrer_evenements_outbox_vers_presences_qr(
             else:
                 evt.statut_livraison = SyncOutboxEvent.DeliveryStatus.FAILED
                 evt.derniere_erreur = f"HTTP {status_code}"
+                evt.delivered_at = None
                 evt.next_retry_at = now + datetime.timedelta(minutes=min(60, 2 ** min(evt.tentatives, 5)))
                 evt.save()
                 stats["failed"] += 1
-        except (urllib.error.URLError, TimeoutError, OSError, RuntimeError, Exception) as exc:
-            evt.tentatives += 1
+        except Exception as exc:
             evt.statut_livraison = SyncOutboxEvent.DeliveryStatus.FAILED
-            evt.derniere_erreur = str(exc)[:500]
+            evt.code_http_dernier = None
+            # Les exceptions peuvent contenir une URL, un secret ou un corps sensible.
+            # Ne stocker que leur type, jamais leur texte brut.
+            evt.derniere_erreur = f"Erreur de préparation ou de transport ({type(exc).__name__})."
+            evt.delivered_at = None
             evt.next_retry_at = now + datetime.timedelta(minutes=min(60, 2 ** min(evt.tentatives, 5)))
             evt.save()
             stats["failed"] += 1
