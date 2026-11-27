@@ -13,6 +13,7 @@ from apps.parametrage.forms import (
     GradeForm,
     JourFerieForm,
     ModuleTypeFormationForm,
+    ModuleTypeFormationGradeHistoriqueForm,
     ParametreFormationForm,
     ParametreGeneralForm,
     PeriodeDisponibiliteSiteForm,
@@ -66,6 +67,7 @@ def build_parametrage_index_forms(ctx) -> dict:
         ),
         "parametre_defaut_form": ParametreGeneralForm(instance=ctx.parametres_defaut),
         "module_type_form": ModuleTypeFormationForm(),
+        "module_grade_historique_form": ModuleTypeFormationGradeHistoriqueForm(auto_id="id_historique_%s"),
         "jour_ferie_form": JourFerieForm(),
         "periode_disponibilite_site_form": PeriodeDisponibiliteSiteForm(),
     }

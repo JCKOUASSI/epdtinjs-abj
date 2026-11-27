@@ -1,6 +1,6 @@
 # MATRICE DES TESTS DE RÉGRESSION SYGET (SECTION 26)
 
-Suite complète exécutée : **364 tests passants (0 échec, couverture globale 79,28 %)** — incluant les tests historiques SYGET, les suites `tests/injs_lmd/`, 9 tests de sélection des modules et 8 tests des niveaux académiques du référentiel. Les parcours utilisateur sont décrits dans les guides [Modules Paramétrage](GUIDE_MODULES_PARAMETRAGE.md) et [Niveaux Paramétrage](GUIDE_NIVEAUX_PARAMETRAGE.md).
+Suite complète exécutée : **387 tests passants (0 échec, couverture globale 79,60 %)** — incluant les tests historiques SYGET, les suites `tests/injs_lmd/`, 9 tests de sélection des modules, 8 tests de la carte des niveaux et 23 tests des associations de niveaux INJS (référentiel dynamique, règles générales et spécifiques, permissions, conservation des grades, programme et planning). Les parcours utilisateur sont décrits dans les guides [Modules Paramétrage](GUIDE_MODULES_PARAMETRAGE.md) et [Niveaux Paramétrage](GUIDE_NIVEAUX_PARAMETRAGE.md).
 
 | Menu | Fonctionnalité | État Avant Transformation | État Après Transformation SYGET-INJS LMD | Résultat | Régression |
 |---|---|---|---|---|---|

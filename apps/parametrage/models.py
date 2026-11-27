@@ -430,6 +430,57 @@ class ModuleTypeFormation(models.Model):
         return f"{self.module.titre} → {self.type_formation.code}{suffix_grade} : " f"{self.volume_horaire_defaut}h"
 
 
+class ModuleTypeFormationNiveau(models.Model):
+    """Association académique INJS, distincte des règles de grades historiques.
+
+    Un niveau vide signifie « tous les niveaux », y compris les niveaux ajoutés
+    ultérieurement au référentiel. Une règle précise prime sur cette règle générale.
+    """
+
+    module = models.ForeignKey(
+        "referentiels.Module",
+        on_delete=models.CASCADE,
+        related_name="niveau_associations",
+    )
+    type_formation = models.ForeignKey(
+        "referentiels.TypeFormation",
+        on_delete=models.CASCADE,
+        related_name="module_niveau_associations",
+    )
+    niveau = models.ForeignKey(
+        "injs_lmd.NiveauRef",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="module_type_associations",
+        help_text="Niveau académique INJS ; vide signifie tous les niveaux.",
+    )
+    volume_horaire_defaut = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text="Volume horaire par défaut en heures pour ce type et ce niveau.",
+    )
+
+    class Meta:
+        verbose_name = "Association module / type / niveau INJS"
+        verbose_name_plural = "Associations modules / types / niveaux INJS"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["module", "type_formation", "niveau"],
+                condition=models.Q(niveau__isnull=False),
+                name="uniq_module_type_niveau_injs",
+            ),
+            models.UniqueConstraint(
+                fields=["module", "type_formation"],
+                condition=models.Q(niveau__isnull=True),
+                name="uniq_module_type_tous_niveaux",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        niveau = self.niveau.code if self.niveau_id else "Tous niveaux INJS"
+        return f"{self.module.titre} → {self.type_formation.code} [{niveau}] : {self.volume_horaire_defaut}h"
+
+
 class JourFerie(models.Model):
     """Jour non ouvré à exclure automatiquement de la planification."""
 

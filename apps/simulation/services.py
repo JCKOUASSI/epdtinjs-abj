@@ -619,10 +619,20 @@ def estimer_date_fin(
     return None
 
 
-def _volume_horaire_formation_module(fm, type_formation_id: int | None) -> int:
-    """Volume horaire effectif d'un module de formation (heures)."""
+def _volume_horaire_formation_module(fm, type_formation_id: int | None, *, formation=None) -> int:
+    """Volume horaire estimé pour le niveau de la formation ou les grades historiques."""
     from apps.parametrage.models import ModuleTypeFormation
+    from apps.parametrage.services import niveau_formation_id, resoudre_association_niveau
 
+    if type_formation_id:
+        formation = formation or fm.formation
+        resolution = resoudre_association_niveau(fm.module_id, type_formation_id, niveau_formation_id(formation))
+        if resolution.utilise_niveaux:
+            if resolution.association is None:
+                return 0
+            if fm.volume_horaire is not None:
+                return int(fm.volume_horaire)
+            return int(resolution.association.volume_horaire_defaut)
     if fm.volume_horaire is not None:
         return int(fm.volume_horaire)
     if type_formation_id:
@@ -710,7 +720,7 @@ def _besoins_creneaux_formation(
     heures_max = 1
 
     for fm in formation.modules.all():
-        heures = _volume_horaire_formation_module(fm, formation.type_formation_id)
+        heures = _volume_horaire_formation_module(fm, formation.type_formation_id, formation=formation)
         heures_max = max(heures_max, heures)
         creneaux_module = math.ceil(heures / duree_creneau_heures)
         creneaux_module_total = nb_groupes * creneaux_module
@@ -823,7 +833,7 @@ def agreger_chiffres_formations(formation_ids: list[int]) -> dict:
         for fm in formation.modules.all():
             heures_par_module = max(
                 heures_par_module,
-                _volume_horaire_formation_module(fm, formation.type_formation_id),
+                _volume_horaire_formation_module(fm, formation.type_formation_id, formation=formation),
             )
 
     nb_salles, capacite_salle_moyenne = _pool_salles_union_formations(formations)
@@ -862,10 +872,9 @@ def extraire_chiffres_formation(formation_id: int) -> dict:
     Touche la base (lit `Formation`, `Salle`, `ParametreGeneral`).
 
     `heures_par_module` reflète le **maximum** des volumes horaires effectifs (cas le plus
-    contraignant).  Pour les modules sans volume fixé sur le FormationModule, on consulte
-    toutes les lignes ``ModuleTypeFormation`` correspondantes et on retient leur maximum :
-    cela garantit que le module avec le plus grand volume-grade (ex. Culture Civique A3 = 32h)
-    est pris en compte, même si `volume_horaire` est NULL sur le FormationModule.
+    contraignant). Pour les modules sans volume fixé sur le FormationModule, on utilise la
+    règle INJS correspondant au niveau de la formation lorsqu'elle existe. Sinon, on consulte
+    les lignes historiques ``ModuleTypeFormation`` et on retient leur maximum par grade.
     """
     from apps.formations.models import Formation
     from apps.parametrage.models import get_parametres_pour_formation, Salle
@@ -877,7 +886,7 @@ def extraire_chiffres_formation(formation_id: int) -> dict:
 
     volumes: list[int] = []
     for fm in formation.modules.all():
-        volumes.append(_volume_horaire_formation_module(fm, formation.type_formation_id))
+        volumes.append(_volume_horaire_formation_module(fm, formation.type_formation_id, formation=formation))
 
     heures_par_module = max(volumes) if volumes else 20
 

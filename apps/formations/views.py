@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 
 from django.contrib import messages
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -348,12 +348,13 @@ class FormationModuleAddView(RoleProtectedMixin, View):
                     "batiment_noms": [b.nom for b in form.cleaned_data["batiments"]],
                     "salle_noms": [s.nom for s in form.cleaned_data["salles"]],
                 }
-                for module in form.cleaned_data["modules"]:
-                    service.ajouter_module(
-                        formation_id=pk,
-                        module_id=module.pk,
-                        **common,
-                    )
+                with transaction.atomic():
+                    for module in form.cleaned_data["modules"]:
+                        service.ajouter_module(
+                            formation_id=pk,
+                            module_id=module.pk,
+                            **common,
+                        )
                 nb = len(form.cleaned_data["modules"])
                 messages.success(
                     request,

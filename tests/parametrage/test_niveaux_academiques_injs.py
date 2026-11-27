@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from apps.injs_lmd.models import CycleLMDChoices, NiveauRef
 from apps.injs_lmd.services.importer import importer_referentiel_officiel_injs
-from apps.parametrage.forms import ModuleTypeFormationForm
+from apps.parametrage.forms import ModuleTypeFormationForm, ModuleTypeFormationGradeHistoriqueForm
 from apps.parametrage.models import Grade
 
 
@@ -142,10 +142,12 @@ def test_niveaux_et_grades_des_associations_restent_distincts(admin_client):
     niveau = NiveauRef.objects.create(code="L1", libelle="Licence 1")
     grade = Grade.objects.create(libelle="GRADE-ANCIEN", ordre=99)
     form = ModuleTypeFormationForm()
-    choix = [value for value, _ in form.fields["grade_cible"].choices]
-    assert grade.libelle in choix
-    assert niveau.code not in choix
-    assert "distincts des niveaux académiques INJS" in admin_client.get(reverse("parametrage:index")).content.decode()
+    choix = [value for value, _ in form.fields["niveaux_cibles"].choices]
+    assert str(niveau.pk) in choix
+    assert grade.libelle not in choix
+    historique = ModuleTypeFormationGradeHistoriqueForm()
+    assert grade.libelle in [value for value, _ in historique.fields["grade_cible"].choices]
+    assert "grades administratifs restent distincts" in admin_client.get(reverse("parametrage:index")).content.decode()
 
 
 @pytest.mark.django_db

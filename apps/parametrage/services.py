@@ -18,6 +18,7 @@ from .models import (
     Grade,
     JourFerie,
     ModuleTypeFormation,
+    ModuleTypeFormationNiveau,
     ParametreFormation,
     ParametreGeneral,
     PeriodeDisponibiliteSite,
@@ -323,9 +324,81 @@ class ModuleParametrageService:
         return obj
 
     @transaction.atomic
+    def associer_niveaux(
+        self, *, module_id: int, type_formation_id: int, niveau_ids: list[int | None], volume_horaire_defaut: int
+    ) -> None:
+        """Crée ou met à jour atomiquement une règle par niveau (ou une règle générale)."""
+        for niveau_id in niveau_ids:
+            ModuleTypeFormationNiveau.objects.update_or_create(
+                module_id=module_id,
+                type_formation_id=type_formation_id,
+                niveau_id=niveau_id,
+                defaults={"volume_horaire_defaut": volume_horaire_defaut},
+            )
+
+    @transaction.atomic
     def dissocier(self, association_id: int) -> None:
-        """Supprime l'association identifiée par son id."""
+        """Supprime une association historique identifiée par son id."""
         ModuleTypeFormation.objects.filter(pk=association_id).delete()
+
+    @transaction.atomic
+    def dissocier_niveau(self, association_id: int) -> None:
+        """Supprime une association de niveau sans toucher aux règles de grade."""
+        ModuleTypeFormationNiveau.objects.filter(pk=association_id).delete()
+
+
+@dataclass(frozen=True)
+class ResolutionModuleNiveau:
+    """Si ``utilise_niveaux``, une association absente signifie que le niveau est exclu."""
+
+    utilise_niveaux: bool
+    association: ModuleTypeFormationNiveau | None = None
+
+
+def niveau_formation_id(formation) -> int | None:
+    """Niveau explicitement qualifié de la formation, quel que soit son type de cursus."""
+    profil = getattr(formation, "profil_lmd", None)
+    return profil.niveau_id if profil else None
+
+
+def niveau_groupe_id(groupe) -> int | None:
+    """Un niveau explicite du groupe prime ; sinon on reprend celui de sa formation."""
+    profil = getattr(groupe, "profil_lmd", None)
+    if profil and profil.niveau_id:
+        return profil.niveau_id
+    return niveau_formation_id(groupe.formation)
+
+
+def choisir_association_niveau(
+    associations, niveau_id: int | None, *, historique_existe: bool
+) -> ResolutionModuleNiveau:
+    """Arbitre entre niveaux et anciennes règles de grade sans les confondre.
+
+    Pour une formation non qualifiée, les règles historiques existantes gardent
+    leur comportement ; sinon seule une règle « tous niveaux » est applicable.
+    Pour une formation qualifiée, les règles de niveau priment sur l'historique.
+    """
+    associations = list(associations)
+    if not associations or (niveau_id is None and historique_existe):
+        return ResolutionModuleNiveau(False)
+    exacte = next((a for a in associations if niveau_id is not None and a.niveau_id == niveau_id), None)
+    generale = next((a for a in associations if a.niveau_id is None), None)
+    return ResolutionModuleNiveau(True, exacte or generale)
+
+
+def resoudre_association_niveau(
+    module_id: int, type_formation_id: int, niveau_id: int | None
+) -> ResolutionModuleNiveau:
+    """Résout la règle académique ; les niveaux inactifs existants restent valables."""
+    associations = list(
+        ModuleTypeFormationNiveau.objects.filter(module_id=module_id, type_formation_id=type_formation_id)
+    )
+    historique_existe = bool(
+        associations
+        and niveau_id is None
+        and ModuleTypeFormation.objects.filter(module_id=module_id, type_formation_id=type_formation_id).exists()
+    )
+    return choisir_association_niveau(associations, niveau_id, historique_existe=historique_existe)
 
 
 def resolve_module_type_formation_association(
@@ -393,6 +466,8 @@ def volume_horaire_effectif_formation_module_pour_dispatch(
     type_formation_id: int,
     grade_principal: str,
     module_titre: str = "",
+    *,
+    niveau_id: int | None = None,
 ) -> int | None:
     """
     Volume pour la génération de planning par groupe.
@@ -407,7 +482,16 @@ def volume_horaire_effectif_formation_module_pour_dispatch(
     le ``grade_cible`` du module de formation est trop large ou vide).
 
     Si le grade du groupe est inconnu (chaîne vide), le repli sur le volume « tous grades » reste autorisé.
+    Une règle académique applicable est résolue séparément, sans interpréter le niveau comme un grade.
     """
+    resolution = resoudre_association_niveau(module_id, type_formation_id, niveau_id)
+    if resolution.utilise_niveaux:
+        if resolution.association is None:
+            return None
+        if volume_horaire_stocke is not None:
+            return int(volume_horaire_stocke)
+        return int(resolution.association.volume_horaire_defaut)
+
     assoc_qs = ModuleTypeFormation.objects.filter(
         module_id=module_id,
         type_formation_id=type_formation_id,
@@ -456,6 +540,8 @@ def volume_horaire_effectif_formation_module(
     type_formation_id: int,
     grade_principal: str,
     module_titre: str = "",
+    *,
+    niveau_id: int | None = None,
 ) -> int:
     """
     Volume en heures pour un groupe : valeur explicite sur ``FormationModule`` si renseignée,
@@ -465,6 +551,13 @@ def volume_horaire_effectif_formation_module(
     Pour le **dispatch** (planning), utiliser ``volume_horaire_effectif_formation_module_pour_dispatch`` :
     le repli « tous grades » n'est pas appliqué lorsque le grade du groupe est connu.
     """
+    resolution = resoudre_association_niveau(module_id, type_formation_id, niveau_id)
+    if resolution.utilise_niveaux:
+        if resolution.association is None:
+            raise ValueError("Ce module n'est pas associé au niveau académique INJS demandé.")
+        if volume_horaire_stocke is not None:
+            return int(volume_horaire_stocke)
+        return int(resolution.association.volume_horaire_defaut)
     if volume_horaire_stocke is not None:
         return int(volume_horaire_stocke)
     assoc = _assoc_volume_parametrage(

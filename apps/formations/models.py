@@ -140,7 +140,7 @@ class FormationModule(models.Model):
         null=True,
         blank=True,
         validators=[MinValueValidator(1)],
-        help_text="Volume en heures si fixe ; vide = volume issu du paramétrage (type × module × grade du groupe).",
+        help_text="Volume fixe en heures ; vide = volume du paramétrage selon le niveau INJS ou le grade du groupe.",
     )
     grade_cible = models.CharField(
         max_length=500,
@@ -245,7 +245,7 @@ class FormationModule(models.Model):
 
     def __str__(self) -> str:
         suffix_grade = f" [{self.grade_cible}]" if self.grade_cible else ""
-        vol = f"{self.volume_horaire}h" if self.volume_horaire is not None else "param. × grade"
+        vol = f"{self.volume_horaire}h" if self.volume_horaire is not None else "selon paramétrage"
         return f"{self.formation.intitule} — {self.module.titre}{suffix_grade} ({vol})"
 
     def save(self, *args, **kwargs):

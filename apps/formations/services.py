@@ -55,17 +55,35 @@ class FormationService:
         self._repo = repo
         self._module_repo = module_repo
 
+    @staticmethod
+    def _verifier_niveau_module(formation: Formation, module_id: int):
+        from apps.parametrage.services import niveau_formation_id, resoudre_association_niveau
+
+        niveau_id = niveau_formation_id(formation)
+        resolution = resoudre_association_niveau(module_id, formation.type_formation_id, niveau_id)
+        if resolution.utilise_niveaux and resolution.association is None:
+            if niveau_id is None:
+                raise ValueError(
+                    "Ce module est associé à des niveaux INJS précis. Renseignez le niveau académique de la formation."
+                )
+            raise ValueError("Ce module n'est pas associé au niveau académique INJS de cette formation.")
+        return resolution
+
     def _volume_horaire_stocke_depuis_parametrage(
-        self, formation: Formation, module_id: int, grade_cible: str
+        self, formation: Formation, module_id: int, grade_cible: str, resolution_niveau=None
     ) -> int | None:
         """
         Volume à enregistrer sur FormationModule (heures ou None).
 
-        None : volumes différents selon les grades au paramétrage — le planning résoudra
-        pour chaque groupe via type × module × grade.
+        None : volumes variables selon les grades ou selon le niveau INJS ; le planning
+        résout alors la règle applicable à chaque groupe lors de la génération.
         """
         from apps.parametrage.models import ModuleTypeFormation
         from apps.parametrage.services import resolve_module_type_formation_association
+
+        resolution = resolution_niveau or self._verifier_niveau_module(formation, module_id)
+        if resolution.utilise_niveaux:
+            return None
 
         assoc_qs = ModuleTypeFormation.objects.filter(
             module_id=module_id,
@@ -676,8 +694,11 @@ class FormationService:
         batiment_noms = [b.strip() for b in (batiment_noms or []) if b.strip()]
         salle_noms = [s.strip() for s in (salle_noms or []) if s.strip()]
         grade_cible = encode_grade_cibles(grade_cible)
+        resolution_niveau = self._verifier_niveau_module(formation, module_id)
         if volume_horaire is None:
-            volume_horaire = self._volume_horaire_stocke_depuis_parametrage(formation, module_id, grade_cible)
+            volume_horaire = self._volume_horaire_stocke_depuis_parametrage(
+                formation, module_id, grade_cible, resolution_niveau
+            )
         if not site_noms:
             raise ValueError("Le site doit être renseigné pour ce module.")
         if date_debut and date_fin:
@@ -778,9 +799,12 @@ class FormationService:
         batiment_noms = [b.strip() for b in (batiment_noms or []) if b.strip()]
         salle_noms = [s.strip() for s in (salle_noms or []) if s.strip()]
         grade_cible = encode_grade_cibles(grade_cible)
+        resolution_niveau = self._verifier_niveau_module(formation, module_id)
 
         if volume_horaire is None:
-            volume_horaire = self._volume_horaire_stocke_depuis_parametrage(formation, module_id, grade_cible)
+            volume_horaire = self._volume_horaire_stocke_depuis_parametrage(
+                formation, module_id, grade_cible, resolution_niveau
+            )
 
         if not site_noms:
             raise ValueError("Le site doit être renseigné pour ce module.")

@@ -29,6 +29,7 @@ from .forms import (
     JourFerieForm,
     ModuleForm,
     ModuleTypeFormationForm,
+    ModuleTypeFormationGradeHistoriqueForm,
     ParametreFormationForm,
     ParametreGeneralForm,
     PeriodeDisponibiliteSiteForm,
@@ -605,28 +606,61 @@ class ModuleAssocierView(RoleProtectedMixin, View):
     permission_required = "parametrage.add_moduletypeformation"
 
     def post(self, request):
-        """Crée ou met à jour une (ou plusieurs) associations module/type/grade."""
-        form = ModuleTypeFormationForm(request.POST)
+        """Enregistre les niveaux INJS ; les anciens formulaires de grade restent compatibles."""
+        from django.db import transaction
+
+        from apps.injs_lmd.models import NiveauRef
+
+        mode = request.POST.get("association_mode", "")
+        if mode not in {"", "niveaux", "grades_historiques"}:
+            messages.error(request, "Association non enregistrée : type de ciblage invalide.")
+            return redirect("parametrage:index")
+        niveaux_mode = mode == "niveaux" or (not mode and "niveaux_cibles" in request.POST)
+        if niveaux_mode and "grade_cible" in request.POST:
+            messages.error(request, "Association non enregistrée : choisissez un ciblage par niveau ou par grade.")
+            return redirect("parametrage:index")
+        form_class = ModuleTypeFormationForm if niveaux_mode else ModuleTypeFormationGradeHistoriqueForm
+        form = form_class(request.POST)
         if form.is_valid():
-            grades: list[str] = form.cleaned_data["grade_cible"] or [""]
             service = ModuleParametrageService(ModuleRepository(), TypeFormationRepository())
-            for grade in grades:
-                service.associer_a_type(
-                    ModuleAssociationData(
-                        module_id=form.cleaned_data["module"].pk,
-                        type_formation_id=form.cleaned_data["type_formation"].pk,
-                        grade_cible=grade,
-                        volume_horaire_defaut=form.cleaned_data["volume_horaire_defaut"],
+            module_id = form.cleaned_data["module"].pk
+            type_formation_id = form.cleaned_data["type_formation"].pk
+            volume = form.cleaned_data["volume_horaire_defaut"]
+            if niveaux_mode:
+                niveau_ids = form.cleaned_data["niveaux_cibles"]
+                service.associer_niveaux(
+                    module_id=module_id,
+                    type_formation_id=type_formation_id,
+                    niveau_ids=niveau_ids,
+                    volume_horaire_defaut=volume,
+                )
+                if niveau_ids == [None]:
+                    messages.success(request, "Association enregistrée pour tous les niveaux académiques INJS.")
+                else:
+                    codes = (
+                        NiveauRef.objects.filter(pk__in=niveau_ids)
+                        .order_by("ordre", "code")
+                        .values_list("code", flat=True)
                     )
-                )
-            if len(grades) == 1 and not grades[0]:
-                messages.success(request, "Association enregistrée pour tous les grades.")
+                    messages.success(request, f"Association enregistrée pour les niveaux INJS : {', '.join(codes)}.")
             else:
-                libelle = ", ".join(grades) if grades else "—"
-                messages.success(
-                    request,
-                    f"Association enregistrée pour {len(grades)} grade(s) : {libelle}.",
-                )
+                grades: list[str] = form.cleaned_data["grade_cible"] or [""]
+                with transaction.atomic():
+                    for grade in grades:
+                        service.associer_a_type(
+                            ModuleAssociationData(
+                                module_id=module_id,
+                                type_formation_id=type_formation_id,
+                                grade_cible=grade,
+                                volume_horaire_defaut=volume,
+                            )
+                        )
+                if grades == [""]:
+                    messages.success(request, "Association historique enregistrée pour tous les grades.")
+                else:
+                    messages.success(
+                        request, f"Association historique enregistrée pour les grades : {', '.join(grades)}."
+                    )
         else:
             details = []
             for field_name, errors in form.errors.items():
@@ -637,12 +671,22 @@ class ModuleAssocierView(RoleProtectedMixin, View):
 
 
 class ModuleDissocierView(RoleProtectedMixin, View):
-    """Supprime l'association entre un module et un type de formation."""
+    """Supprime une association historique entre module et type de formation."""
 
     permission_required = "parametrage.delete_moduletypeformation"
 
     def post(self, request, association_id: int):
-        """Supprime l'association identifiée par son id."""
         ModuleParametrageService(ModuleRepository(), TypeFormationRepository()).dissocier(association_id)
-        messages.success(request, "Association supprimée.")
+        messages.success(request, "Association historique supprimée.")
+        return redirect("parametrage:index")
+
+
+class ModuleNiveauDissocierView(RoleProtectedMixin, View):
+    """Supprime uniquement l'association académique sélectionnée."""
+
+    permission_required = "parametrage.delete_moduletypeformation"
+
+    def post(self, request, association_id: int):
+        ModuleParametrageService(ModuleRepository(), TypeFormationRepository()).dissocier_niveau(association_id)
+        messages.success(request, "Association de niveau supprimée.")
         return redirect("parametrage:index")

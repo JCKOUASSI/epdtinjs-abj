@@ -263,16 +263,34 @@
                 <div class="modules-badges justify-content-center">
                   {% for assoc in module.type_associations.all %}
                     {% if assoc.type_formation_id == tf.pk %}
-                      <span class="badge bg-info bg-opacity-10 text-info fw-semibold">
-                        {% if assoc.grade_cible %}{{ assoc.grade_cible }} : {% else %}Tous grades : {% endif %}{{ assoc.volume_horaire_defaut }}h
+                      <span class="badge bg-secondary bg-opacity-10 text-secondary fw-semibold">
+                        Grade {% if assoc.grade_cible %}{{ assoc.grade_cible }}{% else %}— tous{% endif %} : {{ assoc.volume_horaire_defaut }}h
                       </span>
+                      {% if perms.parametrage.delete_moduletypeformation %}
                       <form method="post" action="{% url 'parametrage:module_dissocier' assoc.pk %}" class="d-inline"
-                            data-confirm="Retirer cette association module/type ?">
+                            data-confirm="Retirer cette association historique par grade ?">
                         {% csrf_token %}
-                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger" title="Retirer">
+                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger" aria-label="Retirer l'association historique">
                           <i class="bi bi-x-circle-fill"></i>
                         </button>
                       </form>
+                      {% endif %}
+                    {% endif %}
+                  {% endfor %}
+                  {% for assoc in module.niveau_associations.all %}
+                    {% if assoc.type_formation_id == tf.pk %}
+                      <span class="badge bg-info bg-opacity-10 text-info fw-semibold" title="{{ assoc.niveau.libelle|default:'Tous les niveaux INJS' }}">
+                        {% if assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% if not assoc.niveau.actif %} (inactif){% endif %}{% else %}Tous niveaux INJS{% endif %} : {{ assoc.volume_horaire_defaut }}h
+                      </span>
+                      {% if perms.parametrage.delete_moduletypeformation %}
+                      <form method="post" action="{% url 'parametrage:module_niveau_dissocier' assoc.pk %}" class="d-inline"
+                            data-confirm="Retirer cette association par niveau INJS ?">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger" aria-label="Retirer l'association de niveau">
+                          <i class="bi bi-x-circle-fill"></i>
+                        </button>
+                      </form>
+                      {% endif %}
                     {% endif %}
                   {% endfor %}
                 </div>
@@ -281,12 +299,18 @@
               <td>
                 <div class="modules-badges">
                   {% for assoc in module.type_associations.all %}
-                    <span class="badge rounded-pill modules-dispo-badge" style="background:#eff6ff;color:#1d4ed8;">
-                      {{ assoc.type_formation.code }} / {{ assoc.grade_cible|default:"Tous grades" }}
+                    <span class="badge rounded-pill modules-dispo-badge" style="background:#f1f5f9;color:#475569;">
+                      {{ assoc.type_formation.code }} / Grade {{ assoc.grade_cible|default:"— tous" }}
                     </span>
-                  {% empty %}
-                    <span class="text-muted small">—</span>
                   {% endfor %}
+                  {% for assoc in module.niveau_associations.all %}
+                    <span class="badge rounded-pill modules-dispo-badge" style="background:#eff6ff;color:#1d4ed8;">
+                      {{ assoc.type_formation.code }} / {% if assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% else %}Tous niveaux INJS{% endif %}
+                    </span>
+                  {% endfor %}
+                  {% if not module.type_associations.all and not module.niveau_associations.all %}
+                    <span class="text-muted small">—</span>
+                  {% endif %}
                 </div>
               </td>
             </tr>
@@ -299,6 +323,7 @@
 
       <form method="post" action="{% url 'parametrage:module_associer' %}" autocomplete="off" id="module-association-form">
         {% csrf_token %}
+        <input type="hidden" name="association_mode" value="niveaux">
         <div class="row g-3 border-top pt-3">
           <div class="col-12 col-md-5">
             <h6 class="fw-semibold mb-2 text-muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.5px;">
@@ -331,18 +356,20 @@
                 <label for="{{ module_type_form.type_formation.id_for_label }}" class="form-label small fw-semibold mb-1">Type de formation</label>
                 {{ module_type_form.type_formation }}
               </div>
-              <fieldset class="border rounded px-2 py-1 bg-white" style="min-width:220px;">
-                <legend class="small fw-semibold text-muted mb-1 float-none w-auto">Grades concernés</legend>
+              <fieldset class="border rounded px-2 py-1 bg-white" style="min-width:220px;" aria-describedby="niveaux-association-help">
+                <legend class="small fw-semibold text-muted mb-1 float-none w-auto">Niveaux académiques INJS concernés</legend>
                 <div class="d-flex flex-wrap gap-2">
-                  {% for choice in module_type_form.grade_cible %}
+                  {% for choice in module_type_form.niveaux_cibles %}
                     <div class="form-check form-check-inline m-0">
                       {{ choice.tag }}
                       <label class="form-check-label small ms-1" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
                     </div>
                   {% endfor %}
                 </div>
-                <small class="text-muted d-block mt-1" style="font-size:.7rem;">
-                  Cochez « Tous grades » ou plusieurs grades ; sans choix, tous les grades sont concernés.
+                <small id="niveaux-association-help" class="text-muted d-block mt-1" style="font-size:.7rem;">
+                  Cochez un ou plusieurs niveaux actifs. « Tous les niveaux » ou aucun choix : aucune restriction,
+                  y compris pour les niveaux ajoutés plus tard.
+                  {% if not ctx.stats.nb_niveaux_academiques_actifs %}Aucun niveau actif n'est disponible : vérifiez le référentiel INJS.{% endif %}
                 </small>
               </fieldset>
               <div style="width:120px;">
@@ -355,10 +382,11 @@
               </button>
             </div>
             <small class="text-muted d-block mt-2">
-              Le module existe déjà dans le référentiel : aucune copie n'est créée. Une fois associé,
-              il peut être ajouté au programme d'une formation pour son emploi du temps.
-              L'association concerne toutes les formations de ce type ; si elle existe déjà pour le même
-              grade, son volume est mis à jour. Ces grades administratifs sont distincts des niveaux académiques INJS.
+              Le module existe déjà dans le référentiel : aucune copie n'est créée. Les niveaux proviennent du
+              {% if perms.injs_lmd.view_niveauref %}<a href="{% url 'injs_lmd:referentiel_dashboard' %}#niveaux-academiques">référentiel INJS-LMD</a>{% else %}référentiel INJS-LMD{% endif %}.
+              Si l'association existe déjà pour le même niveau, son volume est mis à jour ; une règle précise prime sur « Tous les niveaux ».
+              Renseignez le niveau académique de la formation pour utiliser une association ciblée.
+              Les grades administratifs restent distincts et leurs associations historiques sont conservées.
               {% if not perms.parametrage.add_moduletypeformation %}Vous ne disposez pas du droit d'association.{% endif %}
             </small>
           </div>
@@ -394,6 +422,38 @@
           </div>
           <button type="submit" class="btn btn-sm btn-outline-secondary">Ajouter un grade historique</button>
         </form>
+        {% endif %}
+        {% if perms.parametrage.add_moduletypeformation %}
+        <details class="mt-3">
+          <summary class="small fw-semibold">Associer un module à des grades administratifs historiques</summary>
+          <p class="small text-muted mt-2">Pour les formations existantes sans niveau académique. Ces règles ne créent pas de niveaux INJS.</p>
+          <form method="post" action="{% url 'parametrage:module_associer' %}" class="row g-2 align-items-end">
+            {% csrf_token %}
+            <input type="hidden" name="association_mode" value="grades_historiques">
+            <div class="col-md-4">
+              <label class="form-label small" for="{{ module_grade_historique_form.module.id_for_label }}">Module du référentiel</label>
+              {{ module_grade_historique_form.module }}
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small" for="{{ module_grade_historique_form.type_formation.id_for_label }}">Type de formation</label>
+              {{ module_grade_historique_form.type_formation }}
+            </div>
+            <fieldset class="col-md-3">
+              <legend class="small float-none w-auto mb-1">Grades administratifs</legend>
+              {% for choice in module_grade_historique_form.grade_cible %}
+              <div class="form-check form-check-inline m-0">
+                {{ choice.tag }}
+                <label class="form-check-label small" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+              </div>
+              {% endfor %}
+            </fieldset>
+            <div class="col-md-1">
+              <label class="form-label small" for="{{ module_grade_historique_form.volume_horaire_defaut.id_for_label }}">Volume (h)</label>
+              {{ module_grade_historique_form.volume_horaire_defaut }}
+            </div>
+            <div class="col-md-1"><button type="submit" class="btn btn-outline-secondary btn-sm">Associer</button></div>
+          </form>
+        </details>
         {% endif %}
       </details>
       {% endif %}

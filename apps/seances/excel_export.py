@@ -8,6 +8,7 @@ from typing import Optional
 import openpyxl
 
 from apps.parametrage.services import (
+    niveau_groupe_id,
     volume_horaire_effectif_formation_module,
     volume_horaire_effectif_formation_module_pour_dispatch,
 )
@@ -394,6 +395,7 @@ class ExportSeancesService:
                             fm,
                             formation,
                             grade_principal,
+                            niveau_id=niveau_groupe_id(groupe),
                         ),
                         categorie,
                         grade_principal,
@@ -470,7 +472,7 @@ class ExportSeancesService:
         )
 
     @staticmethod
-    def _volume_horaire_ligne_onglet_formations(fm, formation, grade_principal: str) -> int:
+    def _volume_horaire_ligne_onglet_formations(fm, formation, grade_principal: str, *, niveau_id=None) -> int:
         """
         Volume horaire affiché dans l'export « Formations ».
 
@@ -486,6 +488,7 @@ class ExportSeancesService:
             formation.type_formation_id,
             grade_principal,
             fm.module.titre,
+            niveau_id=niveau_id,
         )
         if v is not None:
             return int(v)
@@ -497,6 +500,7 @@ class ExportSeancesService:
                     formation.type_formation_id,
                     grade_principal,
                     fm.module.titre,
+                    niveau_id=niveau_id,
                 )
             )
         except ValueError:

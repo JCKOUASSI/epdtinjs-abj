@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 
 from apps.formations.rythme import rythme_mensuel_effectif_pour_module
-from apps.parametrage.services import volume_horaire_effectif_formation_module_pour_dispatch
+from apps.parametrage.services import niveau_groupe_id, volume_horaire_effectif_formation_module_pour_dispatch
 from apps.seances.models import Seance
 from apps.seances.planning import trainer_allocator as planning_trainers
 
@@ -55,7 +55,7 @@ class GroupePlanningOrchestrator:
         )
 
         groupe = (
-            Groupe.objects.select_related("formation", "config")
+            Groupe.objects.select_related("formation", "config", "profil_lmd", "formation__profil_lmd")
             .prefetch_related(
                 "jours_cours",
                 "formation__modules__module",
@@ -72,6 +72,7 @@ class GroupePlanningOrchestrator:
             raise ValueError("Le groupe n'est pas encore configuré (horaires ou jours manquants).")
 
         grade_principal = self._service._grade_principal_groupe(groupe)
+        niveau_id = niveau_groupe_id(groupe)
         formation_modules = list(
             groupe.formation.modules.select_related("periode", "formation").order_by("date_debut", "module__titre")
         )
@@ -205,6 +206,7 @@ class GroupePlanningOrchestrator:
                 formation.type_formation_id,
                 grade_principal,
                 fm.module.titre,
+                niveau_id=niveau_id,
             )
             if heures_vol is None or heures_vol <= 0:
                 logger.info(
@@ -237,8 +239,8 @@ class GroupePlanningOrchestrator:
                     formation.pk,
                 )
             raise ValueError(
-                "Aucun module planifiable pour ce groupe : vérifiez les grades cibles des modules "
-                "et le paramétrage (type × module × grade du groupe, ou volume fixe sur le module de formation)."
+                "Aucun module planifiable pour ce groupe : vérifiez le niveau académique INJS, "
+                "les grades cibles des modules et le paramétrage des volumes horaires."
             )
 
         union_sites_programme: Optional[frozenset[str]] = None
