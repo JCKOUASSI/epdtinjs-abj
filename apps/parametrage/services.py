@@ -123,6 +123,7 @@ class ParametrageService:
         stats = {
             "nb_types": len(types),
             "nb_modules": len(modules),
+            "nb_modules_actifs": sum(1 for module in modules if module.actif),
             "nb_grades": len(grades),
             "nb_vagues": len(vagues),
             "nb_sites": sum(1 for s in sites if s.actif),

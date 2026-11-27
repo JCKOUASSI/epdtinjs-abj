@@ -4,9 +4,21 @@
 
 {% block extra_css %}
 <style>
+  .modules-table-wrap {
+    max-height: 420px;
+    overflow: auto;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+  }
   .modules-table {
     table-layout: fixed;
     width: 100%;
+  }
+  .modules-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #f8fafc;
   }
   .modules-table th,
   .modules-table td {
@@ -223,12 +235,12 @@
   </div>
 
   <!-- ─── Section 2 : Modules ────────────────────────────────────────── -->
-  <div class="card shadow-sm mb-4">
+  <div id="modules" class="card shadow-sm mb-4" style="scroll-margin-top: 5rem;">
     <div class="card-header py-3 px-4" style="background:linear-gradient(135deg,#0a2540,#0284c7);color:white;">
       <h5 class="mb-0"><i class="bi bi-journal-bookmark-fill me-2"></i>Modules</h5>
     </div>
     <div class="card-body">
-      <div class="table-responsive mb-4">
+      <div class="table-responsive mb-4 modules-table-wrap">
         <table class="table table-hover align-middle mb-0 modules-table">
           <thead class="table-light">
             <tr>
@@ -242,7 +254,10 @@
           <tbody>
             {% for module in ctx.modules %}
             <tr>
-              <td class="px-3 fw-semibold" style="color:#0f172a;">{{ module.titre }}</td>
+              <td class="px-3 fw-semibold" style="color:#0f172a;">
+                {{ module.titre }}
+                {% if not module.actif %}<span class="badge bg-secondary ms-1">Inactif</span>{% endif %}
+              </td>
               {% for tf in ctx.types_formation %}
               <td class="text-center">
                 <div class="modules-badges justify-content-center">
@@ -282,46 +297,73 @@
         </table>
       </div>
 
-      <div class="row g-3 border-top pt-3">
-        <div class="col-12 col-md-5">
-          <h6 class="fw-semibold mb-2 text-muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.5px;">
-            Ajouter un module
-          </h6>
-          <form method="post" action="{% url 'parametrage:module_create' %}" class="d-flex gap-2">
-            {% csrf_token %}
-            {{ module_form.titre }}
-            <button type="submit" class="btn btn-primary text-nowrap px-3">+ Ajouter</button>
-          </form>
-        </div>
-        <div class="col-12 col-md-7">
-          <h6 class="fw-semibold mb-2 text-muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.5px;">
-            Associer un module à un type
-          </h6>
-          <form method="post" action="{% url 'parametrage:module_associer' %}" class="d-flex flex-wrap align-items-start gap-2">
-            {% csrf_token %}
-            {{ module_type_form.module }}
-            {{ module_type_form.type_formation }}
-            <div class="border rounded px-2 py-1 bg-white" style="min-width:220px;">
-              <div class="small fw-semibold text-muted mb-1">Grades concernés</div>
-              <div class="d-flex flex-wrap gap-2">
-                {% for choice in module_type_form.grade_cible %}
-                  <div class="form-check form-check-inline m-0">
-                    {{ choice.tag }}
-                    <label class="form-check-label small ms-1" for="{{ choice.id_for_label }}">
-                      {{ choice.choice_label }}
-                    </label>
-                  </div>
-                {% endfor %}
-              </div>
-              <small class="text-muted d-block mt-1" style="font-size:.7rem;">
-                Coche « Tous grades » ou plusieurs grades : une association sera créée pour chacun.
-              </small>
+      <form method="post" action="{% url 'parametrage:module_associer' %}" autocomplete="off" id="module-association-form">
+        {% csrf_token %}
+        <div class="row g-3 border-top pt-3">
+          <div class="col-12 col-md-5">
+            <h6 class="fw-semibold mb-2 text-muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.5px;">
+              Ajouter un module
+            </h6>
+            <div id="modules-reference-search-wrap" class="mb-2" hidden>
+              <label for="modules-reference-search" class="form-label small fw-semibold mb-1">Rechercher dans le référentiel</label>
+              <input type="search" id="modules-reference-search" class="form-control" autocomplete="off"
+                     placeholder="Rechercher un module INJS" aria-controls="{{ module_type_form.module.id_for_label }}">
             </div>
-            <div style="width:100px">{{ module_type_form.volume_horaire_defaut }}</div>
-            <button type="submit" class="btn btn-outline-primary text-nowrap px-3">Associer</button>
-          </form>
+            <label for="{{ module_type_form.module.id_for_label }}" class="form-label small fw-semibold mb-1">Module du référentiel</label>
+            {{ module_type_form.module }}
+            <small id="modules-reference-status" class="text-muted d-block mt-1" role="status" aria-live="polite">
+              {{ ctx.stats.nb_modules_actifs }} module{{ ctx.stats.nb_modules_actifs|pluralize }} actif{{ ctx.stats.nb_modules_actifs|pluralize }} disponible{{ ctx.stats.nb_modules_actifs|pluralize }}.
+            </small>
+            <small id="modules-reference-help" class="text-muted d-block mt-1">
+              Source :
+              {% if perms.referentiels.view_module %}
+              <a href="{% url 'referentiels:module_list' %}">Référentiels → Modules</a>.
+              {% else %}Référentiels → Modules.{% endif %}
+              {% if not ctx.stats.nb_modules_actifs %}Aucun module actif : vérifiez le référentiel.{% endif %}
+            </small>
+          </div>
+          <div class="col-12 col-md-7">
+            <h6 class="fw-semibold mb-2 text-muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.5px;">
+              Associer un module à un type
+            </h6>
+            <div class="d-flex flex-wrap align-items-end gap-2">
+              <div class="flex-grow-1" style="min-width:180px;">
+                <label for="{{ module_type_form.type_formation.id_for_label }}" class="form-label small fw-semibold mb-1">Type de formation</label>
+                {{ module_type_form.type_formation }}
+              </div>
+              <fieldset class="border rounded px-2 py-1 bg-white" style="min-width:220px;">
+                <legend class="small fw-semibold text-muted mb-1 float-none w-auto">Grades concernés</legend>
+                <div class="d-flex flex-wrap gap-2">
+                  {% for choice in module_type_form.grade_cible %}
+                    <div class="form-check form-check-inline m-0">
+                      {{ choice.tag }}
+                      <label class="form-check-label small ms-1" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+                    </div>
+                  {% endfor %}
+                </div>
+                <small class="text-muted d-block mt-1" style="font-size:.7rem;">
+                  Cochez « Tous grades » ou plusieurs grades ; sans choix, tous les grades sont concernés.
+                </small>
+              </fieldset>
+              <div style="width:120px;">
+                <label for="{{ module_type_form.volume_horaire_defaut.id_for_label }}" class="form-label small fw-semibold mb-1">Volume (h)</label>
+                {{ module_type_form.volume_horaire_defaut }}
+              </div>
+              <button type="submit" class="btn btn-primary text-nowrap px-3"
+                      {% if not perms.parametrage.add_moduletypeformation or not ctx.stats.nb_modules_actifs %}disabled{% endif %}>
+                + Ajouter et associer
+              </button>
+            </div>
+            <small class="text-muted d-block mt-2">
+              Le module existe déjà dans le référentiel : aucune copie n'est créée. Une fois associé,
+              il peut être ajouté au programme d'une formation pour son emploi du temps.
+              L'association concerne toutes les formations de ce type ; si elle existe déjà pour le même
+              grade, son volume est mis à jour.
+              {% if not perms.parametrage.add_moduletypeformation %}Vous ne disposez pas du droit d'association.{% endif %}
+            </small>
+          </div>
         </div>
-      </div>
+      </form>
     </div>
   </div>
 
@@ -1138,6 +1180,40 @@
 
 {% block extra_js %}
 <script>
+  (function () {
+    const wrap = document.getElementById("modules-reference-search-wrap");
+    const search = document.getElementById("modules-reference-search");
+    const select = document.getElementById("id_module");
+    const status = document.getElementById("modules-reference-status");
+    if (!wrap || !search || !select || !status || !select.options.length) return;
+
+    // Le select reste utilisable sans JavaScript. La recherche filtre uniquement
+    // les options fournies par le référentiel, sans utiliser l'autocomplétion du navigateur.
+    const placeholder = select.options[0].cloneNode(true);
+    const modules = Array.from(select.options).slice(1).map((option) => option.cloneNode(true));
+    const normaliser = (text) => (text || "").normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().trim();
+
+    wrap.hidden = false;
+    search.addEventListener("input", function () {
+      const query = normaliser(search.value);
+      const previous = select.value;
+      const matching = modules.filter((option) => normaliser(option.textContent).includes(query));
+
+      while (select.options.length) select.remove(0);
+      select.add(placeholder.cloneNode(true));
+      matching.forEach((option) => select.add(option.cloneNode(true)));
+      select.value = matching.some((option) => option.value === previous) ? previous : "";
+
+      if (!matching.length) {
+        status.textContent = "Aucun module ne correspond à votre recherche.";
+      } else {
+        const suffix = matching.length > 1 ? "s" : "";
+        status.textContent = matching.length + " module" + suffix + " actif" + suffix + " disponible" + suffix + ".";
+      }
+    });
+  })();
+
   (function () {
     const input = document.getElementById("salles-search-input");
     const table = document.getElementById("salles-table");

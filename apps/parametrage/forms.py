@@ -269,8 +269,13 @@ class ModuleTypeFormationForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # Le sélecteur de paramétrage utilise directement les modules actifs du
+        # même référentiel que les formations, et jamais l'historique du navigateur.
         self.fields["module"].queryset = Module.objects.filter(actif=True).order_by("titre")
+        self.fields["module"].empty_label = "— Choisir un module du référentiel —"
+        self.fields["module"].widget.attrs["aria-describedby"] = "modules-reference-status modules-reference-help"
         self.fields["type_formation"].queryset = TypeFormation.objects.all().order_by("code")
+        self.fields["type_formation"].empty_label = "— Choisir un type de formation —"
         grades = list(Grade.objects.filter(actif=True).order_by("ordre", "libelle").values_list("libelle", flat=True))
         self.fields["grade_cible"].choices = [(self.TOUS_GRADES_SENTINEL, "Tous grades")] + [(g, g) for g in grades]
 

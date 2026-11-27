@@ -628,7 +628,11 @@ class ModuleAssocierView(RoleProtectedMixin, View):
                     f"Association enregistrée pour {len(grades)} grade(s) : {libelle}.",
                 )
         else:
-            messages.error(request, "Formulaire invalide.")
+            details = []
+            for field_name, errors in form.errors.items():
+                label = form.fields[field_name].label if field_name in form.fields else "Association"
+                details.append(f"{label or field_name} : {'; '.join(errors)}")
+            messages.error(request, "Association non enregistrée. " + " ".join(details))
         return redirect("parametrage:index")
 
 
