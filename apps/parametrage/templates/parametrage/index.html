@@ -114,8 +114,8 @@
     <div class="col-6 col-md-3">
       <div class="card text-center border-0 shadow-sm h-100" style="border-left:4px solid #f59e0b !important;">
         <div class="card-body py-3">
-          <div class="fs-2 fw-bold" style="color:#f59e0b;">{{ ctx.stats.nb_grades }}</div>
-          <div class="small text-muted">Grades</div>
+          <div class="fs-2 fw-bold" style="color:#f59e0b;">{{ ctx.stats.nb_niveaux_academiques_actifs }}</div>
+          <div class="small text-muted">Niveaux académiques actifs</div>
         </div>
       </div>
     </div>
@@ -358,54 +358,95 @@
               Le module existe déjà dans le référentiel : aucune copie n'est créée. Une fois associé,
               il peut être ajouté au programme d'une formation pour son emploi du temps.
               L'association concerne toutes les formations de ce type ; si elle existe déjà pour le même
-              grade, son volume est mis à jour.
+              grade, son volume est mis à jour. Ces grades administratifs sont distincts des niveaux académiques INJS.
               {% if not perms.parametrage.add_moduletypeformation %}Vous ne disposez pas du droit d'association.{% endif %}
             </small>
           </div>
         </div>
       </form>
+      {% if perms.parametrage.view_grade or perms.parametrage.add_grade or perms.parametrage.delete_grade %}
+      <details class="border-top mt-3 pt-3" id="grades-historiques">
+        <summary class="small fw-semibold text-muted">Gérer les grades administratifs historiques</summary>
+        <p class="small text-muted mt-2">Ces grades sont conservés pour les formations et associations historiques. Ils sont distincts des niveaux académiques INJS.</p>
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          {% for grade in ctx.grades %}
+          <div class="d-inline-flex align-items-center gap-2 rounded-pill px-3 py-1" style="background:#f8fafc;border:1px solid #e2e8f0;">
+            <span class="small fw-semibold">{{ grade.libelle }}</span>
+            {% if not grade.actif %}<span class="badge bg-secondary">Inactif</span>{% endif %}
+            {% if perms.parametrage.delete_grade %}
+            <form method="post" action="{% url 'parametrage:grade_delete' grade.pk %}" class="d-inline m-0"
+                  data-confirm="Supprimer le grade historique {{ grade.libelle }} ?">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-link p-0 lh-1 text-danger" aria-label="Supprimer le grade {{ grade.libelle }}">
+                <i class="bi bi-x-lg"></i>
+              </button>
+            </form>
+            {% endif %}
+          </div>
+          {% empty %}<span class="small text-muted">Aucun grade historique configuré.</span>{% endfor %}
+        </div>
+        {% if perms.parametrage.add_grade %}
+        <form method="post" action="{% url 'parametrage:grade_create' %}" class="d-flex gap-2 flex-wrap">
+          {% csrf_token %}
+          <div class="flex-grow-1" style="min-width:180px;">
+            <label class="visually-hidden" for="{{ grade_form.libelle.id_for_label }}">Grade administratif historique</label>
+            {{ grade_form.libelle }}
+          </div>
+          <button type="submit" class="btn btn-sm btn-outline-secondary">Ajouter un grade historique</button>
+        </form>
+        {% endif %}
+      </details>
+      {% endif %}
     </div>
   </div>
 
-  <!-- ─── Sections 3 & 4 : Grades + Vagues côte à côte ──────────────── -->
+  <!-- ─── Sections 3 & 4 : Niveaux académiques INJS + Vagues ─────────── -->
   <div class="row g-4 mb-4">
 
-    <!-- Section 3 : Grades -->
-    <div class="col-md-6">
+    <!-- Section 3 : niveaux du référentiel INJS-LMD -->
+    <div class="col-md-6" id="niveaux-academiques" style="scroll-margin-top: 5rem;">
       <div class="card shadow-sm h-100">
         <div class="card-header py-3 px-4" style="background:linear-gradient(135deg,#b45309,#f59e0b);color:white;">
-          <h5 class="mb-0"><i class="bi bi-person-badge-fill me-2"></i>Grades</h5>
+          <h5 class="mb-0"><i class="bi bi-mortarboard-fill me-2"></i>Niveaux académiques INJS</h5>
         </div>
         <div class="card-body">
-          <div class="d-flex flex-wrap gap-2 mb-3">
-            {% for grade in ctx.grades %}
+          <p class="text-muted small mb-3">
+            Niveaux du référentiel INJS-LMD, utilisés dans les dossiers académiques et les qualifications des formations.
+          </p>
+          <div class="d-flex flex-wrap gap-2 mb-3" aria-label="Niveaux académiques du référentiel INJS">
+            {% for niveau in ctx.niveaux_academiques %}
             <div class="d-inline-flex align-items-center gap-2 rounded-pill px-3 py-2"
                  style="background:#fff7ed;border:1px solid #fed7aa;">
-              <span class="fw-semibold" style="color:#92400e;font-size:.9rem;">{{ grade.libelle }}</span>
-              {% if not grade.actif %}
-              <span class="badge bg-secondary" style="font-size:.65rem;">inactif</span>
+              <span class="fw-bold" style="color:#92400e;font-size:.9rem;">{{ niveau.code }}</span>
+              <span class="small" style="color:#92400e;">{{ niveau.libelle }}</span>
+              {% if not niveau.actif %}
+              <span class="badge bg-secondary">Inactif</span>
               {% endif %}
-              <form method="post" action="{% url 'parametrage:grade_delete' grade.pk %}" class="d-inline m-0 p-0"
-                    data-confirm="Supprimer le grade {{ grade.libelle }} ?">
-                {% csrf_token %}
-                <button type="submit" class="btn btn-link p-0 lh-1 text-danger"
-                        title="Supprimer" style="font-size:.75rem;">
-                  <i class="bi bi-x-lg"></i>
-                </button>
-              </form>
             </div>
             {% empty %}
-            <p class="text-muted small">Aucun grade configuré.</p>
+            <p class="text-muted small mb-0">Aucun niveau académique dans le référentiel INJS-LMD.</p>
             {% endfor %}
           </div>
-          <form method="post" action="{% url 'parametrage:grade_create' %}" class="d-flex gap-2">
-            {% csrf_token %}
-            <div style="flex:1;">
-              {{ grade_form.libelle }}
-            </div>
-            <button type="submit" class="btn btn-warning text-nowrap fw-semibold px-3">+ Ajouter</button>
-          </form>
-          <small class="text-muted d-block mt-2">💡 Les grades sont triés automatiquement par ordre d'ajout (A, B, C, D...). Exemple : A3, A4, B3, B4, C3</small>
+          {% if ctx.niveaux_academiques and not ctx.stats.nb_niveaux_academiques_actifs %}
+          <p class="text-muted small">Aucun niveau n'est actif dans le référentiel.</p>
+          {% endif %}
+          <div class="d-flex gap-2 flex-wrap">
+            <a class="btn btn-outline-warning fw-semibold" href="{% url 'injs_lmd:referentiel_dashboard' %}#niveaux-academiques">
+              Voir le référentiel
+            </a>
+            {% if user.is_staff %}
+              {% if perms.injs_lmd.view_niveauref or perms.injs_lmd.change_niveauref %}
+              <a class="btn btn-outline-secondary" href="{% url 'admin:injs_lmd_niveauref_changelist' %}">Gérer les niveaux</a>
+              {% endif %}
+              {% if perms.injs_lmd.add_niveauref %}
+              <a class="btn btn-warning fw-semibold" href="{% url 'admin:injs_lmd_niveauref_add' %}">+ Ajouter un niveau</a>
+              {% endif %}
+            {% endif %}
+          </div>
+          <small class="text-muted d-block mt-2">
+            Source unique : Référentiels INJS-LMD &amp; Synchronisation Présences QR. Les niveaux inactifs
+            ne sont pas proposés dans les formulaires académiques.
+          </small>
         </div>
       </div>
     </div>

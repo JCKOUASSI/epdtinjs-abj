@@ -46,6 +46,7 @@ class ParametrageContext:
     types_formation: list
     modules: list
     grades: list
+    niveaux_academiques: list
     vagues: list
     sites: list
     batiments: list
@@ -94,11 +95,14 @@ class ParametrageService:
         Retourne toutes les données nécessaires à la page paramétrage en un seul appel.
         Utilisé par la vue GET.
         """
+        from apps.injs_lmd.models import NiveauRef
         from shared.formations_scope import queryset_formations
 
         types = list(self._type_form_repo.list_all())
         modules = list(self._module_repo.list_all_with_associations())
         grades = list(self._grade_repo.list_all())
+        # Les niveaux LMD restent distincts des grades administratifs historiques.
+        niveaux = list(NiveauRef.objects.order_by("ordre", "code"))
         vagues = list(self._vague_repo.list_all())
         sites = list(Site.objects.order_by("-actif", "nom"))
         batiments = list(Batiment.objects.select_related("site").order_by("-actif", "nom"))
@@ -125,6 +129,8 @@ class ParametrageService:
             "nb_modules": len(modules),
             "nb_modules_actifs": sum(1 for module in modules if module.actif),
             "nb_grades": len(grades),
+            "nb_niveaux_academiques": len(niveaux),
+            "nb_niveaux_academiques_actifs": sum(1 for niveau in niveaux if niveau.actif),
             "nb_vagues": len(vagues),
             "nb_sites": sum(1 for s in sites if s.actif),
             "nb_sites_total": len(sites),
@@ -140,6 +146,7 @@ class ParametrageService:
             types_formation=types,
             modules=modules,
             grades=grades,
+            niveaux_academiques=niveaux,
             vagues=vagues,
             sites=sites,
             batiments=batiments,

@@ -70,6 +70,7 @@ class ReferentielINJSDashboardView(RoleProtectedMixin, View):
         salles = list(Salle.objects.select_related("batiment__site").order_by("batiment__site__nom", "nom")[:100])
         profils_salles = {p.salle_id: p for p in SalleProfilINJS.objects.filter(salle__in=salles)}
         salles_enrichies = [(s, profils_salles.get(s.pk)) for s in salles]
+        niveaux = list(NiveauRef.objects.order_by("ordre", "code"))
 
         return render(
             request,
@@ -78,7 +79,8 @@ class ReferentielINJSDashboardView(RoleProtectedMixin, View):
                 "nb_ecoles": EcoleRef.objects.count(),
                 "nb_mentions": MentionRef.objects.count(),
                 "nb_filieres": FiliereRef.objects.count(),
-                "nb_niveaux": NiveauRef.objects.count(),
+                "nb_niveaux": len(niveaux),
+                "niveaux": niveaux,
                 "nb_semestres": SemestreRef.objects.count(),
                 "nb_familles": FamilleModuleRef.objects.count(),
                 "nb_maquettes": MaquetteLMDRef.objects.count(),

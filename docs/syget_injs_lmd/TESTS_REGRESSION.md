@@ -1,6 +1,6 @@
 # MATRICE DES TESTS DE RÉGRESSION SYGET (SECTION 26)
 
-Suite complète exécutée : **356 tests passants (0 échec, couverture globale 78,94 %)** — incluant les tests historiques SYGET, les suites `tests/injs_lmd/` et 9 tests de sélection des modules du référentiel (`tests/parametrage/test_modules_referentiel_injs.py`). Le parcours utilisateur est décrit dans [Guide Modules Paramétrage](GUIDE_MODULES_PARAMETRAGE.md).
+Suite complète exécutée : **364 tests passants (0 échec, couverture globale 79,28 %)** — incluant les tests historiques SYGET, les suites `tests/injs_lmd/`, 9 tests de sélection des modules et 8 tests des niveaux académiques du référentiel. Les parcours utilisateur sont décrits dans les guides [Modules Paramétrage](GUIDE_MODULES_PARAMETRAGE.md) et [Niveaux Paramétrage](GUIDE_NIVEAUX_PARAMETRAGE.md).
 
 | Menu | Fonctionnalité | État Avant Transformation | État Après Transformation SYGET-INJS LMD | Résultat | Régression |
 |---|---|---|---|---|---|
