@@ -52,9 +52,10 @@ def _json_body(request: HttpRequest) -> dict[str, Any]:
     if not request.body:
         return {}
     try:
-        return json.loads(request.body.decode("utf-8"))
-    except json.JSONDecodeError:
+        body = json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
         return {}
+    return body if isinstance(body, dict) else {}
 
 
 def _verifier_acces_interop(request: HttpRequest, *, write: bool = False) -> JsonResponse | None:
@@ -193,7 +194,7 @@ class InteropSeanceAttendusAPIView(View):
 class InteropEvenementsListAPIView(View):
     """
     GET /api/interop/evenements/?apres=<id>&non_consommes=1
-    Flux incrémental ordonné compatible `edts/api_interop.py` pour Présences QR.
+    Flux incrémental SYGET. Sa consommation par INJS / Présences QR reste à établir.
     """
 
     def get(self, request: HttpRequest) -> JsonResponse:
@@ -256,8 +257,21 @@ class InteropNotifierPointageAPIView(View):
         if denied:
             return denied
         body = _json_body(request)
-        etat = (body.get("etat_pointage") or "").strip().upper()
-        nb_pointages = int(body.get("nb_pointages") or 0)
+        etat_brut = body.get("etat_pointage")
+        if not isinstance(etat_brut, str):
+            return JsonResponse({"detail": "État de pointage invalide."}, status=400)
+        etat = etat_brut.strip().upper()
+        nb_brut = body.get("nb_pointages", 0)
+        # Les chaînes numériques restent acceptées pour les clients existants ;
+        # les booléens et flottants ne sont pas des compteurs fiables.
+        if nb_brut is None or nb_brut == "":
+            nb_brut = 0
+        if isinstance(nb_brut, bool) or not isinstance(nb_brut, (int, str)):
+            return JsonResponse({"detail": "Nombre de pointages invalide."}, status=400)
+        try:
+            nb_pointages = int(nb_brut)
+        except ValueError:
+            return JsonResponse({"detail": "Nombre de pointages invalide."}, status=400)
         try:
             reg = notifier_etat_pointage_depuis_presences_qr(
                 str(seance_uuid),

@@ -59,6 +59,16 @@ paths:
     post:
       tags: [interop-injs-presences-qr]
       summary: Callback Présences QR verrouillant une séance ouverte, déjà pointée ou clôturée
+      description: |
+        Contrat local SYGET, pas encore validé avec le module Présences QR réel.
+        Sans séquence externe, un état moins protecteur ne remplace pas l'état enregistré ;
+        le nombre signalé ne diminue pas. Une clôture déjà enregistrée ne crée pas
+        d'autre version, instantané ou événement. Les corrections à la baisse et les
+        réouvertures ne sont pas prises en charge par ce contrat provisoire.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
       parameters:
         - name: seance_uuid
           in: path
@@ -66,9 +76,49 @@ paths:
           schema:
             type: string
             format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [etat_pointage]
+              properties:
+                etat_pointage:
+                  type: string
+                  enum: [AUCUN, OUVERTE_EN_COURS, DEJA_POINTEE, CLOTUREE]
+                  description: Valeur normalisée en majuscules après suppression des espaces périphériques.
+                nb_pointages:
+                  description: |
+                    Entier entre 0 et 2147483647 ; une chaîne entière est acceptée
+                    pour compatibilité. Absent, null ou chaîne vide signifie 0.
+                  oneOf:
+                    - type: integer
+                      nullable: true
+                      minimum: 0
+                      maximum: 2147483647
+                    - type: string
       responses:
         "200":
-          description: État de pointage appliqué et séance protégée
+          description: État conservé par SYGET ; peut être plus avancé que l'état notifié.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  seance_uuid: {type: string, format: uuid}
+                  statut: {type: string}
+                  etat_pointage: {type: string}
+                  nb_pointages_signales: {type: integer}
+                  verrouillee: {type: boolean}
+        "400":
+          description: Corps, état ou nombre de pointages invalide ; aucune modification appliquée.
+        "401":
+          description: Authentification requise.
+        "403":
+          description: Permission insuffisante.
+        "404":
+          description: Séance introuvable.
   /api/interop/evenements/:
     get:
       tags: [interop-injs-presences-qr]
@@ -181,6 +231,15 @@ components:
       in: cookie
       name: sessionid
       description: Cookie de session Django après connexion
+    interopBearer:
+      type: http
+      scheme: bearer
+      description: Jeton interop configuré côté serveur, distinct des données de test.
+    interopHeader:
+      type: apiKey
+      in: header
+      name: X-Interop-Token
+      description: Variante de l'authentification par jeton interop.
   parameters:
     FormationId:
       name: id

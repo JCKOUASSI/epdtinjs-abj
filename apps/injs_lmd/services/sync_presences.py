@@ -771,23 +771,62 @@ def notifier_etat_pointage_depuis_presences_qr(
     nb_pointages: int = 0,
 ) -> SeancePublicationRegistry:
     """
-    Callback officiel permettant à Présences QR de verrouiller une séance dans SYGET dès
-    son ouverture, son 1er pointage ou sa clôture (S13, S16, S18, S19).
+    Protège une séance dès son ouverture, son premier pointage ou sa clôture.
+
+    Sans numéro de séquence externe, on conserve l'état le plus protecteur et le
+    plus grand nombre signalé. Une clôture déjà enregistrée ne crée jamais un
+    second instantané ni un second événement, même si une notification arrive
+    en retard ou contient un nombre différent.
     """
+    etats = SeancePublicationRegistry.EtatPointageExterne
+    ordre = {
+        etats.AUCUN: 0,
+        etats.OUVERTE_EN_COURS: 1,
+        etats.DEJA_POINTEE: 2,
+        etats.CLOTUREE: 3,
+    }
+    if not isinstance(etat_pointage, str) or etat_pointage not in ordre:
+        raise ValidationError("État de pointage invalide.")
+    # PositiveIntegerField a une plage portable de 0 à 2**31 - 1, notamment
+    # sur PostgreSQL. Un booléen ou un flottant ne représente pas un compteur.
+    if isinstance(nb_pointages, bool) or not isinstance(nb_pointages, int) or not 0 <= nb_pointages <= 2**31 - 1:
+        raise ValidationError("Le nombre de pointages doit être un entier entre 0 et 2147483647.")
+
+    # Sur PostgreSQL, ce verrou sérialise les notifications concurrentes de la
+    # même séance jusqu'à la fin de la transaction (SQLite ne le garantit pas).
     reg = SeancePublicationRegistry.objects.select_for_update().get(seance_uuid=seance_uuid)
-    valid_states = {choice[0] for choice in SeancePublicationRegistry.EtatPointageExterne.choices}
-    if etat_pointage not in valid_states:
-        raise ValidationError(f"État de pointage invalide : {etat_pointage}")
+    if reg.etat_pointage not in ordre:
+        raise ValidationError("État de pointage enregistré invalide ; vérification administrative nécessaire.")
 
-    # Fige l'instantané des attendus AVANT de basculer le statut à CLOTUREE
-    attendus_courants = resoudre_auditeurs_attendus(reg)
-    reg.etat_pointage = etat_pointage
-    reg.nb_pointages_signales = max(reg.nb_pointages_signales, int(nb_pointages or 0))
+    deja_cloturee = (
+        reg.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE or reg.etat_pointage == etats.CLOTUREE
+    )
+    premiere_cloture = etat_pointage == etats.CLOTUREE and not deja_cloturee
 
-    if etat_pointage == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE:
+    # La photographie doit être calculée AVANT que le registre ne soit clôturé.
+    attendus_courants = resoudre_auditeurs_attendus(reg) if premiere_cloture else None
+    etat_cible = etats.CLOTUREE if deja_cloturee else max((reg.etat_pointage, etat_pointage), key=ordre.get)
+    nb_cible = max(reg.nb_pointages_signales, nb_pointages)
+
+    champs_modifies = []
+    if reg.etat_pointage != etat_cible:
+        reg.etat_pointage = etat_cible
+        champs_modifies.append("etat_pointage")
+    if reg.nb_pointages_signales != nb_cible:
+        reg.nb_pointages_signales = nb_cible
+        champs_modifies.append("nb_pointages_signales")
+    if (premiere_cloture or deja_cloturee) and reg.statut != SeancePublicationRegistry.StatutPublication.CLOTUREE:
         reg.statut = SeancePublicationRegistry.StatutPublication.CLOTUREE
+        champs_modifies.append("statut")
+
+    if premiere_cloture:
         reg.version += 1
-        reg.save()
+        champs_modifies.append("version")
+
+    if champs_modifies:
+        reg.save(update_fields=[*champs_modifies, "updated_at"])
+
+    if premiere_cloture:
         InstantaneAttendusSeance.objects.create(
             registre=reg,
             version_seance=reg.version,
@@ -796,8 +835,6 @@ def notifier_etat_pointage_depuis_presences_qr(
             attendus_json=attendus_courants,
         )
         _emettre_evenement_outbox(reg, SyncOutboxEvent.EventType.SEANCE_CLOTUREE)
-    else:
-        reg.save(update_fields=["etat_pointage", "nb_pointages_signales", "updated_at"])
     return reg
 
 
