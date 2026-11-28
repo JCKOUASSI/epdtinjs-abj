@@ -4,7 +4,15 @@
 
 Ce document consigne un **rapport transmis par l'utilisateur depuis l'espace INJS-LMD**, distinct de ce bac à sable SYGET. Les résultats, les fichiers et les garanties d'isolation décrits ci-dessous n'ont **pas été reproduits ni revus ici**. Le code public INJS que nous avons pu examiner reste celui du commit [`93e439ecc1611bdd9a1351b992b5794ffc67bdd7`](https://github.com/JCKOUASSI/backend-injs2026/tree/93e439ecc1611bdd9a1351b992b5794ffc67bdd7), qui n'établit pas la version déployée.
 
-Le dernier rapport situe le travail sur `arena/8b6a41c1-backend-injs2026`, avec `93e439ecc1611bdd9a1351b992b5794ffc67bdd7` comme **commit de départ** ; aucun commit final n'a été communiqué. Une consultation GitHub depuis SYGET a répondu `404` pour cette branche et pour le nouveau parseur sur `main`. Cela ne permet pas de dire si les changements locaux sont committés ou poussés. Pour les revoir, il faut un commit et une référence accessibles, ou un patch limité aux fichiers concernés et expurgé de tout secret ou donnée personnelle.
+Le dernier rapport situe le travail sur `arena/8b6a41c1-backend-injs2026`. Il précise que le **HEAD est toujours `93e439ecc1611bdd9a1351b992b5794ffc67bdd7`** : les essais précédents portaient sur un arbre de travail modifié et non commité, sans commit distinct testé ni référence publiée. Le test Présences est modifié ; le parseur, ses tests et les quatre fixtures initiales sont non suivis. Une consultation GitHub depuis SYGET avait répondu `404` pour cette branche et pour le nouveau parseur sur `main`.
+
+Selon ce rapport, un patch local expurgé `syget-offline-review.patch` a été créé ; `git diff --check` et `git apply --check --cached` réussissent. Il n'est **pas présent dans cet espace SYGET** : le fait qu'il soit ouvert dans l'autre espace ne le transfère pas ici, et nous n'en avons ni revu ni appliqué le contenu. Pour une revue indépendante, l'utilisateur peut joindre ici ce patch expurgé, ou fournir un commit et une référence INJS accessibles. Ne transmettre ni secret ni donnée personnelle.
+
+## Dernière étape : arrêt sur HTTP 403
+
+L'espace INJS rapporte que les quatre fixtures initiales ont les empreintes attendues, que leurs chemins sont confinés au dépôt et que les cinq cibles du cycle sont absentes. La récupération par `gh` a échoué avec **HTTP 403 « Resource not accessible by integration »**. Elle n'a pas été répétée : aucune nouvelle fixture n'a été copiée, aucun test de cycle n'a été ajouté et **aucun test n'a été exécuté pendant cette étape**. Ce 403 peut résulter des droits de l'intégration ; l'accès `gh` de l'espace INJS doit être vérifié, sans partager de jeton. L'accès GitHub depuis SYGET ne démontre pas les droits de l'autre espace.
+
+Le rapport indique que l'egress est limité par la politique de la plateforme à des hôtes autorisés excluant la production, et précise que `seccomp` est désactivé et qu'une route par défaut existe. Il s'agit d'une garantie rapportée de cet espace, pas d'une vérification indépendante ni d'une preuve d'isolation d'une cible E2E. Le [transfert des seuls vecteurs fictifs par la conversation](CONSIGNE_TRANSFERT_HORS_LIGNE.md) évite une nouvelle requête GitHub ; il ne remplace pas les contrôles d'isolement avant l'exécution de tests.
 
 ## Deux exécutions distinctes
 

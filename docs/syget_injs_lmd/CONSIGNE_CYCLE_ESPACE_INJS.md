@@ -1,6 +1,8 @@
 # Consigne INJS : compléter les tests du cycle, sans connexion
 
-Le [dernier rapport relayé](RAPPORT_INJS_TESTS_LOCAUX.md) indique 106 tests Django locaux et 16 `unittest` purs réussis. Il n'a pas été reproduit ici ; les processus de test auraient retourné `0` mais l'outil aurait affiché `1` pour les commandes Bash englobantes. Le code du nouveau parseur n'est pas accessible depuis l'espace SYGET. Les consignes précédentes sont conservées comme historique, **pas à rejouer telles quelles**. Cette étape n'ajoute ni récepteur ni accès aux données de démonstration ou de production.
+Le [rapport relayé](RAPPORT_INJS_TESTS_LOCAUX.md) indique 106 tests Django locaux et 16 `unittest` purs réussis sur un arbre INJS non commité. Il n'a pas été reproduit ici ; les processus de test auraient retourné `0` mais l'outil aurait affiché `1` pour les commandes Bash englobantes. Le code du parseur n'est pas accessible depuis l'espace SYGET. Les consignes précédentes sont conservées comme historique, **pas à rejouer telles quelles**.
+
+La tentative suivante de récupération des vecteurs par `gh` a échoué avec **403** ; aucun fichier n'a été copié et aucun nouveau test n'a été lancé, selon le rapport. Ne pas réessayer aveuglément : utiliser la [consigne de transfert hors ligne](CONSIGNE_TRANSFERT_HORS_LIGNE.md) ou rétablir les droits de l'intégration. Aucune de ces étapes n'ajoute de récepteur ni d'accès aux données de démonstration ou de production.
 
 Les deux commandes ci-dessous ont été contrôlées localement sur un **faux dépôt et un faux backend** : la copie est exacte et refuse une deuxième écriture ; la commande `unittest` propage les codes `0` et `1` d'un test simulé. Cela ne vérifie pas le vrai parseur et n'explique pas la divergence précédente de l'outil.
 
