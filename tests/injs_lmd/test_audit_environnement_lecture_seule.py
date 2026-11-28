@@ -90,6 +90,9 @@ def test_detection_images_et_conteneur_indique():
     assert not audit.is_postgres_image("django-backend:latest")
     assert audit.candidate("application", "django-backend:latest", "mon-lmd", [])
     assert audit.candidate("web", "syget:latest", "", [])
+    # La copie SYGET-INJS du dépôt INJS utilise ce nom historique en Compose.
+    assert audit.candidate("epdtcpfae-app", "epdtcpfae:local", "epdtcpfae", [])
+    assert audit.candidate("application", "epdtinjs:latest", "", [])
     assert audit.candidate("base-custom", "image-custom:latest", "", ["base-custom"])
     assert not audit.candidate("base-custom", "image-custom:latest", "", [])
 

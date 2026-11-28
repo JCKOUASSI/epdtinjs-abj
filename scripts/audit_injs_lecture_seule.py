@@ -75,7 +75,10 @@ def candidate(name, image, project, requested):
     text = " ".join(values).lower()
     return (
         name in requested
-        or any(word in text for word in ("injs", "lmd", "syget", "qr-badge", "qr_badge", "presences-qr"))
+        or any(
+            word in text
+            for word in ("injs", "lmd", "syget", "epdtcpfae", "epdtinjs", "qr-badge", "qr_badge", "presences-qr")
+        )
         or is_postgres_image(image)
     )
 
