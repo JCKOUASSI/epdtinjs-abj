@@ -1,6 +1,8 @@
 # CAHIER DES 19 SCÉNARIOS DE TESTS DE SYNCHRONISATION PRÉSENCES QR (SECTIONS 12.11 & 27)
 
-Scénarios automatisés **locaux** dans `tests/injs_lmd/test_sync_presences_19_scenarios.py` ; ils utilisent des objets et des transports de test. Ils ne démontrent pas la compatibilité ni la livraison vers une instance Présences QR déployée. Les essais complémentaires de signature et de réconciliation sont décrits dans le [guide de sécurisation](GUIDE_SECURISATION_INTEROP.md).
+Scénarios automatisés **locaux** dans `tests/injs_lmd/test_sync_presences_19_scenarios.py` ; ils utilisent des objets et des transports de test. Ils ne démontrent pas la compatibilité ni la livraison vers une instance Présences QR déployée. Les essais complémentaires de signature et de réconciliation sont décrits dans le [guide de sécurisation](GUIDE_SECURISATION_INTEROP.md). Les [vecteurs exacts du cycle](CONTRAT_RACCORDEMENT_SEANCES_INJS.md#1-octets-et-champs-réellement-produits-par-syget) sont comparés à l'Outbox SYGET sans réseau ; leurs deux histoires sont alternatives, non un historique unique.
+
+Le [rapport INJS distinct](RAPPORT_INJS_TESTS_LOCAUX.md) indique 106 tests Django et 16 tests purs réussis, dont le seuil automatique du retard via l'API locale, une clôture directement répétée et un parseur signé hors ligne. Il n'a pas été reproduit ici ; les processus auraient retourné `0` mais le statut des commandes Bash englobantes affiché était `1`. Ni la livraison réelle, ni un worker, ni la propagation des absences ou un E2E ne sont établis par ce rapport.
 
 | # | Scénario obligatoire | Événement / Comportement vérifié par test automatisé | Statut |
 |---|---|---|---|

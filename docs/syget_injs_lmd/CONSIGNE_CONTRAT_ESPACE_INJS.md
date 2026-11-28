@@ -1,13 +1,13 @@
-# Prochaine consigne pour l'espace INJS-LMD
+# Consigne historique pour l'espace INJS-LMD : parseur initial
 
-Les **105 tests INJS locaux** ont été rapportés comme réussis au commit `93e439ecc1611bdd9a1351b992b5794ffc67bdd7`, sur SQLite en mémoire. Le présent bac à sable SYGET ne peut pas les revérifier directement. Leur résultat ne valide ni le calcul automatique du retard, ni le worker de clôture, ni la propagation des absences à SYGET, ni un E2E.
+> **Étape rapportée exécutée ; ne pas copier ni relancer la procédure ci-dessous telle quelle.** Les fixtures cibles et des tests sont désormais rapportés comme existants dans l'autre espace. Le [rapport actualisé](RAPPORT_INJS_TESTS_LOCAUX.md) indique **106 tests Django et 16 tests purs réussis**, notamment un test local du seuil de retard et de la clôture répétée, non reproduits ici ; il conserve la divergence entre codes des processus et statut des commandes englobantes. Le code et son commit final ne sont pas disponibles pour revue ici.
 
-L'étape ci-dessous produit un **parseur de contrat et des tests hors ligne**, pas un webhook activé. Elle utilise les [octets réellement émis par SYGET](CONTRAT_RACCORDEMENT_SEANCES_INJS.md) et prépare des tests complémentaires du chemin INJS existant. Elle ne requiert ni nouvel environnement, ni intervention sur le VPS. Si les conditions d'isolement ne peuvent pas être établies, s'arrêter et rapporter le blocage.
+La consigne historique ci-dessous demandait un **parseur de contrat et des tests hors ligne**, pas un webhook activé. Elle se fondait sur la première exécution de 105 tests, qui ne couvrait pas le calcul automatique du retard. Pour la suite, utiliser la [consigne complémentaire sur le cycle](CONSIGNE_CYCLE_ESPACE_INJS.md). La validation du worker, de la propagation d'absences et de l'E2E reste ouverte.
 
-## Message à copier dans l'espace INJS
+## Message historique envoyé à l'espace INJS
 
 ```text
-Merci pour les 105 tests INJS locaux rapportés. Continue sur ta branche INJS courante, sans changer de branche. SYGET doit être la référence des emplois du temps ; Présences QR reste dans INJS-LMD. Ne déduis pas des 105 tests une liaison SYGET–QR, un retard automatique testé, un worker testé ou une propagation des absences.
+Merci pour les 105 tests INJS locaux rapportés. Continue sur ta branche INJS courante, sans changer de branche. SYGET doit être la référence des emplois du temps ; Présences QR reste dans INJS-LMD. Cette première exécution de 105 tests ne démontre pas de liaison SYGET–QR, ni de calcul automatique du retard, de worker testé ou de propagation des absences.
 
 Périmètre strict :
 - Ne touche ni à la production https://injs.badge-qr-code.pro/, ni à backend/db.sqlite3, aux médias ou aux données de démonstration. Pas de démarrage, arrêt ou redémarrage de serveur, worker ou conteneur ; pas de workflow, seed, déploiement, migration sur une base existante, ni appel réseau applicatif. Les migrations automatiques de la seule base SQLite de test en mémoire sont acceptables après vérification des garde-fous.

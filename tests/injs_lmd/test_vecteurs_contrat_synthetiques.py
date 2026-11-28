@@ -27,10 +27,13 @@ from apps.injs_lmd.models import (
 )
 from apps.injs_lmd.services.sync_presences import (
     _empreinte_metier_seance,
+    annuler_ou_supprimer_seance,
+    depublier_seance,
     enregistrer_modification_seance,
     livrer_evenements_outbox_vers_presences_qr,
     notifier_etat_pointage_depuis_presences_qr,
     publier_seance,
+    reprogrammer_seance_annulee,
     resoudre_auditeurs_attendus,
     synchroniser_snapshot_registre,
 )
@@ -154,6 +157,104 @@ def test_vecteurs_sont_les_octets_et_signatures_emis_par_syget(session_synthetiq
     for nom, (body, _headers) in zip(fichiers, recus, strict=True):
         assert (DOSSIER / nom).read_bytes() == body
     assert (DOSSIER / "manifeste.json").read_bytes() == manifeste_octets
+
+
+@pytest.mark.django_db
+def test_vecteurs_depublication_annulation_et_reprogrammation_emis_par_syget(session_synthetique, settings):
+    """Les variantes de cycle et leurs signatures viennent de l'Outbox réelle, sans réseau."""
+    settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
+    seance, _registre = session_synthetique
+    maintenant = datetime.datetime(2034, 1, 1)
+    publier_seance(seance)
+    depublier_seance(seance, maintenant=maintenant)
+    publier_seance(seance)  # republication de la même séance en version 3
+    resultat, evenement_annulation = annuler_ou_supprimer_seance(
+        seance, motif="Annulation fictive", maintenant=maintenant
+    )
+    assert resultat == "ANNULEE_PUBLIEE"
+    registre_annule = evenement_annulation.registre
+
+    seance_reprogramme = Seance.objects.create(
+        pk=900002,
+        groupe_id=900001,
+        module_id=900001,
+        site_nom="Campus fictif",
+        batiment_nom="Bâtiment fictif",
+        salle_id=900001,
+        salle_nom="Salle fictive",
+        formateur_referentiel_id=900001,
+        formateur_numero="SYNTH-ENS-1",
+        formateur_nom="FICTIF",
+        formateur_prenom="Enseignant",
+        formateur_email="enseignant@example.invalid",
+        date=datetime.date(2035, 4, 13),
+        heure_debut=datetime.time(8, 0),
+        heure_fin=datetime.time(10, 0),
+        duree_minutes=120,
+    )
+    nouveau_registre = synchroniser_snapshot_registre(seance_reprogramme)
+    nouveau_registre.seance_uuid = UUID("6b08ff97-012e-4ae7-a15f-b108881da121")
+    nouveau_registre.save(update_fields=["seance_uuid"])
+    nouveau_registre.groupes_mutualises.add(Groupe.objects.get(pk=900002))
+    reprogrammer_seance_annulee(registre_annule, seance_reprogramme)
+
+    recus = []
+
+    def capturer(_url, body, headers):
+        recus.append((body, headers))
+        return 202, ""
+
+    bilan = livrer_evenements_outbox_vers_presences_qr(
+        webhook_url="https://example.invalid/webhook", transport=capturer
+    )
+    assert bilan == {"processed": 5, "delivered": 5, "failed": 0, "skipped_no_url": 0}
+    assert recus[0][0] == (DOSSIER / "publication.json").read_bytes()
+    fichiers = ("depublication.json", "republication.json", "annulation.json", "reprogrammation.json")
+    manifeste = {"secret_test_public": SECRET_TEST, "evenements": []}
+    for nom, (body, headers) in zip(fichiers, recus[1:], strict=True):
+        payload = json.loads(body)
+        assert not body.endswith(b"\n")
+        assert headers["X-Idempotency-Key"] == payload["idempotency_key"]
+        assert headers["X-SYGET-Event-Type"] == payload["event_type"]
+        assert (
+            headers["X-SYGET-Signature"] == "sha256=" + hmac.new(SECRET_TEST.encode(), body, hashlib.sha256).hexdigest()
+        )
+        manifeste["evenements"].append({"fichier": nom, "sha256": hashlib.sha256(body).hexdigest(), "headers": headers})
+
+    depubliee, republiee, annulee, reprogrammee = (json.loads(body) for body, _headers in recus[1:])
+    assert [(x["event_type"], x["version"]) for x in (depubliee, republiee, annulee, reprogrammee)] == [
+        ("SEANCE_DEPUBLIEE", 2),
+        ("SEANCE_PUBLIEE", 3),
+        ("SEANCE_ANNULEE", 4),
+        ("SEANCE_REPROGRAMMEE", 1),
+    ]
+    assert depubliee["statut"] == "DEPUBLIEE"
+    assert republiee["statut"] == "PUBLIEE"
+    assert annulee["statut"] == "ANNULEE" and annulee["seance_syget_id"] is None
+    assert annulee["annulation"]["annulee"] and annulee["annulation"]["motif"] == "Annulation fictive"
+    assert annulee["enseignant"]["nom"] == "FICTIF Enseignant"
+    assert annulee["enseignant"]["prenom"] == annulee["enseignant"]["email"] == ""
+    assert annulee["salle"]["site_nom"] == annulee["salle"]["batiment_nom"] == ""
+    assert reprogrammee["statut"] == "PUBLIEE"
+    assert reprogrammee["seance_uuid"] != annulee["seance_uuid"]
+    assert reprogrammee["annulation"]["seance_origine_uuid"] == annulee["seance_uuid"]
+    assert reprogrammee["programmation"]["date"] == "2035-04-13"
+    assert reprogrammee["est_mutualisee"] and len(reprogrammee["groupes"]) == 2
+    manifeste_octets = (json.dumps(manifeste, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    for nom, (body, _headers) in zip(fichiers, recus[1:], strict=True):
+        assert (DOSSIER / nom).read_bytes() == body
+    assert (DOSSIER / "manifeste_cycle.json").read_bytes() == manifeste_octets
+
+
+def test_histoires_alternatives_ne_sont_pas_un_seul_fil_de_versions():
+    """Un type différent change la clé sans rendre deux versions identiques compatibles."""
+    for premier, second in (("modification.json", "depublication.json"), ("cloture.json", "republication.json")):
+        gauche = json.loads((DOSSIER / premier).read_bytes())
+        droite = json.loads((DOSSIER / second).read_bytes())
+        assert gauche["seance_uuid"] == droite["seance_uuid"] == str(UUID_SEANCE)
+        assert gauche["version"] == droite["version"]
+        assert gauche["event_type"] != droite["event_type"]
+        assert gauche["idempotency_key"] != droite["idempotency_key"]
 
 
 @pytest.mark.django_db

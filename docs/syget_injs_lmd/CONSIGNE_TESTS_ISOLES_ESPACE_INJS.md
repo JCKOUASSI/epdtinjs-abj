@@ -1,4 +1,6 @@
-# Consigne pour les tests synthétiques dans l'espace INJS existant
+# Consigne historique pour les tests synthétiques dans l'espace INJS existant
+
+> **Étape rapportée exécutée ; ne pas relancer cette procédure telle quelle.** Elle visait le commit initial et un dépôt suivi propre. Le travail INJS a depuis évolué ; le [nouveau rapport](RAPPORT_INJS_TESTS_LOCAUX.md) distingue 105 tests initiaux, puis 106 tests Django et 16 tests purs, ainsi que les limites de vérification. Pour poursuivre sans connexion, utiliser la [consigne de cycle](CONSIGNE_CYCLE_ESPACE_INJS.md) après revue des conditions d'isolation.
 
 ## Objectif et limites
 
@@ -8,7 +10,7 @@ Cette consigne réutilise **le code et l'interpréteur déjà présents** dans l
 
 L'utilisateur a rapporté l'exécution des quatre groupes au commit ci-dessus : **105 réussis, 0 échoué, 0 ignoré**, code de sortie 0. Le lanceur a été vérifié par empreinte ; la base était SQLite en mémoire, avec médias, journaux, cache et courriels isolés. Le rapport indique que la base d'aperçu n'a pas été utilisée et que le filtrage réseau de la sandbox exclut l'hôte de production, y compris pour le code natif. Aucun service de démonstration ni workflow n'a été sollicité. Ces affirmations sont **relayées**, non vérifiées directement dans l'espace SYGET.
 
-Le retard couvert est un statut `RETARD` saisi manuellement, pas le calcul automatique selon l'heure d'arrivée. L'absence est couverte par saisie manuelle, état initial de l'API mobile et appel direct de clôture ; ni le déclenchement par un worker planifié ni la propagation vers SYGET ne sont testés. Aucun navigateur Vite, client Flutter ni E2E entre applications n'a été exécuté.
+**Dans ce premier passage de 105 tests**, le retard couvert était un statut `RETARD` saisi manuellement. Le rapport ultérieur indique désormais un test du calcul automatique au seuil via l'API locale et une clôture directement répétée, sans qu'ils aient été reproduits ici. L'absence est aussi couverte localement par saisie et état initial de l'API mobile ; ni le déclenchement par un worker planifié ni la propagation vers SYGET ne sont testés. Aucun navigateur Vite, client Flutter ni E2E entre applications n'a été exécuté.
 
 Le lanceur [`scripts/tests_injs_isoles.py`](../../scripts/tests_injs_isoles.py) force SQLite en mémoire, refuse les autres bases déclarées et les ouvertures SQLite sur disque ainsi que `ATTACH`, neutralise `load_dotenv` et l'environnement hérité, utilise des médias temporaires et une boîte mail en mémoire, bloque les sockets et sous-processus Python ordinaires, puis exécute quatre groupes de tests INJS existants. Le `config.settings` INJS inspecté crée `backend/logs` à l'import et configure un fichier rotatif même en mode debug : le lanceur neutralise cette création et cette configuration, et dirige `LOGS_DIR` vers le dossier temporaire. Ses garde-fous ont été vérifiés ici sur un **faux backend** avec Django 5.2.19 et 5.1.4 ; son utilisation sur le vrai code INJS est celle rapportée ci-dessus. Ces garde-fous sont **internes au processus Python**, pas une isolation système : des extensions natives ou du code non revu peuvent les contourner ; des écritures directes hors médias ne sont pas toutes interceptées. Ne pas le relancer sans revérifier les contrôles ci-dessous.
 
