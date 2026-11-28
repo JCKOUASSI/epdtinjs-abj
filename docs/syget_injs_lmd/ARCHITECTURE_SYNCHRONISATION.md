@@ -1,53 +1,26 @@
-# ARCHITECTURE DE SYNCHRONISATION SYGET ↔ PRÉSENCES QR & INJS-LMD
+# Synchronisation SYGET ↔ INJS-LMD / Présences QR
 
-Ce document détaille les protocoles, machines à états, règles d'idempotence et de protection des pointages définis dans `ARCHITECTURE_SYGET_INJS.md` (§4).
+Cette note distingue le **socle SYGET effectivement inspecté** des garanties à concevoir pour le récepteur INJS. Elle ne démontre pas de connexion entre applications. SYGET est la référence cible des emplois du temps ; Présences QR reste dans INJS-LMD. Voir aussi le [contrat de raccordement proposé](CONTRAT_RACCORDEMENT_SEANCES_INJS.md) et l'[état de vérification](ETAT_INTEROP_VERIFICATION.md).
 
-## 1. Machine à États d'une Séance dans SYGET-INJS LMD
+## États et protections locales
 
-```text
-   [Création / Génération auto]
-                │
-                ▼
-          ┌───────────┐
-          │ BROUILLON │ ◄── (Dépublication autorisée UNIQUEMENT si 0 pointage)
-          └─────┬─────┘
-                │ Action explicite « Publier le planning » (ADMIN_EDT / DIRECTION_EDT)
-                ▼
-          ┌───────────┐  ──► Émet événement Outbox : SEANCE_PUBLIEE (v1)
-          │  PUBLIEE  │
-          └──┬──┬──┬──┘
-             │  │  │
-   Modif.    │  │  │ Annulation avec motif (si non pointée)
-  (horaire,  │  │  └──────────────────────────► ┌──────────┐
-   salle,    │  │                               │ ANNULEE  │ ──► SEANCE_ANNULEE (v+1)
-   formateur,│  │                               └────┬─────┘
-   groupe)   │  │                                    │ Reprogrammation optionnelle
-             ▼  │                                    ▼
-       ┌────────┴─┐                             ┌──────────┐
-       │ MODIFIEE │ ──► SEANCE_MODIFIEE (v+1)   │ Nouvelle │ (liée par seance_origine_uuid)
-       └─────┬────┘                             │  Séance  │ ──► SEANCE_REPROGRAMMEE
-             │                                  └──────────┘
-             │ Retour Présences QR (1er scan / émargement / fin de séance)
-             ▼
-    ┌─────────────────┐
-    │ DEJA_POINTEE /  │  🔒 VERROUILLÉE DANS SYGET :
-    │    CLOTUREE     │  Aucune suppression, aucun écrasement lors d'une régénération,
-    └─────────────────┘  aucune modification d'horaire/groupe destructive.
-```
+`SeancePublicationRegistry` conserve un `seance_uuid` et une version. Les services locaux peuvent publier, modifier, dépublier (`DEPUBLIEE`), annuler ou reprogrammer une séance ; les types d'événements sont définis par `SyncOutboxEvent.EventType`. L'état de pointage externe (`AUCUN`, `OUVERTE_EN_COURS`, `DEJA_POINTEE`, `CLOTUREE`) est distinct du statut de publication. Le callback local conserve l'état le plus protecteur et le plus grand nombre signalé. À la première clôture, il crée une seule version supplémentaire, un instantané et un événement ; un rejeu ne les recrée pas. Une correction à la baisse ou une réouverture n'est pas couverte.
 
-## 2. Règles strictes de résolution des Étudiants / Auditeurs attendus
+Les services vérifient aussi l'état enregistré avant modification/suppression et appliquent une confirmation pour une séance imminente. Cela dépend du retour effectif d'INJS : **tant qu'aucun récepteur ni callback réel n'est prouvé, ce verrou ne protège pas automatiquement des pointages distants**. Les courses avec la planification et la sérialisation PostgreSQL restent à tester.
 
-Pour toute séance `S` :
-1. Si `S` cible un **sous-groupe** (`TD` ou `TP`, ex. `L1-EM-G1-TD1`) → seuls les auditeurs membres de `GroupeAuditeur(groupe=S.groupe)` sont retournés.
-2. Si `S` cible plusieurs **groupes mutualisés** (ex. Cours Magistral commun `L1-EM-G1` + `L1-EM-G2`) → union dédoublonnée par `auditeur_id` / `matricule` des membres de chaque groupe associé.
-3. Un auditeur retiré d'un groupe ou désinscrit de la formation/module n'apparaît plus dans les séances futures non clôturées, tandis que `SeanceInstantaneAttendus` fige la photographie historique à l'ouverture/clôture de la séance pointée.
+## Étudiants attendus : comportement actuel et limites
 
-## 3. Idempotence, Pannes et Reprise
+- Pour le groupe principal et les groupes mutualisés, `resoudre_auditeurs_attendus` construit l'union des lignes `GroupeAuditeur`, dédoublonnée par `auditeur_id`. Un sous-groupe n'étend pas automatiquement le résultat à toute la formation.
+- `GroupeAuditeur` ne porte pas de drapeau actif ni de dates ; le résolveur ne filtre pas les inscriptions administratives ni les dates d'effet. Retirer effectivement une ligne de groupe peut modifier les attendus futurs, mais une simple désinscription ne garantit pas sa suppression. La provenance et la validité des identifiants transmis ne sont pas une attestation `Participant`.
+- Une photographie `InstantaneAttendusSeance` est créée lors de la publication et de la première clôture. Avant clôture, le résolveur calcule la liste courante : il ne restitue pas automatiquement l'instantané de publication. Après clôture, il utilise l'instantané `CLOTURE` lorsqu'il existe. Le contenu d'un événement Outbox déjà créé n'est pas rafraîchi par une modification ultérieure des appartenances.
+- L'INJS inspecté utilise notamment `AffectationGroupe(active=True)` et un lien vers `Participant` pour ses attendus legacy. Ses champs de date d'affectation ne signifient pas que le résolveur inspecté applique un filtre d'effectivité à la date ; cette règle reste à concevoir.
 
-- Chaque événement `SyncOutboxEvent` porte :
-  - `event_uuid` (clé d'idempotence unique) ;
-  - `seance_uuid` (identité stable de la séance) ;
-  - `seance_version` (numéro de version monotone : le récepteur ignore toute version `<=` à la dernière version déjà appliquée) ;
-  - `statut_envoi` : `PENDING`, `DELIVERED`, `FAILED`, `SKIPPED_SUPERSEDED` ;
-  - `attempts`, `last_error`, `next_retry_at`, `delivered_at`.
-- En cas d'indisponibilité réseau de Présences QR, aucune action métier dans SYGET ne plante : l'événement reste `FAILED` / `PENDING` dans l'Outbox et la commande/tâche de reprise rejoue dans l'ordre exact des `id` dès le retour du service.
+## Outbox et livraison : ce qui est établi
+
+- En base, `SyncOutboxEvent` possède un `event_uuid` et une `idempotency_key` uniques, un type, une version, le payload et les états `PENDING`, `FAILED`, `DELIVERED`. En **push**, le corps signé contient la clé d'idempotence, pas `event_uuid`. En **pull**, l'enveloppe inclut les deux. Le destinataire doit établir ses propres garanties de déduplication ; elles ne sont pas prouvées par l'existence de la clé.
+- La livraison push sélectionne `PENDING` et `FAILED` par `id` croissant **à chaque appel**, mais continue après un échec. Ainsi, une version ultérieure peut être acceptée avant une version antérieure. `next_retry_at` est renseigné après échec mais n'est pas utilisé par la sélection ; aucun planificateur dédié n'est fourni ici. Une relance immédiate peut donc se produire.
+- Il n'y a pas de revendication/verrou d'événement dans la fonction de livraison. Des appels entrelacés peuvent renvoyer le même événement et écraser des informations de statut ou de tentative. Les [tests de caractérisation locaux](../../tests/injs_lmd/test_outbox_limites_actuelles.py) reproduisent ce comportement sans réseau ; ils ne remplacent pas un test concurrent PostgreSQL. Ils devront évoluer lorsqu'une politique de livraison aura été convenue et implémentée.
+- Le push marque `DELIVERED` sur toute réponse HTTP `2xx` : cela indique l'acceptation par l'endpoint, pas la publication QR ni une présence effectivement enregistrée. HMAC et absence de redirection sont détaillés dans le [guide de sécurisation](GUIDE_SECURISATION_INTEROP.md).
+- En pull, `consomme_par_pull` est un seul booléen global, non un curseur par destinataire ; l'acquittement marque aussi le même statut `DELIVERED` que le push. Un événement déjà poussé peut rester visible dans `non_consommes=1`, tandis qu'un acquittement pull peut le retirer des envois push. La coexistence push/pull et plusieurs consommateurs ne sont donc pas isolés. Ne pas faire avancer un curseur au-delà d'un trou non résolu ; choisir et valider une politique de consommation avant activation.
+
+**Aucune garantie d'ordre strict, de reprise planifiée, de livraison exactement une fois ou de traitement métier distant n'est revendiquée.** Le contrat futur devra définir la gestion durable des doublons, trous, conflits de version, accusés, reprises et alarmes ; une version ancienne ne doit pas être silencieusement ignorée sans procédure de réconciliation.

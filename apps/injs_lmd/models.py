@@ -972,8 +972,9 @@ class SyncOutboxEvent(models.Model):
     """
     Boîte d'envoi transactionnelle (Outbox Pattern) vers Présences QR et INJS-LMD.
 
-    Compatible à la fois en mode Pull (`/api/interop/evenements/?apres=<id>`) et en mode Push
-    Webhook idempotent avec reprise automatique après panne.
+    Exposée en Pull (`/api/interop/evenements/?apres=<id>`) et en Push Webhook signé.
+    Les garanties de déduplication distante, d'ordre et de relance restent à établir ;
+    le pull et le push partagent le statut de livraison.
     """
 
     class EventType(models.TextChoices):

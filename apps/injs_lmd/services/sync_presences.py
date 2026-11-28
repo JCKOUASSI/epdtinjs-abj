@@ -9,19 +9,19 @@ Couvre les 19 scénarios obligatoires (S01 à S19) :
 - S04 : Changement d'enseignant (`Formateur`)
 - S05 : Changement de groupe affecté
 - S06 : Changement de salle (+ géofence)
-- S07 : Annulation motivée d'une séance publiée non pointée (`SEANCE_ANNULEE`, QR invalidé, pas de suppression brute)
+- S07 : Annulation motivée d'une séance publiée non pointée (`SEANCE_ANNULEE` ; invalidation QR distante à vérifier)
 - S08 : Dépublication contrôlée d'une séance publiée non pointée (`SEANCE_DEPUBLIEE`)
 - S09 : Nouvelle publication après dépublication ou reprogrammation chaînée (`SEANCE_REPROGRAMMEE`)
-- S10 : Idempotence stricte (rejeu multiple sans doublon)
+- S10 : Publication répétée sans doublon local d'événement ; déduplication distante à établir
 - S11 : Tolérance aux pannes réseau de Présences QR (Outbox `FAILED` avec trace erreur)
-- S12 : Reprise automatique chronologique après retour du service (`DELIVERED`)
+- S12 : Relance des événements en attente/échec au prochain appel (sans garantie d'ordre effectif)
 - S13 : Protection d'une séance déjà pointée (`DEJA_POINTEE`) contre suppression / régénération
 - S14 : Séance mutualisée multi-groupes (union dédoublonnée des auditeurs attendus)
 - S15 : Séance de sous-groupe TD/TP (attendus strictement limités au sous-groupe)
-- S16 : Transfert d'auditeur entre groupes (mise à jour dynamique des séances futures + instantané préservé des séances clôturées)
+- S16 : Changement effectif de lignes de groupe (attendus courants recalculés, instantané de clôture préservé)
 - S17 : Garde-fou pour séance proche du début (fenêtre d'ouverture anticipée <= 10 min)
 - S18 : Blocage strict d'une séance en cours (`OUVERTE_EN_COURS`)
-- S19 : Immuabilité absolue d'une séance clôturée (`CLOTUREE`)
+- S19 : Protection locale d'une séance clôturée (`CLOTUREE`)
 """
 
 from __future__ import annotations
@@ -168,8 +168,9 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
 
     - Si la séance est clôturée et dispose d'un instantané figé (`InstantaneAttendusSeance`),
       retourne cet instantané historique immuable (S16 / S19).
-    - Sinon, calcule l'union dédoublonnée des membres actifs du `groupe_principal` et des
-      éventuels `groupes_mutualises` (jamais toute la formation si seul un sous-groupe TD/TP est ciblé !).
+    - Sinon, calcule l'union dédoublonnée des lignes `GroupeAuditeur` du `groupe_principal`
+      et des `groupes_mutualises` (pas toute la formation si seul un sous-groupe est ciblé).
+      Ces lignes n'ont ni statut actif ni dates : les inscriptions ne sont pas filtrées ici.
     """
     if (
         registre.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
@@ -1065,8 +1066,11 @@ def livrer_evenements_outbox_vers_presences_qr(
     limit: int = 200,
 ) -> dict[str, int]:
     """
-    Livre les événements PENDING ou FAILED dans l'ordre des identifiants.
+    Sélectionne les événements PENDING ou FAILED par identifiant croissant.
 
+    La sélection ne filtre pas next_retry_at et les traitements continuent après
+    un échec ; aucun verrou de livraison n'est revendiqué. L'ordre effectif et la
+    déduplication distante ne sont donc pas garantis par cette fonction.
     Sans URL, le flux pull reste disponible et l'Outbox n'est pas modifiée. En push,
     chaque signature HMAC-SHA256 porte sur les octets UTF-8 envoyés tels quels.
     Un transport injecté doit accepter ces octets, et non un dictionnaire JSON.

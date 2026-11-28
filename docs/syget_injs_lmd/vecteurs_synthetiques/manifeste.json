@@ -1,0 +1,35 @@
+{
+  "secret_test_public": "CLE_PUBLIQUE_FICTIVE_A_NE_JAMAIS_UTILISER",
+  "evenements": [
+    {
+      "fichier": "publication.json",
+      "sha256": "1d43556fa0890221c93b014bf33947e96708a84874a7968885e796468da81773",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Idempotency-Key": "syget:c9e3b0ae-2af1-4d40-8b3c-932580bb7b1b:v1:SEANCE_PUBLIEE",
+        "X-SYGET-Event-Type": "SEANCE_PUBLIEE",
+        "X-SYGET-Signature": "sha256=3afdd2bbaf54d48ff01e36a93cafa03897d6a07a856abd09b81de30bab3d0872"
+      }
+    },
+    {
+      "fichier": "modification.json",
+      "sha256": "3635c346ff36dcd165e83b751f4a6db1697a96b18b43d1aca3649013aa1e7539",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Idempotency-Key": "syget:c9e3b0ae-2af1-4d40-8b3c-932580bb7b1b:v2:SEANCE_MODIFIEE",
+        "X-SYGET-Event-Type": "SEANCE_MODIFIEE",
+        "X-SYGET-Signature": "sha256=2b85a2b914c6a8c4e89278ca7ed3859ac6c3efbeeeb93b7b04d2af6dcdb56831"
+      }
+    },
+    {
+      "fichier": "cloture.json",
+      "sha256": "a7654eef1ec3088e94b7d7c9be4991d18b77ef2aea3b784799736cf5ae6dc89d",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Idempotency-Key": "syget:c9e3b0ae-2af1-4d40-8b3c-932580bb7b1b:v3:SEANCE_CLOTUREE",
+        "X-SYGET-Event-Type": "SEANCE_CLOTUREE",
+        "X-SYGET-Signature": "sha256=f152b6a5f280aed8dd302f347f2ac1489d1fb928531afef24d9a8670829d08b4"
+      }
+    }
+  ]
+}
