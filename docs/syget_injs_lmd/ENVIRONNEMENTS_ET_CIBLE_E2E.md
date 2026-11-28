@@ -20,7 +20,7 @@ Cette décision décrit la cible ; elle ne prouve pas que l'intégration est dé
 | Métadonnées GitHub du dépôt INJS-LMD | Le seul environnement GitHub déclaré que nous avons pu lister est `production`. | Aucune préproduction n'a été identifiée par ce moyen ; une instance externe peut néanmoins exister ailleurs. |
 | `dossier_trvx/qr-presence-tracking-system` | Projet Next.js distinct avec schéma PostgreSQL propre ; il exige `DATABASE_URL`. Ses dépendances ne sont pas installées ici, aucun PostgreSQL local n'a été observé et aucun récepteur de séances SYGET n'a été identifié dans les routes examinées. Son équivalence avec le module Présences QR institutionnel n'est pas établie. | Ne pas le substituer au module institutionnel pour déclarer un E2E valide. Il n'a pas été démarré ni alimenté. |
 
-Les deux liens Arena identifient des espaces de travail, pas automatiquement des environnements communicants. L'adresse de production fournie est une référence, **pas une cible de test**. Aucun nouvel environnement n'a été créé, aucun script de déploiement ou d'initialisation n'a été exécuté et aucune donnée métier de production n'a été consultée ou modifiée.
+Les deux liens Arena identifient des espaces de travail, pas automatiquement des environnements communicants. L'adresse de production fournie est une référence, **pas une cible de test**. Aucun nouvel environnement n'a été créé, aucun script de déploiement ou d'initialisation n'a été exécuté et aucune donnée métier de production n'a été consultée ou modifiée. Le [résultat de l'audit local, ses limites pour le VPS et la procédure d'inventaire en lecture seule](AUDIT_ENVIRONNEMENTS_LECTURE_SEULE.md) sont documentés séparément.
 
 ## Précautions avant de réutiliser un environnement existant
 
