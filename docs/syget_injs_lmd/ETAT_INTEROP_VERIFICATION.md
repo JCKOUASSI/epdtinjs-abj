@@ -2,7 +2,9 @@
 
 ## Périmètre et niveau de preuve
 
-Cette note compare le code SYGET de cette branche au code public `JCKOUASSI/backend-injs2026` examiné au commit [`93e439ecc1611bdd9a1351b992b5794ffc67bdd7`](https://github.com/JCKOUASSI/backend-injs2026/tree/93e439ecc1611bdd9a1351b992b5794ffc67bdd7/backend). Elle ne constate ni la configuration ni les données des services effectivement déployés. Le projet QR présent dans le dossier de travail n'a pas été identifié comme étant la cible opérationnelle. Les scénarios automatisés de SYGET sont des tests **locaux**, pas une validation entre systèmes.
+Cette note compare le code SYGET de cette branche au code public `JCKOUASSI/backend-injs2026` examiné au commit [`93e439ecc1611bdd9a1351b992b5794ffc67bdd7`](https://github.com/JCKOUASSI/backend-injs2026/tree/93e439ecc1611bdd9a1351b992b5794ffc67bdd7/backend). Elle ne constate ni la configuration ni les données des services effectivement déployés. Le responsable a précisé que Présences QR fait partie d'INJS-LMD ; le projet QR distinct présent dans le dossier de travail n'a pas été identifié comme étant ce module opérationnel. Les scénarios automatisés de SYGET sont des tests **locaux**, pas une validation entre systèmes.
+
+La décision cible est que **SYGET remplace GET INJS APP comme référence des emplois du temps**, tandis que Présences QR est conservé pour les présences. L'URL publique communiquée est celle de la production, pas un environnement de test. Le détail de la décision, des environnements observés et des vérifications préalables figure dans [Inventaire des environnements et parcours E2E](ENVIRONNEMENTS_ET_CIBLE_E2E.md) et [ADR-005](DECISIONS_ARCHITECTURALES.md#adr-005--syget-maître-des-emplois-du-temps-présences-qr-conservé-dans-injs-lmd).
 
 ## Constatations et points à traiter séparément
 

@@ -1,6 +1,6 @@
 # Stratégie cible de source de vérité (SYGET-INJS LMD)
 
-> **À valider avec les responsables des systèmes.** Le tableau décrit une gouvernance cible, pas la preuve qu'une synchronisation automatique ou une source de vérité opérationnelle est déjà établie. Les contrats, les droits, les données réelles et les services déployés doivent être vérifiés avant toute mise en production.
+> **Décision communiquée :** SYGET remplace GET INJS APP comme référence des emplois du temps, tandis que Présences QR conserve la gestion des présences dans INJS-LMD. Les autres lignes ci-dessous, notamment les maîtres des identités, inscriptions et membres de groupes, restent des propositions à valider. Ce tableau ne prouve pas qu'une synchronisation automatique ou une source de vérité opérationnelle est déjà établie : contrats, droits, données réelles et services déployés doivent être vérifiés. Voir [ADR-005](DECISIONS_ARCHITECTURALES.md#adr-005--syget-maître-des-emplois-du-temps-présences-qr-conservé-dans-injs-lmd).
 
 ## Règles de gouvernance proposées pour les données inter-systèmes
 

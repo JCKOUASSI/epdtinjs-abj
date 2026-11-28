@@ -18,3 +18,11 @@
 - **Décision :** Toute `Seance` reçoit un registre `SeanceRegistre` porteur d'un `uuid` permanent et d'une clé logique de réconciliation. Lors d'une régénération :
   1. Les séances `DEJA_POINTEE`, `OUVERTE_EN_COURS` ou `CLOTUREE` sont **sanctuarisées** (conservées intactes et soustraites du volume horaire restant à planifier, leurs créneaux étant marqués occupés) ;
   2. Les séances non pointées retrouvent leur `seance_uuid` par réconciliation déterministe, incrémentent leur `version` si l'horaire/salle/formateur a changé, et émettent `SEANCE_MODIFIEE` (ou `SEANCE_ANNULEE` si supprimées).
+
+## ADR-005 : SYGET maître des emplois du temps, Présences QR conservé dans INJS-LMD
+
+- **Statut :** décision cible communiquée par le responsable du projet ; l'intégration opérationnelle n'est pas encore validée.
+- **Décision :** SYGET remplace GET INJS APP comme module de référence pour la conception, la planification et la publication des emplois du temps d'INJS-LMD. Les séances publiées et leurs informations associées (enseignants, groupes, salles et étudiants concernés) doivent être transmises au module Présences QR conservé dans INJS-LMD. Présences QR conserve la génération des QR, les pointages, retards, absences, entrées/sorties et la clôture ; le retour d'état vers SYGET doit être défini.
+- **Frontières à préciser :** l'échange n'arrête pas encore les sources de vérité des identités, inscriptions et appartenances aux groupes, ni les contrats, le transport ou les règles de synchronisation. Ces points doivent être convenus avec les responsables des systèmes.
+- **Transition :** remplacer GET INJS APP comme outil de référence n'autorise pas à supprimer ses données, tables ou interfaces : certaines peuvent être encore nécessaires aux présences et à l'historique. Prévoir un plan de compatibilité et de migration avant toute bascule.
+- **Tests :** l'URL publique communiquée correspond à la production et n'est pas une cible E2E. Identifier d'abord un aperçu local ou une préproduction déjà existante avec une base isolée et des données synthétiques ; ne créer aucun environnement supplémentaire sans besoin confirmé. Voir [Inventaire des environnements et parcours E2E](ENVIRONNEMENTS_ET_CIBLE_E2E.md).

@@ -1,6 +1,6 @@
 # SUIVI D'EXÉCUTION DES MISSIONS — PROJET SYGET-INJS LMD (SECTION 30)
 
-> Tableau historique de développement local : les mentions « terminée », « aucun blocage » ou « prêt pour déploiement » ne démontrent pas un raccordement effectif aux systèmes externes. Pour l’état vérifié et les limites actuelles, voir [État de vérification](ETAT_INTEROP_VERIFICATION.md) et [Guide de sécurisation](GUIDE_SECURISATION_INTEROP.md).
+> Tableau historique de développement local : les mentions « terminée », « aucun blocage » ou « prêt pour déploiement » ne démontrent pas un raccordement effectif aux systèmes externes. Pour l’état vérifié et les limites actuelles, voir [État de vérification](ETAT_INTEROP_VERIFICATION.md), [Guide de sécurisation](GUIDE_SECURISATION_INTEROP.md) et [Inventaire des environnements et parcours E2E](ENVIRONNEMENTS_ET_CIBLE_E2E.md).
 
 | Mission | Statut | Actions réalisées | Tests | Résultat | Blocages | Prochaine étape |
 |---|---|---|---|---|---|---|
@@ -24,3 +24,4 @@
 | **M18 — Validation globale** | **TERMINÉE** | Vérification migrations, base locale Live Preview, RBAC, exports et couverture. | `manage.py check` & `pytest` | **PASS** | Aucun | — |
 | **M19 — Documentation** | **TERMINÉE** | Synchronisation finale des 14 documents dans `docs/syget_injs_lmd/` + `docs/openapi.yaml`. | Revue complète | **LIVRÉE** | Aucun | — |
 | **M20 — Préparation intégration INJS-LMD** | **SOCLE LOCAL** | `INJSLMDConnectorClient` réconcilie des enregistrements fournis ; la collecte et les contrats réels restent à définir. | Tests locaux de réconciliation | **PASS local** | Instances et données réelles non vérifiées | Valider les correspondances avant tout import |
+| **M21 — Identification d’un environnement E2E** | **EN ATTENTE** | Architecture cible clarifiée : SYGET maître des emplois du temps ; Présences QR conservé. Inventaire local et du dépôt public INJS-LMD sans appel de production. | Inspection seule : aucun E2E inter-systèmes | Aucune préproduction isolée identifiée ; un profil local INJS est documenté mais son instance et sa base restent à vérifier | Accès à l’aperçu INJS-LMD ou à une préproduction existante, version et isolement non confirmés | Réutiliser un environnement sûr après validation ; établir les contrats puis tester le parcours complet |
