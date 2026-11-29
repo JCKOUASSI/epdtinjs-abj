@@ -2,7 +2,7 @@
 
 Le [rapport relayé](RAPPORT_INJS_TESTS_LOCAUX.md) indique 106 tests Django locaux, puis **21 `unittest` purs réussis** sur un arbre INJS non commité. Le dernier passage pur est rapporté avec processus et commande englobante à `0`, mais les anciens statuts divergents demeurent distincts. Rien n'a été reproduit ici et le code du parseur n'est pas accessible depuis SYGET. Les consignes ci-dessous sont conservées comme historique, **pas à rejouer telles quelles**.
 
-La récupération par `gh` avait échoué avec **403** ; les vecteurs ont ensuite été transférés hors ligne et les tests du cycle réalisés, selon le rapport. Ne pas recopier les fixtures existantes. Aucune de ces étapes n'ajoute de récepteur ni d'accès aux données de démonstration ou de production. La prochaine étape est de joindre le patch antérieur et le fichier de test actualisé pour revue indépendante.
+La récupération par `gh` avait échoué avec **403** ; les vecteurs ont ensuite été transférés hors ligne et les tests du cycle réalisés, selon le rapport. Ne pas recopier les fixtures existantes. Aucune de ces étapes n'ajoute de récepteur ni d'accès aux données de démonstration ou de production. La prochaine étape est de joindre le patch antérieur inchangé et un patch distinct couvrant les tests et fixtures actuels pour revue indépendante.
 
 Les deux commandes ci-dessous ont été contrôlées localement sur un **faux dépôt et un faux backend** : la copie est exacte et refuse une deuxième écriture ; la commande `unittest` propage les codes `0` et `1` d'un test simulé. Cela ne vérifie pas le vrai parseur et n'explique pas la divergence précédente de l'outil.
 
