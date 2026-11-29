@@ -1,6 +1,6 @@
 # Consigne historique INJS : transfert des vecteurs fictifs sans accès GitHub
 
-> **Étape rapportée exécutée : ne pas recopier ni relancer ce message.** Les cinq fixtures sont désormais indiquées comme présentes ; 21 tests purs auraient réussi, sans nouveau passage Django. Le [rapport actualisé](RAPPORT_INJS_TESTS_LOCAUX.md) précise les limites et la revue indépendante encore nécessaire. Ces résultats n'ont pas été reproduits ici.
+> **Étape rapportée exécutée : ne pas recopier ni relancer ce message.** Les cinq fixtures sont désormais indiquées comme présentes ; 21 tests purs auraient réussi, sans nouveau passage Django. Le [rapport actualisé](RAPPORT_INJS_TESTS_LOCAUX.md) et la [revue statique du diff collé](REVUE_STATIQUE_PATCH_INJS.md) précisent les limites et points à corriger. Ces résultats n'ont pas été reproduits ici.
 
 Le dépôt SYGET est privé ; le `gh` de l'espace INJS avait rapporté une erreur d'autorisation 403. Le message historique ci-dessous transmettait seulement des **données fictives** par la conversation, sans clé d'accès, sans appel à GitHub ni au service INJS. Le [script SYGET correspondant](../../scripts/transferer_vecteurs_cycle_hors_ligne.py) et ses tests ont été vérifiés sur un faux clone ; le transfert dans l'autre espace est celui rapporté par l'utilisateur.
 
