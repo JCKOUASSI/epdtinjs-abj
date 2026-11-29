@@ -66,6 +66,6 @@ Pour chaque étudiant, vérifier dans le système maître convenu une correspond
 | Niveau | État et condition de passage |
 | --- | --- |
 | Vecteurs locaux SYGET | Correlés aux octets réellement émis par un test SYGET en mémoire, sans réseau. Ce n'est pas un récepteur INJS. |
-| Parseur INJS hors ligne | **Diff collé revu statiquement, tests non reproduits ici** : 21 tests purs sont rapportés sur les vecteurs initiaux et le cycle alternatif. Des corrections sont nécessaires, notamment pour les nombres non finis et les conflits en attente ; les patchs originaux restent à vérifier. Aucun récepteur ni droit QR n'en découle. |
+| Parseur INJS hors ligne | **Diff revu statiquement, tests non reproduits ici** : 21 tests purs sont rapportés sur les vecteurs initiaux et le cycle alternatif. Le patch complet a été reconstitué avec le SHA rapporté ; le patch antérieur n'a pas été fourni. Des corrections restent nécessaires, notamment pour les nombres non finis et les conflits en attente. Aucun récepteur ni droit QR n'en découle. |
 | Récepteur et identités | À concevoir, sécuriser et tester en transactions isolées ; aucun récepteur compatible ni attestation n'est établi à ce jour. |
 | E2E | Seulement après inventaire d'une cible locale/préproduction communicante, identification des versions, isolation complète de bases, fichiers et sorties, et données synthétiques : publication → réception → attendus → QR → entrées/sorties/retard → clôture/absence → callback. Vérifier reprises, fuseau et concurrence PostgreSQL. Aucun de ces résultats n'est revendiqué ici. |
