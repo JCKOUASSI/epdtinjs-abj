@@ -40,7 +40,13 @@ Après une demande explicite limitée à la sonde, l'utilisateur rapporte son ex
 
 Les deux répertoires de la sonde sont rapportés conservés : `/tmp/injs-sonde-isolation-5fe_0zmw` et `/tmp/injs-sonde-canari-dxbyqmzx`. L'arbre du dépôt est indiqué inchangé ; son état et ces répertoires de l'autre espace ne sont pas vérifiés directement ici. Ne pas les supprimer ni les réutiliser automatiquement.
 
-Cette réussite concerne **les contrôles de cette sonde dans ce lancement**, tels que rapportés : la vérification des routes porte sur IPv4, pas IPv6. Elle ne valide ni un lanceur de tests ni un confinement complet pour les suites, et **n'autorise aucun test du projet**. Une future exécution éventuelle des suites exige la conception et la revue séparées d'un lanceur appliquant et vérifiant les protections dans le même processus avant leurs imports, ainsi que les autres garanties de la consigne.
+Cette réussite concerne **les contrôles de cette sonde dans ce lancement**, tels que rapportés : la vérification des routes porte sur IPv4, pas IPv6. Elle ne valide ni un lanceur de tests ni un confinement complet pour les suites, et **n'autorise aucun test du projet**. Une future exécution éventuelle exige un lanceur conçu et revu séparément, appliquant et vérifiant les protections dans le même processus avant leurs imports, ainsi que les autres garanties de la consigne.
+
+## Candidat de lanceur et contrôles locaux distincts
+
+Après le feu vert limité à la préparation, un [candidat et son dossier de revue](REVUE_LANCEUR_CONFINEMENT_SYNTHETIQUE.md) ont été préparés. Les protections et les empreintes des onze fichiers sont vérifiées dans le processus isolé avant la branche d'import ; le candidat traite aussi les routes et adresses IPv6. **Le candidat n'a pas été revu indépendamment ni validé dans INJS et n'autorise pas les suites.**
+
+Ici seulement, son mode sans import a contrôlé séparément les copies `recu` et `proposition` : commandes et processus isolés `0`, sources recontrôlées hors `atime`, canaris inchangés et racines vides. Aucune suite de projet n'a été importée ou exécutée pendant cette préparation. Un vérificateur séparé a exercé **50 cas avec des variantes du lanceur et des données entièrement fictives**, dont une suite fictive de trois tests ; il ne prouve pas le fonctionnement des suites 29/39. Les refus et limites, notamment l'absence de revue indépendante, sont détaillés dans le dossier. Le contrôle IPv6 observé ici ne modifie pas le fait que la sonde antérieure rapportée dans INJS ne vérifiait pas IPv6.
 
 ## Procédure historique de la sonde seule — ne pas relancer
 

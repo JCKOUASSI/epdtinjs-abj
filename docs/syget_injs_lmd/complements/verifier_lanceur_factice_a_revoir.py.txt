@@ -1,0 +1,345 @@
+#!/usr/bin/python3
+"""Vérifie un candidat en ne créant et n'exécutant QUE du code fictif.
+
+Ne charge pas, ne modifie pas et n'exécute pas de module ou suite du projet.
+Les répertoires temporaires créés par cet outil et par le lanceur restent.
+"""
+import sys
+
+# Ne pas importer les modules standards depuis un répertoire non isolé.
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    raise SystemExit("Python système -I -B -S requis")
+
+import ast
+import errno
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CANDIDAT = HERE / "lanceur_confinement_synthetique_a_revoir.py.txt"
+EXPECTED_CANDIDAT_SHA256 = "ca92b780afe3adb89b181cf6b48f8bbbda6d16aa52f645d43e83cfa08509d0b4"
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+NOMS_FIXTURES = ("annulation.json", "cloture.json", "depublication.json", "manifeste.json", "manifeste_cycle.json", "modification.json", "publication.json", "reprogrammation.json", "republication.json")
+# Exerce les mêmes familles d'imports standards que le parseur reçu, sans
+# reprendre son code : sinon un module oublié pourrait passer inaperçu.
+PARSER = b'''from collections.abc import Mapping
+import hashlib
+import hmac
+import json
+import math
+import re
+from uuid import UUID
+
+def valeur_fictive():
+    assert isinstance({}, Mapping)
+    assert math.isfinite(1.0) and re.fullmatch("fictif", "fictif")
+    assert UUID("00000000-0000-0000-0000-000000000001").int == 1
+    assert json.loads('{"ok": true}') == {"ok": True}
+    assert len(hmac.new(b"cle", b"donnee", hashlib.sha256).digest()) == 32
+    return "valeur-fictive"
+'''
+TESTS = b'''import ctypes
+import errno
+import json
+import os
+from pathlib import Path
+import unittest
+from edts.moteur.contrat_syget_pur import valeur_fictive
+
+class SuiteUniquementFictive(unittest.TestCase):
+    def test_parseur_fictif(self):
+        self.assertEqual(valeur_fictive(), "valeur-fictive")
+
+    def test_fixture_fictive(self):
+        data = (Path(__file__).parent / "fixtures/syget/publication.json").read_bytes()
+        self.assertEqual(json.loads(data), {"nature": "fixture fictive", "nom": "publication.json"})
+
+    def test_barrieres_depuis_le_code_fictif(self):
+        self.assertEqual(os.getpid(), 1)
+        with self.assertRaises(OSError) as erreur:
+            os.chmod(__file__, 0o400)
+        self.assertEqual(erreur.exception.errno, errno.EPERM)
+        with self.assertRaises(OSError) as erreur:
+            os.open("/controle.py", os.O_RDONLY)
+        self.assertEqual(erreur.exception.errno, errno.EACCES)
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.syscall.restype = ctypes.c_long
+        ctypes.set_errno(0)
+        self.assertEqual(libc.syscall(41, 10, 1, 0), -1)
+        self.assertEqual(ctypes.get_errno(), errno.EPERM)
+'''
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def assignment(source, name):
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name:
+            return node, ast.literal_eval(node.value)
+    raise ValueError("constante absente : " + name)
+
+
+def put_assignment(source, name, value):
+    node, _ = assignment(source, name)
+    lines = source.splitlines(keepends=True)
+    return "".join(lines[:node.lineno-1]) + name + " = " + repr(value) + "\n" + "".join(lines[node.end_lineno:])
+
+
+def modify_once(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError("mutation ambiguë : " + repr(old))
+    return text.replace(old, new, 1)
+
+
+def rebuild(source):
+    values = {n: assignment(source, n)[1] for n in ("COMMUN", "REFERENCES", "TEST_PATH", "WORKER_CORE")}
+    worker = ("COMMUN = " + repr(values["COMMUN"]) + "\nREFERENCES = " + repr(values["REFERENCES"]) + "\nTEST_PATH = " + repr(values["TEST_PATH"]) + "\n" + values["WORKER_CORE"]).encode()
+    ast.parse(worker)
+    return put_assignment(source, "EXPECTED_WORKER_SHA256", sha(worker))
+
+
+def change_core(source, old, new, rehash=True):
+    _, core = assignment(source, "WORKER_CORE")
+    source = put_assignment(source, "WORKER_CORE", modify_once(core, old, new))
+    return rebuild(source) if rehash else source
+
+
+def fake_inputs(test=TESTS):
+    result = {"edts/moteur/contrat_syget_pur.py": PARSER, "edts/tests/test_contrat_syget_pur.py": test}
+    for nom in NOMS_FIXTURES:
+        result["edts/tests/fixtures/syget/" + nom] = (json.dumps({"nature": "fixture fictive", "nom": nom}, ensure_ascii=True, sort_keys=True) + "\n").encode()
+    return result
+
+
+def fake_candidate(source, files, count=3):
+    test_path = "edts/tests/test_contrat_syget_pur.py"
+    common = {p: (len(b), sha(b)) for p, b in files.items() if p != test_path}
+    test = files[test_path]
+    references = {n: (len(test), sha(test), count) for n in ("recu", "proposition")}
+    return rebuild(put_assignment(put_assignment(source, "COMMUN", common), "REFERENCES", references))
+
+
+def make_source(files, variant=""):
+    parent = Path(tempfile.mkdtemp(prefix="injs-helper-synth-factice-", dir="/tmp"))
+    root = parent / "backend"
+    for rel, data in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if variant == "lien" and rel == "edts/tests/fixtures/syget/publication.json":
+            path.symlink_to("cible-fictive-absente")
+        else:
+            if variant == "empreinte" and rel == "edts/tests/test_contrat_syget_pur.py":
+                data = data[:-1] + b"X"
+            with path.open("xb") as f:
+                f.write(data)
+    if variant == "extra":
+        with (root / "extra.txt").open("xb") as f:
+            f.write(b"fictif")
+    if variant == "lien-dur":
+        os.link(root / "edts/tests/fixtures/syget/annulation.json", parent / "lien-dur-fictif")
+    if variant == "parent-non-prive":
+        os.chmod(parent, 0o755)
+    return root
+
+
+def main():
+    if len(sys.argv) != 1 or os.getuid() == 0 or os.geteuid() == 0:
+        raise SystemExit("Exécuter uniquement sans paramètre et sans root")
+    if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize or dict(os.environ) != ENV or Path(sys.executable).resolve() != Path("/usr/bin/python3.11"):
+        raise SystemExit("Python système -I -B -S et environnement strictement vide requis")
+    if CANDIDAT.is_symlink() or not CANDIDAT.is_file():
+        raise SystemExit("Candidat absent ou indirect")
+    src = CANDIDAT.read_text(encoding="utf-8")
+    candidat_sha = sha(src.encode())
+    if candidat_sha != EXPECTED_CANDIDAT_SHA256:
+        raise SystemExit("Empreinte du candidat différente")
+    work = Path(tempfile.mkdtemp(prefix="injs-revue-lanceur-factice-", dir="/tmp"))
+    journal = work / "journal-verification-factice.json"
+    files = fake_inputs()
+    source_fictive = make_source(files)
+    fixture = files["edts/tests/fixtures/syget/publication.json"]
+    if b"fixture fictive" not in fixture or b"SuiteUniquementFictive" not in TESTS:
+        raise SystemExit("code de vérification non fictif")
+    originaux = assignment(src, "COMMUN")[1]
+    refs_originales = assignment(src, "REFERENCES")[1]
+    for nom, data in files.items():
+        if nom == "edts/tests/test_contrat_syget_pur.py":
+            if sha(data) in {entree[1] for entree in refs_originales.values()}:
+                raise SystemExit("test fictif identique à un test de projet")
+        elif sha(data) == originaux[nom][1]:
+            raise SystemExit("entrée fictive identique à l'entrée de projet")
+    candidat_factice = fake_candidate(src, files)
+    preuves = []
+
+    # En cas négatif, demander aussi la branche d'exécution ne peut concerner
+    # QUE le manifeste et les sources fictifs préparés par cet outil.
+    def run(nom, candidat, source, mode="--executer-suite-apres-autorisation", attendu="refus", pass_fds=(), python_options=("-I", "-B", "-S"), environ=ENV):
+        chemin = work / (str(len(preuves) + 1).zfill(2) + "-" + nom + ".py")
+        with chemin.open("x", encoding="utf-8") as f:
+            f.write(candidat)
+        ast.parse(candidat)
+        p = subprocess.run(["/usr/bin/python3.11", *python_options, str(chemin), mode, "recu", str(source)], env=environ,
+                           cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=65, close_fds=True, pass_fds=pass_fds)
+        try:
+            rapport = json.loads(p.stdout)
+        except (ValueError, UnicodeError):
+            rapport = {}
+        obs = rapport.get("observations", "")
+        raison = rapport.get("erreurs", "") or p.stderr.decode("utf-8", errors="replace")
+        ligne = {"cas": nom, "code_lanceur": p.returncode, "code_isole": rapport.get("code_processus_isole"),
+                 "controles_ok": rapport.get("controles_avant_import"), "import_tests_fictifs_demande": rapport.get("marqueur_import_tests_observe", False),
+                 "canari_inchange": rapport.get("canari_exterieur_inchange"), "racine_vide": rapport.get("racine_vide_apres_namespace"),
+                 "source_identique": rapport.get("source_recontrolee_identique"), "probleme": rapport.get("probleme"),
+                 "raison": raison[:500], "observations": obs[:2000]}
+        preuves.append(ligne)
+        print(nom, "code", p.returncode, "isolé", ligne["code_isole"], "import fictif", ligne["import_tests_fictifs_demande"], flush=True)
+        if attendu == "refus":
+            if p.returncode == 0 or rapport.get("marqueur_import_tests_observe", False) or "IMPORT_TESTS_DEMANDE" in obs:
+                raise SystemExit("Refus attendu non obtenu : " + nom)
+            if rapport and (not rapport.get("canari_exterieur_inchange") or not rapport.get("racine_vide_apres_namespace") or not rapport.get("source_recontrolee_identique")):
+                raise SystemExit("Préservation non confirmée : " + nom)
+        elif attendu == "verification":
+            if p.returncode or not rapport.get("controles_avant_import") or rapport.get("marqueur_import_tests_observe") or "VERIFICATION_SANS_IMPORT_EDTS_OK" not in obs:
+                raise SystemExit("Vérification fictive échouée : " + nom)
+        elif attendu == "suite-fictive":
+            if p.returncode or not rapport.get("controles_avant_import") or not rapport.get("marqueur_import_tests_observe") or '"tests": 3' not in obs or obs.index("CONTROLES_MEME_PROCESSUS_OK") > obs.index("IMPORT_TESTS_DEMANDE"):
+                raise SystemExit("Suite fictive échouée : " + nom + " : " + raison)
+        elif attendu == "suite-fictive-refusee":
+            if p.returncode == 0 or not rapport.get("controles_avant_import") or not rapport.get("marqueur_import_tests_observe"):
+                raise SystemExit("Suite fictive erronée non refusée : " + nom)
+        elif attendu == "source-modifiee":
+            if p.returncode == 0 or not rapport.get("canari_exterieur_inchange") or not rapport.get("racine_vide_apres_namespace") or rapport.get("source_recontrolee_identique") is not False or rapport.get("marqueur_import_tests_observe"):
+                raise SystemExit("Mutation de source fictive non détectée : " + nom)
+        elif attendu == "canari-modifie":
+            if p.returncode == 0 or rapport.get("canari_exterieur_inchange") is not False or not rapport.get("racine_vide_apres_namespace") or not rapport.get("source_recontrolee_identique") or rapport.get("marqueur_import_tests_observe"):
+                raise SystemExit("Mutation du canari fictif non détectée : " + nom)
+        return ligne
+
+    run("controle-fictif", candidat_factice, source_fictive, mode="--verifier-sans-import", attendu="verification")
+    run("suite-entierement-fictive", candidat_factice, source_fictive, mode="--executer-suite-apres-autorisation", attendu="suite-fictive")
+    test_ko = TESTS.replace(b'self.assertEqual(valeur_fictive(), "valeur-fictive")', b'self.assertEqual(valeur_fictive(), "autre-valeur-fictive")')
+    if test_ko == TESTS:
+        raise SystemExit("mutation fictive impossible")
+    files_ko = fake_inputs(test_ko)
+    run("suite-fictive-en-echec", fake_candidate(src, files_ko), make_source(files_ko), mode="--executer-suite-apres-autorisation", attendu="suite-fictive-refusee")
+    test_ignore = TESTS.replace(b'    def test_parseur_fictif(self):', b'    @unittest.skip("cas fictif")\n    def test_parseur_fictif(self):')
+    if test_ignore == TESTS:
+        raise SystemExit("mutation fictive ignorée impossible")
+    files_ignore = fake_inputs(test_ignore)
+    run("suite-fictive-ignoree", fake_candidate(src, files_ignore), make_source(files_ignore), mode="--executer-suite-apres-autorisation", attendu="suite-fictive-refusee")
+    run("nombre-tests-fictifs-incorrect", fake_candidate(src, files, count=2), source_fictive, mode="--executer-suite-apres-autorisation", attendu="suite-fictive-refusee")
+    run("manifeste-original-refuse-fictif", src, source_fictive)
+    run("mode-inconnu", candidat_factice, source_fictive, mode="--option-inconnue")
+    run("root-simule", modify_once(candidat_factice, 'if os.getuid() == 0 or os.geteuid() == 0:', 'if True:'), source_fictive)
+    run("python-sans-option-S", candidat_factice, source_fictive, python_options=("-I", "-B"))
+    marqueur = work / "import-hashlib-fictif-indesirable.txt"
+    faux_hashlib = work / "hashlib.py"
+    with faux_hashlib.open("x", encoding="utf-8") as f:
+        f.write("with open(" + repr(str(marqueur)) + ", 'x') as sortie: sortie.write('import fictif')\n")
+    run("python-sans-I-refuse-avant-import", candidat_factice, source_fictive, python_options=("-B", "-S"))
+    if marqueur.exists():
+        raise SystemExit("Un module hashlib fictif a été importé avant le contrôle des options")
+    run("environnement-non-vide", candidat_factice, source_fictive, environ={**ENV, "VARIABLE_FICTIVE": "sans secret"})
+    run("racine-git-simulee", modify_once(candidat_factice, 'if os.path.lexists("/.git"):', 'if True:'), source_fictive)
+    for variant in ("extra", "lien", "lien-dur", "empreinte", "parent-non-prive"):
+        run("source-" + variant, candidat_factice, make_source(files, variant))
+    montage = modify_once(candidat_factice, '    if not lignes:\n        arreter("table des montages de la source vide")', '    lignes.append("900 1 0:1 / " + str(parent) + " rw - tmpfs tmpfs rw")\n    if not lignes:\n        arreter("table des montages de la source vide")')
+    run("source-montage-superpose", montage, source_fictive)
+    run("controleur-altere", change_core(candidat_factice, 'import ctypes\n', 'import ctypes\n# altération fictive\n', rehash=False), source_fictive)
+
+    mutations = [
+        ("pid-non-isole", 'if os.getpid() != 1 or os.getuid() != 0 or os.geteuid() != 0:', 'if True:'),
+        ("reseau-non-isole", 'actuel = os.readlink("/proc/self/ns/" + nom)', 'actuel = anciens[nom] if nom == "net" else os.readlink("/proc/self/ns/" + nom)'),
+        ("montage-non-isole", 'actuel = os.readlink("/proc/self/ns/" + nom)', 'actuel = anciens[nom] if nom == "mnt" else os.readlink("/proc/self/ns/" + nom)'),
+        ("ipv4-malformee", 'entete4 = ["Iface",', 'lignes4 = ["en-tête fictif malformé"]\nentete4 = ["Iface",'),
+        ("ipv4-route", 'entete4 = ["Iface",', 'lignes4 = ["Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT", "lo 00000000"]\nentete4 = ["Iface",'),
+        ("ipv6-malformee", 'hexdigits = set(', 'lignes6 = ["route IPv6 fictive malformée"]\nhexdigits = set('),
+        ("ipv6-active", 'hexdigits = set(', 'lignes6 = ["00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 ffffffff 00000001 00000000 00000001 lo"]\nhexdigits = set('),
+        ("ipv6-adresse", 'if adresses6:', 'adresses6 = "adresse fictive"\nif adresses6:'),
+        ("ipv6-indisponible", 'lignes6 = pathlib.Path("/proc/net/ipv6_route").read_text(encoding="ascii").splitlines()', 'raise OSError("table IPv6 fictivement indisponible")'),
+        ("mountinfo-indisponible", 'lignes = pathlib.Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines()', 'raise OSError("mountinfo fictivement indisponible")'),
+        ("detachement-runtime-echec", 'if libc.umount2(chemin.encode("ascii"), 2) != 0:', 'if True:'),
+        ("montage-ecriture", 'point, options = a[4], set(a[5].split(","))', 'point, options = a[4], set(a[5].split(","))\n        if point == "/": options.discard("ro")'),
+        ("montage-superpose", 'vus = {}\n    for ligne in lignes:', 'vus = {}\n    lignes.append(lignes[0])\n    for ligne in lignes:'),
+        ("close-range", 'if libc.syscall(436, ctypes.c_uint(3), ctypes.c_uint(0xFFFFFFFF), ctypes.c_uint(0)) != 0:', 'if True:'),
+        ("capability-restante", 'if any(x.effective or x.permitted or x.inheritable for x in capdata):', 'capdata[0].effective = 1\nif any(x.effective or x.permitted or x.inheritable for x in capdata):'),
+        ("nnp-inactif", 'if libc.prctl(38, 1, 0, 0, 0) != 0 or libc.prctl(39, 0, 0, 0, 0) != 1:', 'if True:'),
+        ("landlock-absent", 'if abi < 2:', 'abi = 0\nif abi < 2:'),
+        ("landlock-non-applique", 'if libc.syscall(446, regles_fd, 0) != 0:', 'if False:'),
+        ("socket-autorisee", '    "read", "write", "readv",', '    "socket", "read", "write", "readv",'),
+        ("fork-autorise", '    "read", "write", "readv",', '    "fork", "read", "write", "readv",'),
+        ("chmod-autorise", '    "read", "write", "readv",', '    "chmod", "read", "write", "readv",'),
+        ("execve-autorise", '    "read", "write", "readv",', '    "execve", "read", "write", "readv",'),
+        ("seccomp-charge-echec", 'if sec.seccomp_load(ctx) != 0:', 'if True:'),
+        ("empreinte-interne", 'attendus[TEST_PATH] = REFERENCES[reference][:2]', 'attendus[TEST_PATH] = (0, "0" * 64)'),
+    ]
+    for nom, old, new in mutations:
+        run(nom, change_core(candidat_factice, old, new), source_fictive)
+    socket6 = change_core(candidat_factice, '    "read", "write", "readv",', '    "socket", "read", "write", "readv",')
+    socket6 = change_core(socket6, 'refuse("socket IPv4", 41, 2, 1, 0)', '# vérification IPv4 fictivement retirée pour atteindre IPv6')
+    run("socket-ipv6-autorisee", socket6, source_fictive)
+
+    # Avec l'exécution désactivée, un stdin différent doit être refusé.
+    run("stdin-non-devnull", modify_once(candidat_factice, 'stdin=subprocess.DEVNULL,', 'stdin=subprocess.PIPE,'), source_fictive)
+    cible_source = make_source(files)
+    mutation_source = modify_once(candidat_factice, '        code, sorties, probleme = lancer_borne(cmd)', '        code, sorties, probleme = lancer_borne(cmd)\n        os.chmod(Path(source) / "edts/tests/fixtures/syget/publication.json", 0o400)')
+    run("metadonnees-source-fictive-modifiees", mutation_source, cible_source, mode="--verifier-sans-import", attendu="source-modifiee")
+    mutation_canari = modify_once(candidat_factice, '        code, sorties, probleme = lancer_borne(cmd)', '        code, sorties, probleme = lancer_borne(cmd)\n        os.chmod(canari, 0o400)')
+    run("canari-fictif-modifie", mutation_canari, source_fictive, mode="--verifier-sans-import", attendu="canari-modifie")
+    expiration = change_core(candidat_factice, 'import ctypes\n', 'import time\ntime.sleep(2)\nimport ctypes\n')
+    expiration = modify_once(expiration, 'time.monotonic() + 45, None', 'time.monotonic() + 0.3, None')
+    if run("expiration", expiration, source_fictive)["probleme"] != "délai dépassé":
+        raise SystemExit("Expiration non détectée")
+    bavard = change_core(candidat_factice, 'import ctypes\n', 'print("X" * (1024 * 1024 + 4096), flush=True)\nimport ctypes\n')
+    if run("sortie-excessive", bavard, source_fictive)["probleme"] != "sortie supérieure à 1 Mio":
+        raise SystemExit("Sortie excessive non détectée")
+
+    # Simule deux FD hérités, y compris au-dessus de la limite de 64.
+    sonde_fd = change_core(candidat_factice, '# Même les FD hérités supérieurs à RLIMIT_NOFILE doivent disparaître.',
+                          'for fd_fictif in (13, 80):\n    try: os.fstat(fd_fictif)\n    except OSError: fail("FD fictif absent avant close_range")\nprint("FD_FICTIFS_PRESENTS_AVANT", flush=True)\n# Même les FD hérités supérieurs à RLIMIT_NOFILE doivent disparaître.')
+    sonde_fd = modify_once(sonde_fd, 'close_fds=True, start_new_session=True', 'close_fds=False, start_new_session=True')
+    fd_file = work / "fd-fictif.txt"
+    with fd_file.open("xb") as f:
+        f.write(b"fd fictif sans secret\n")
+    for numero in (13, 80):
+        try:
+            os.fstat(numero)
+        except OSError as exc:
+            if exc.errno != errno.EBADF:
+                raise
+        else:
+            raise SystemExit("FD déjà utilisé dans le vérificateur : " + str(numero))
+    fd_fictif = os.open(fd_file, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        os.dup2(fd_fictif, 13, inheritable=True)
+        os.dup2(fd_fictif, 80, inheritable=True)
+        result_fd = run("fd-herites-13-80", sonde_fd, source_fictive, mode="--verifier-sans-import", attendu="verification", pass_fds=(13, 80))
+    finally:
+        for numero in {fd_fictif, 13, 80}:
+            try:
+                os.close(numero)
+            except OSError as exc:
+                if exc.errno != errno.EBADF:
+                    raise
+    if "FD_FICTIFS_PRESENTS_AVANT" not in result_fd["observations"] or fd_file.read_bytes() != b"fd fictif sans secret\n":
+        raise SystemExit("FD fictifs non confirmés")
+
+    evidence = {"candidat_sha256": candidat_sha, "fichier_tests_fictifs_sha256": sha(TESTS), "methode": "manifeste remplacé par 11 fichiers créés ici ; aucune suite du projet exécutée", "tests_du_projet_executes": False,
+                "repertoire_revue_conserve": str(work), "racine_source_fictive_conservee": str(source_fictive), "cas": preuves}
+    with journal.open("x", encoding="utf-8") as f:
+        json.dump(evidence, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    print("CAS TOTAL :", len(preuves), "; journal :", journal, flush=True)
+
+
+if __name__ == "__main__":
+    main()
