@@ -160,6 +160,50 @@ def test_vecteurs_sont_les_octets_et_signatures_emis_par_syget(session_synthetiq
 
 
 @pytest.mark.django_db
+def test_corps_outbox_900_attendus_depasse_limite_injs_rapportee(session_synthetique, settings):
+    """Caractérisation hors réseau ; la limite rapportée n'est pas un contrat convenu."""
+    settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
+    seance, _registre = session_synthetique
+    indices = range(2, 900)  # les deux premiers étudiants fictifs existent déjà
+    Auditeur.objects.bulk_create(
+        [
+            Auditeur(
+                pk=900001 + i,
+                matricule=f"SYNTH-ETU-{i + 1}",
+                nom="FICTIF",
+                prenom=("Alpha", "Bêta")[i % 2],
+            )
+            for i in indices
+        ]
+    )
+    AuditeurProfilLMD.objects.bulk_create(
+        [AuditeurProfilLMD(auditeur_id=900001 + i, injs_participant_id=str(850001 + i)) for i in indices]
+    )
+    GroupeAuditeur.objects.bulk_create(
+        [GroupeAuditeur(groupe_id=900001 + i % 2, auditeur_id=900001 + i) for i in indices]
+    )
+    publier_seance(seance)
+    transmissions = []
+
+    def capturer(_url, body, headers):
+        transmissions.append((body, headers))
+        return 202, ""  # transport factice : aucun récepteur INJS n'est contacté
+
+    bilan = livrer_evenements_outbox_vers_presences_qr(
+        webhook_url="https://example.invalid/webhook", transport=capturer
+    )
+    assert bilan == {"processed": 1, "delivered": 1, "failed": 0, "skipped_no_url": 0}
+    body, headers = transmissions[0]
+    charge = json.loads(body)
+    assert charge["event_type"] == "SEANCE_PUBLIEE"
+    assert charge["est_mutualisee"] and len(charge["groupes"]) == 2
+    assert charge["attendus"]["effectif"] == len(charge["attendus"]["liste"]) == 900
+    assert len({a["syget_auditeur_id"] for a in charge["attendus"]["liste"]}) == 900
+    assert len(body) == 267169 > 256 * 1024
+    assert headers["X-SYGET-Signature"] == "sha256=" + hmac.new(SECRET_TEST.encode(), body, hashlib.sha256).hexdigest()
+
+
+@pytest.mark.django_db
 def test_vecteurs_depublication_annulation_et_reprogrammation_emis_par_syget(session_synthetique, settings):
     """Les variantes de cycle et leurs signatures viennent de l'Outbox réelle, sans réseau."""
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST

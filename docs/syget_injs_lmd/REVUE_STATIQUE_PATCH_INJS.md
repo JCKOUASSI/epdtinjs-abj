@@ -1,12 +1,14 @@
 # Revue statique du diff INJS transmis par la conversation
 
+> Cette revue concerne le patch antérieur reconstitué au SHA `f42d2609…`. L'utilisateur rapporte des corrections et **24 tests purs réussis** dans un nouveau patch `aa4b4376…`, mais celui-ci n'est pas disponible pour revue ici. Les constats ci-dessous décrivent donc l'ancien code ; leur résolution dans le nouveau reste **rapportée, non vérifiée**.
+
 ## Périmètre et provenance
 
 L'utilisateur a collé un diff puis joint `syget-offline-complet copie.patch.txt`, présenté comme le patch complet INJS depuis le HEAD rapporté `93e439ecc1611bdd9a1351b992b5794ffc67bdd7`. Il comprend 12 sections : le parseur pur, ses tests, le test Présences modifié et neuf fixtures fictives. La clé affichée dans les manifestes est une valeur publique de test, non un secret opérationnel ; `example.invalid` est également fictif.
 
 La pièce jointe est une **transcription Markdown**, pas le fichier brut d'origine. Après extraction et correction ciblée de deux différences, une **reconstitution distincte** correspond au SHA-256 rapporté du patch complet, `f42d260906deba658ecdff253efcea347cab2abff1593f1a57a3cc02efa76dd7`. Cela vérifie la correspondance de cette reconstitution à l'empreinte communiquée, pas l'état réel de l'arbre INJS testé. Le patch antérieur `syget-offline-review.patch` n'a pas été fourni et son empreinte reste non vérifiée ici.
 
-Cette revue porte sur le texte collé, non sur l'arbre effectivement testé dans l'autre espace. Aucun patch n'a été appliqué au dépôt et aucun code ni test INJS du patch n'a été exécuté ici. De petits contrôles indépendants de la bibliothèque standard Python ont confirmé le comportement de `json.loads` et de `UUID` mentionné ci-dessous. Les **21 tests purs et 106 tests Django** restent des résultats rapportés, pas des résultats reproduits. Pas de récepteur, d'activation QR ou d'E2E établi.
+Cette revue porte sur le texte collé, non sur l'arbre effectivement testé dans l'autre espace. Aucun patch n'a été appliqué au dépôt et aucun code ni test INJS du patch n'a été exécuté ici. De petits contrôles indépendants de la bibliothèque standard Python ont confirmé le comportement de `json.loads` et de `UUID` mentionné ci-dessous. Les **106 tests Django**, puis les passages de **21 et 24 tests purs**, restent des résultats rapportés, pas des résultats reproduits ; cette revue ne couvre pas le nouveau patch. Pas de récepteur, d'activation QR ou d'E2E établi.
 
 ### Vérification de la pièce jointe et de la reconstitution
 
@@ -17,7 +19,7 @@ Cette revue porte sur le texte collé, non sur l'arbre effectivement testé dans
 
 Dans cet espace Arena, la pièce jointe reçue et la reconstitution sont conservées sous `artifacts/interop_injs/` comme copies **non versionnées**, sans application ni exécution ; elles ne sont pas incluses dans le dépôt Git publié. La concordance avec un SHA communiqué permet de comparer le contenu, mais ne prouve ni l'origine de l'empreinte ni l'état de l'environnement INJS.
 
-## Points à corriger avant d'envisager un branchement
+## Constats sur l'ancien patch à vérifier dans le nouveau
 
 ### 1. JSON : un exposant extrême devient une valeur non finie
 
@@ -43,6 +45,8 @@ Le bloc de décodage ne traduit que `UnicodeDecodeError` et `json.JSONDecodeErro
 
 Fixer des limites de taille et de complexité adaptées au contrat et s'assurer que les erreurs de décodage prévues deviennent un refus maîtrisé au bon niveau. Tester ces limites avec des données et signatures fictives. Ne pas interpréter les champs facultatifs comme des autorisations.
 
+**Attention au seuil maintenant rapporté :** le nouveau parseur refuserait les corps de plus de 256 Kio. Le test SYGET local `test_corps_outbox_900_attendus_depasse_limite_injs_rapportee` crée deux groupes et 900 étudiants fictifs dans la base de test ; la véritable Outbox produit **267 169 octets**, au-delà de **262 144 octets**. La réponse `202` est injectée par un faux transport, pas obtenue d'INJS. Ce scénario ne démontre pas les tailles réelles en exploitation ; il montre que ce seuil ne doit pas être considéré comme compatible sans accord et stratégie pour les charges légitimes plus grandes. Ne pas relever ou contourner aveuglément les garde-fous : convenir des limites et du protocole avant activation.
+
 ## Limites des tests visibles
 
 - `_ReprogrammationOrigineMemoireDeTest` marque une origine résolue à la seule réception d'un événement de type `SEANCE_ANNULEE`. Le test envoie directement une annulation v4 sans démontrer l'application ordonnée de v1 à v3 ; il illustre une attente, pas la résolution métier ni une inbox durable. Pour une future intégration, valider le statut, la structure et l'UUID d'origine, et définir quand une annulation est effectivement appliquée, y compris les règles de bootstrap.
@@ -53,4 +57,4 @@ Fixer des limites de taille et de complexité adaptées au contrat et s'assurer 
 
 Le parseur visible vérifie le HMAC des octets bruts avec `hmac.compare_digest` avant de parser, rejette les clés JSON dupliquées et recoupe les en-têtes avec le corps signé. Il refuse les versions booléennes et ne fabrique pas de champs métier facultatifs. Cela ne prouve pas l'identité des participants, l'autorisation QR ou la sécurité d'un futur adaptateur HTTP, notamment pour les en-têtes dupliqués déjà fusionnés en amont.
 
-Conserver les deux patchs existants intacts, obtenir les fichiers originaux si leur provenance octet pour octet doit être vérifiée, puis faire corriger et tester séparément les points ci-dessus sur données fictives dans un environnement réellement isolé. Fournir un **nouvel artefact distinct**, sans secret ni donnée personnelle. Ne pas activer de récepteur ou de flux réel et ne pas contourner les gardes QR.
+Conserver les deux patchs antérieurs intacts. Obtenir le **nouveau patch expurgé distinct** afin de vérifier son empreinte et de revoir les corrections rapportées ; convenir des limites de taille avec les deux systèmes. Les essais complémentaires devront rester sur données fictives dans un environnement réellement isolé. Ne pas activer de récepteur ou de flux réel et ne pas contourner les gardes QR.
