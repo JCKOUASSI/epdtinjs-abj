@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.decorators import method_decorator
 from django.views import View
 
 from apps.formations.models import Formation, FormationModule, FormationPeriode, Formateur
@@ -27,6 +29,7 @@ from apps.injs_lmd.models import (
     MaquetteLMDRef,
     MentionRef,
     NiveauRef,
+    NotificationPointageEnQuarantaine,
     ParcoursRef,
     PeriodeProfilLMD,
     SalleProfilINJS,
@@ -40,11 +43,13 @@ from apps.injs_lmd.models import (
 from apps.injs_lmd.services.importer import importer_referentiel_officiel_injs
 from apps.injs_lmd.services.sync_presences import (
     InteropConfigurationError,
+    InteropTransactionLivraisonError,
     LectureInteropConflit,
     SeanceVerrouilleeError,
     depublier_seance,
     diagnostiquer_livraison_presences_qr,
     livrer_evenements_outbox_vers_presences_qr,
+    premiere_barriere_quarantaine_outbox,
     publier_planning_groupe,
     publier_seance,
 )
@@ -329,9 +334,14 @@ class SyncPresencesDashboardView(RoleProtectedMixin, View):
     template_name = "injs_lmd/sync_dashboard.html"
 
     def get(self, request):
-        registres = SeancePublicationRegistry.objects.select_related(
-            "formation", "groupe_principal", "module", "seance"
-        ).order_by("-updated_at")[:100]
+        # Cette annotation est réservée à l'affichage ; les gardes relisent la
+        # notification en base et ne font pas confiance à une valeur périmée.
+        signal_quarantaine = NotificationPointageEnQuarantaine.objects.filter(registre_id=OuterRef("pk"))
+        registres = (
+            SeancePublicationRegistry.objects.select_related("formation", "groupe_principal", "module", "seance")
+            .annotate(notification_quarantaine_presente=Exists(signal_quarantaine))
+            .order_by("-updated_at")[:100]
+        )
         evenements = SyncOutboxEvent.objects.select_related("registre").order_by("-id")[:80]
         return render(
             request,
@@ -340,16 +350,22 @@ class SyncPresencesDashboardView(RoleProtectedMixin, View):
                 "registres": registres,
                 "evenements": evenements,
                 "etat_livraison": diagnostiquer_livraison_presences_qr(),
+                "barriere_quarantaine_outbox": premiere_barriere_quarantaine_outbox(),
                 "nb_publiees": SeancePublicationRegistry.objects.filter(statut__in=["PUBLIEE", "MODIFIEE"]).count(),
                 "nb_verrouillees": SeancePublicationRegistry.objects.filter(
                     Q(etat_pointage__in=["OUVERTE_EN_COURS", "DEJA_POINTEE", "CLOTUREE"])
                     | Q(statut="CLOTUREE")
                     | Q(nb_pointages_signales__gt=0)
                     | Q(quarantaine_pointage_at__isnull=False)
-                ).count(),
+                    | Q(notifications_pointage_quarantaine__isnull=False)
+                )
+                .distinct()
+                .count(),
                 "nb_quarantaines": SeancePublicationRegistry.objects.filter(
-                    quarantaine_pointage_at__isnull=False
-                ).count(),
+                    Q(quarantaine_pointage_at__isnull=False) | Q(notifications_pointage_quarantaine__isnull=False)
+                )
+                .distinct()
+                .count(),
                 "nb_annulees": SeancePublicationRegistry.objects.filter(statut="ANNULEE").count(),
                 "nb_pending": SyncOutboxEvent.objects.filter(statut_livraison="PENDING").count(),
                 "nb_failed": SyncOutboxEvent.objects.filter(statut_livraison="FAILED").count(),
@@ -409,16 +425,25 @@ class DepublierSeanceUIView(RoleProtectedMixin, View):
         return redirect("injs_lmd:sync_dashboard")
 
 
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
 class RelancerOutboxUIView(RoleProtectedMixin, View):
     permission_required = "seances.change_seance"
 
     def post(self, request):
         try:
             stats = livrer_evenements_outbox_vers_presences_qr()
-        except InteropConfigurationError as exc:
+        except (InteropConfigurationError, InteropTransactionLivraisonError) as exc:
             messages.error(request, f"Livraison push impossible : {exc}")
             return redirect("injs_lmd:sync_dashboard")
-        if diagnostiquer_livraison_presences_qr()["mode"] == "pull":
+        if stats.get("suspendue_par_quarantaine"):
+            messages.warning(
+                request,
+                "Outbox suspendue à l'événement "
+                f"#{stats['barriere_quarantaine']['evenement_id']} : {stats['delivered']} livré(s), "
+                f"{stats['failed']} en échec avant suspension. Examinez la quarantaine ; "
+                "des échanges déjà autorisés peuvent être en vol.",
+            )
+        elif diagnostiquer_livraison_presences_qr()["mode"] == "pull":
             messages.info(
                 request,
                 f"Flux pull disponible : {stats['skipped_no_url']} événement(s) en attente ; "

@@ -294,6 +294,7 @@ class Test19ScenariosSynchronisationPresencesQR:
         assert evt_reprog.event_type == "SEANCE_REPROGRAMMEE"
         assert evt_reprog.payload["annulation"]["seance_origine_uuid"] == str(orig_uuid)
 
+    @pytest.mark.django_db(transaction=True, serialized_rollback=True)
     def test_s10_s11_s12_idempotence_panne_presences_qr_et_reprise_auto(self, env_sync, settings):
         settings.PRESENCES_QR_WEBHOOK_SECRET = "secret-de-test-dedie-au-webhook"
         s = env_sync["seance"]

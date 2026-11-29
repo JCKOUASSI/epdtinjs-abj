@@ -128,16 +128,18 @@ paths:
         photographie à réception. Une clôture déjà enregistrée ne crée pas d'autre version.
 
         Tout signal valide sur un registre déclaré jamais publié (même AUCUN/0), sur
-        un brouillon marqué déjà publié, déjà en quarantaine, ou présentant certaines
-        incohérences d'état ou de photographie,
+        un brouillon marqué déjà publié, déjà en quarantaine (y compris une notification
+        sans date associée), ou présentant certaines incohérences d'état ou de photographie,
         reçoit 409 et déclenche une protection conservatoire. Le couple état/compteur
         normalisé est conservé, sans appliquer la transition ni réécrire les traces
-        existantes. Les couples identiques sont dédupliqués faute d'identifiant distant.
+        existantes ou inventer une date manquante. Les couples identiques sont dédupliqués
+        faute d'identifiant distant.
         La réponse mise_en_quarantaine=true et resume_enregistre=true indique ce chemin,
         pas une clôture appliquée ni un pointage avéré ; un autre conflit 409 peut ne pas
         avoir ces propriétés. La protection ne devient durable qu'au commit de la
-        transaction englobante. Elle n'arrête pas les événements Outbox préexistants et
-        ne prévoit aucune levée automatique. Une identité déjà supprimée retourne 404.
+        transaction englobante. Une barrière Outbox locale limite les nouvelles
+        livraisons, sans révoquer celles déjà en vol ; aucune levée automatique n'est
+        prévue. Une identité déjà supprimée retourne 404.
 
         Les corrections, réouvertures, reprise, politique des notifications tardives et
         réactions distantes au 409 restent à convenir. Les courses avec les appartenances
@@ -315,19 +317,107 @@ paths:
   /api/interop/evenements/:
     get:
       tags: [interop-injs-presences-qr]
-      summary: Flux incrémental Outbox (SEANCE_PUBLIEE, SEANCE_MODIFIEE, SEANCE_DEPUBLIEE, SEANCE_ANNULEE, SEANCE_REPROGRAMMEE, SEANCE_CLOTUREE)
+      summary: Flux local Outbox ordonné par identifiant
       description: |
-        L'ordre de la liste locale ne garantit pas l'ordre d'application distante.
-        Le statut d'acquittement pull est global et partagé avec le push.
+        Au plus 300 événements. Une date de quarantaine ou une notification sans
+        date associée à un événement crée une barrière au plus petit ID concerné ;
+        seul le préfixe antérieur est renvoyé, avec barriere_quarantaine. Si ce
+        préfixe est épuisé, à la barrière ou au-delà, 409 sans événements ; un
+        changement de barrière en cours de construction est aussi refusé. Les
+        événements déjà livrés ou acquittés comptent pour cette barrière.
+
+        Ce comportement ne révoque pas une réponse déjà autorisée. L'ID n'est pas
+        un ordre de commit : un événement commis tardivement peut être manqué par
+        un curseur apres. Aucun protocole fiable de reprise ni contrat distant n'est
+        validé. Le statut d'acquittement est global et partagé avec le push.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: apres
+          in: query
+          description: Après suppression des espaces périphériques, identifiant décimal ASCII de 0 à 9223372036854775807 (au plus 19 chiffres). Une valeur vide revient à l'absence du paramètre.
+          required: false
+          schema: {type: string}
+        - name: non_consommes
+          in: query
+          description: Les valeurs 1, true ou oui filtrent les événements déjà acquittés ; les autres valeurs ne filtrent pas.
+          required: false
+          schema: {type: string}
+      responses:
+        "200":
+          description: Liste locale, éventuellement limitée par une barrière annoncée.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropListeEvenements"
+        "400": {description: Curseur invalide.}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "409":
+          description: Barrière atteinte ou changée pendant la lecture ; aucun événement dans cette réponse.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropBarriereConflit"
+  /api/interop/evenements/{event_id}/acquitter/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Acquittement pull local d'un événement
+      description: |
+        Acquittement interdit à partir du premier événement en quarantaine, même
+        pour un autre registre. Les acquittements antérieurs ou déjà autorisés sur
+        d'autres registres ne sont pas rétractés. Le statut est partagé avec le push.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200": {description: Acquittement local enregistré.}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Événement introuvable.}
+        "409":
+          description: Barrière de quarantaine atteinte ; aucun acquittement de cet appel.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropBarriereConflit"
+  /api/interop/outbox/livrer/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Relancer la livraison push locale
+      description: |
+        Une quarantaine peut arrêter le lot au premier événement concerné ; les
+        compteurs du 409 incluent les tentatives déjà effectuées avant l'arrêt.
+        Les envois admis avant la quarantaine peuvent encore être en vol. Aucun
+        protocole de reprise, d'ordre strict ou de traitement distant n'est validé.
+        Une invocation dans une transaction englobante avec URL push est refusée
+        avant transport ; les vues de relance évitent ATOMIC_REQUESTS.
       security:
         - interopBearer: []
         - interopHeader: []
         - sessionAuth: []
       responses:
         "200":
-          description: Liste des événements selon les filtres locaux.
+          description: Bilan local de relance, qui ne prouve pas le traitement distant.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InteropBilanLivraison"}
         "401": {description: Authentification requise.}
         "403": {description: Permission insuffisante.}
+        "409":
+          description: Barrière de quarantaine avec bilan éventuellement partiel, ou transaction englobante interdite avant transport.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InteropLivraisonConflit"}
+        "503": {description: Configuration push invalide.}
   /api/formations/:
     get:
       tags: [formations]
@@ -581,6 +671,60 @@ components:
           type: boolean
           enum: [true]
           description: Le couple état/compteur normalisé est conservé ou déjà présent, sous réserve du commit.
+    InteropBarriereQuarantaine:
+      type: object
+      required: [evenement_id, seance_uuid]
+      properties:
+        evenement_id: {type: integer, minimum: 1}
+        seance_uuid: {type: string, format: uuid}
+    InteropBarriereConflit:
+      type: object
+      required: [detail, suspendue_par_quarantaine, barriere_quarantaine]
+      properties:
+        detail: {type: string}
+        suspendue_par_quarantaine: {type: boolean, enum: [true]}
+        barriere_quarantaine: {$ref: "#/components/schemas/InteropBarriereQuarantaine"}
+    InteropListeEvenements:
+      type: object
+      required: [count, evenements]
+      properties:
+        count: {type: integer, minimum: 0, maximum: 300}
+        barriere_quarantaine: {$ref: "#/components/schemas/InteropBarriereQuarantaine"}
+        evenements:
+          type: array
+          items:
+            type: object
+            required: [id, event_uuid, idempotency_key, event_type, seance_uuid, seance_version, statut_livraison, consomme_par_pull, created_at, payload]
+            properties:
+              id: {type: integer}
+              event_uuid: {type: string, format: uuid}
+              idempotency_key: {type: string}
+              event_type: {type: string}
+              seance_uuid: {type: string, format: uuid}
+              seance_version: {type: integer}
+              statut_livraison: {type: string}
+              consomme_par_pull: {type: boolean}
+              created_at: {type: string, format: date-time}
+              payload: {}
+    InteropBilanLivraison:
+      type: object
+      required: [processed, delivered, failed, skipped_no_url]
+      properties:
+        processed: {type: integer, minimum: 0}
+        delivered: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        skipped_no_url: {type: integer, minimum: 0}
+    InteropLivraisonConflit:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        processed: {type: integer, minimum: 0}
+        delivered: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        skipped_no_url: {type: integer, minimum: 0}
+        suspendue_par_quarantaine: {type: boolean, enum: [true]}
+        barriere_quarantaine: {$ref: "#/components/schemas/InteropBarriereQuarantaine"}
     InteropOperationConflit:
       type: object
       required: [detail]

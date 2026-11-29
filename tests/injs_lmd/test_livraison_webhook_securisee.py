@@ -90,7 +90,7 @@ def recepteur_local():
         thread.join(timeout=5)
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_corps_reellement_transmis_signature_alteration_et_reprise(evenement, recepteur_local, settings):
     serveur, url_locale = recepteur_local
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
@@ -124,7 +124,7 @@ def test_corps_reellement_transmis_signature_alteration_et_reprise(evenement, re
     assert cle == evenement.idempotency_key
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_transport_defaut_recoit_exactement_les_octets_signes(evenement, settings, monkeypatch):
     settings.PRESENCES_QR_WEBHOOK_URL = URL_TEST
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
@@ -162,7 +162,7 @@ def test_transport_defaut_recoit_exactement_les_octets_signes(evenement, setting
     assert request.get_header("X-idempotency-key") == evenement.idempotency_key
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_redirection_non_suivie_ne_compte_pas_comme_livraison(evenement, recepteur_local, settings):
     serveur, url_locale = recepteur_local
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
@@ -271,7 +271,7 @@ def test_pull_dans_interface_ne_pretend_pas_que_consommateur_actif(evenement, se
     assert evenement.statut_livraison == "PENDING"
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_texte_exception_ne_divulgue_ni_secret_ni_corps(evenement, settings):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
 
@@ -334,7 +334,7 @@ def test_configuration_connector_et_valeurs_vides_explicites(settings):
     assert (vide.base_url, vide.api_token) == ("", "")
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 @pytest.mark.parametrize("code_invalide", ["pas-un-code", True, None, 99, 600, 65536])
 def test_reponse_transport_invalide_compte_une_seule_tentative(evenement, settings, code_invalide):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
@@ -364,7 +364,7 @@ def test_dashboard_push_nexpose_ni_secret_ni_url(evenement, settings, client):
     assert evenement.statut_livraison == "PENDING"
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_reponse_http_ne_stocke_pas_le_corps_distant(evenement, settings):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     stats = livrer_evenements_outbox_vers_presences_qr(

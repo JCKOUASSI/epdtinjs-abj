@@ -11,6 +11,7 @@ from apps.injs_lmd.models import SeancePublicationRegistry, SyncOutboxEvent
 from apps.injs_lmd.services.sync_presences import (
     InstantaneAttendusIndisponible,
     InstantaneClotureIndisponible,
+    PointageEnQuarantaine,
     _brouillon_sans_historique,
     _est_cloture,
     _snapshot_depuis_evenement_cloture,
@@ -48,22 +49,28 @@ def _conflits(registre: SeancePublicationRegistry) -> list[str]:
         except InstantaneClotureIndisponible:
             erreurs.append("EVENEMENT_CLOTURE_INDISPONIBLE_OU_INCOHERENT")
             payload = None
-        if not en_quarantaine:
+        if not en_quarantaine and not notifications:
             try:
                 photo = resoudre_auditeurs_attendus(registre)
             except InstantaneAttendusIndisponible:
                 erreurs.append("PHOTO_CLOTURE_INDISPONIBLE_OU_INCOHERENTE")
+            except PointageEnQuarantaine:
+                # Les lectures ne forment pas un instantané global : signaler
+                # plutôt que planter si la quarantaine apparaît entre lectures.
+                erreurs.append("QUARANTAINE_APPARUE_PENDANT_AUDIT")
             else:
                 if payload is not None and photo != payload["attendus"]["liste"]:
                     erreurs.append("PHOTO_ET_EVENEMENT_CLOTURE_DIFFERENTS")
     elif registre.etat_pointage in {"OUVERTE_EN_COURS", "DEJA_POINTEE"} or registre.nb_pointages_signales > 0:
         if registre.statut not in {"PUBLIEE", "MODIFIEE"}:
             erreurs.append("POINTAGE_SUR_STATUT_NON_ACTIF")
-        if not en_quarantaine:
+        if not en_quarantaine and not notifications:
             try:
                 resoudre_auditeurs_attendus(registre)
             except InstantaneAttendusIndisponible:
                 erreurs.append("PHOTO_DEBUT_INDISPONIBLE_OU_INCOHERENTE")
+            except PointageEnQuarantaine:
+                erreurs.append("QUARANTAINE_APPARUE_PENDANT_AUDIT")
     elif registre.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
         erreurs.append("PHOTO_DEBUT_SANS_ETAT_PROTEGE")
 

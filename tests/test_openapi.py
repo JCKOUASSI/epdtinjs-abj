@@ -21,3 +21,6 @@ def test_openapi_schema_accessible(api_client):
     assert resp["Content-Type"].startswith("application/yaml")
     assert b"openapi: 3.0.3" in resp.content
     assert b"/api/formations/" in resp.content
+    assert b"/api/interop/evenements/{event_id}/acquitter/" in resp.content
+    assert b"/api/interop/outbox/livrer/" in resp.content
+    assert b"InteropBarriereQuarantaine:" in resp.content

@@ -105,7 +105,7 @@ def session_synthetique(db):
     return seance, registre
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_vecteurs_sont_les_octets_et_signatures_emis_par_syget(session_synthetique, settings):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     seance, registre = session_synthetique
@@ -159,7 +159,7 @@ def test_vecteurs_sont_les_octets_et_signatures_emis_par_syget(session_synthetiq
     assert (DOSSIER / "manifeste.json").read_bytes() == manifeste_octets
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_corps_outbox_900_attendus_depasse_limite_injs_rapportee(session_synthetique, settings):
     """Caractérisation hors réseau ; la limite rapportée n'est pas un contrat convenu."""
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
@@ -203,7 +203,7 @@ def test_corps_outbox_900_attendus_depasse_limite_injs_rapportee(session_synthet
     assert headers["X-SYGET-Signature"] == "sha256=" + hmac.new(SECRET_TEST.encode(), body, hashlib.sha256).hexdigest()
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_vecteurs_depublication_annulation_et_reprogrammation_emis_par_syget(session_synthetique, settings):
     """Les variantes de cycle et leurs signatures viennent de l'Outbox réelle, sans réseau."""
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST

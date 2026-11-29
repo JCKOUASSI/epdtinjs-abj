@@ -38,13 +38,20 @@
     </div>
   </div>
 
+  {% if barriere_quarantaine_outbox %}
+  <div class="alert alert-warning" role="alert">
+    Outbox suspendue à partir de l'événement #{{ barriere_quarantaine_outbox.evenement_id }}
+    (séance {{ barriere_quarantaine_outbox.seance_uuid }}) : aucun contournement ni reprise automatique.
+    Des événements déjà autorisés, y compris après la barrière, peuvent encore être en vol.
+  </div>
+  {% endif %}
   {% if etat_livraison.mode == "erreur" %}
   <div class="alert alert-danger" role="alert">
-    Livraison push non configurée : {{ etat_livraison.message }} Le flux pull reste disponible sous réserve d'authentification.
+    Livraison push non configurée : {{ etat_livraison.message }} Le flux pull reste soumis à l'authentification et aux barrières de quarantaine.
   </div>
   {% elif etat_livraison.mode == "pull" %}
   <div class="alert alert-info" role="status">
-    Aucune URL push configurée : le flux pull est disponible sous réserve d'authentification.
+    Aucune URL push configurée : le flux pull est soumis à l'authentification et aux barrières de quarantaine.
     Cela ne confirme pas qu'un service le consomme.
   </div>
   {% else %}
@@ -87,9 +94,9 @@
             <td class="small">{{ r.snapshot_date|date:"d/m/Y" }} {{ r.snapshot_heure_debut|time:"H:i" }}–{{ r.snapshot_heure_fin|time:"H:i" }}</td>
             <td><span class="badge bg-primary">{{ r.statut }}</span></td>
             <td>
-              {% if r.quarantaine_pointage_at %}
+              {% if r.quarantaine_pointage_at or r.notification_quarantaine_presente %}
               <span class="badge bg-danger"><i class="bi bi-lock-fill me-1"></i>Quarantaine — vérification nécessaire</span>
-              {% elif r.est_verrouillee_par_pointage %}
+              {% elif r.est_protegee_hors_quarantaine %}
               <span class="badge bg-danger"><i class="bi bi-lock-fill me-1"></i>{{ r.etat_pointage }} ({{ r.nb_pointages_signales }})</span>
               {% else %}
               <span class="badge bg-light text-dark border">{{ r.etat_pointage }}</span>

@@ -467,9 +467,9 @@ def test_audit_repere_les_traces_de_quarantaine_incoherentes_sans_reparer(brouil
     )
 
 
-@pytest.mark.django_db
-def test_outbox_preexistante_nest_pas_suspendue_par_la_quarantaine(brouillon, client, acces, settings):
-    """Limite caractérisée : ni le pull ni le push n'excluent l'ancien événement."""
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_outbox_preexistante_est_suspendue_par_la_quarantaine(brouillon, client, acces, settings):
+    """Un ancien événement ne doit être ni fourni, ni envoyé, ni modifié."""
     from apps.injs_lmd.services.sync_presences import livrer_evenements_outbox_vers_presences_qr
 
     _, registre = brouillon
@@ -482,8 +482,9 @@ def test_outbox_preexistante_nest_pas_suspendue_par_la_quarantaine(brouillon, cl
     )
     assert _poster(client, registre, {"etat_pointage": "CLOTUREE"}, acces).status_code == 409
     response = client.get("/api/interop/evenements/", **acces)
-    assert response.status_code == 200
-    assert [item["id"] for item in response.json()["evenements"]] == [evenement.pk]
+    assert response.status_code == 409
+    assert response.json()["barriere_quarantaine"]["evenement_id"] == evenement.pk
+    assert "evenements" not in response.json()
     settings.PRESENCES_QR_WEBHOOK_SECRET = "secret-quarantaine-fictif"
     transmissions = []
 
@@ -494,9 +495,11 @@ def test_outbox_preexistante_nest_pas_suspendue_par_la_quarantaine(brouillon, cl
     bilan = livrer_evenements_outbox_vers_presences_qr(
         webhook_url="https://example.invalid/webhook", transport=transport
     )
-    assert bilan["delivered"] == 1 and transmissions == [{"ancien": "fictif"}]
+    assert bilan["processed"] == bilan["delivered"] == 0 and transmissions == []
+    assert bilan["suspendue_par_quarantaine"] and bilan["barriere_quarantaine"]["evenement_id"] == evenement.pk
     evenement.refresh_from_db()
-    assert evenement.statut_livraison == "DELIVERED" and evenement.payload == {"ancien": "fictif"}
+    assert evenement.statut_livraison == "PENDING" and evenement.payload == {"ancien": "fictif"}
+    assert evenement.tentatives == 0 and not evenement.consomme_par_pull
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
@@ -570,3 +573,300 @@ def test_brouillon_deja_publie_est_traite_comme_contradictoire(brouillon, client
     with pytest.raises(CommandError, match="incohérences interop"):
         call_command("auditer_historiques_interop", stdout=sortie)
     assert "BROUILLON_DEJA_PUBLIE" in sortie.getvalue()
+
+
+@pytest.fixture
+def notification_sans_horodatage(brouillon, request):
+    """Simule une donnée contradictoire ; un callback normal écrit les deux atomiquement."""
+    seance, registre = brouillon
+    if getattr(request, "param", "brouillon") == "publiee":
+        registre, _ = publier_seance(seance)
+    notification = NotificationPointageEnQuarantaine.objects.create(
+        registre=registre,
+        etat_pointage="DEJA_POINTEE",
+        nb_pointages=1,
+        motif="ANOMALIE_FICTIVE",
+    )
+    assert registre.quarantaine_pointage_at is None
+    return seance, registre, notification
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("notification_sans_horodatage", ["brouillon", "publiee"], indirect=True)
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "verifier",
+        "modifier",
+        "supprimer",
+        "depublier",
+        "synchroniser",
+        "publier",
+        "regenerer",
+        "mutualiser",
+        "mutualiser_inverse",
+    ],
+)
+def test_notification_sans_date_protege_le_cycle_de_vie(notification_sans_horodatage, operation):
+    seance, registre, _ = notification_sans_horodatage
+    groupe = Groupe.objects.create(formation=registre.formation, nom="SIGNAL-ORPHELIN-FICTIF")
+    avant = SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get()
+    photos = list(registre.instantanes_attendus.order_by("pk").values())
+    evenements = list(registre.evenements_sync.order_by("pk").values())
+    notifications = list(registre.notifications_pointage_quarantaine.order_by("pk").values())
+    with pytest.raises((SeanceVerrouilleeError, LectureInteropConflit, ValidationError)), transaction.atomic():
+        if operation == "verifier":
+            verifier_seance_modifiable(registre, confirmer_seance_proche=True)
+        elif operation == "modifier":
+            enregistrer_modification_seance(seance, confirmer_seance_proche=True)
+        elif operation == "supprimer":
+            annuler_ou_supprimer_seance(seance, confirmer_seance_proche=True)
+        elif operation == "depublier":
+            depublier_seance(registre, confirmer_seance_proche=True)
+        elif operation == "synchroniser":
+            synchroniser_snapshot_registre(seance)
+        elif operation == "publier":
+            publier_seance(seance)
+        elif operation == "regenerer":
+            preparer_regeneration_groupe(seance.groupe_id)
+        elif operation == "mutualiser":
+            registre.groupes_mutualises.add(groupe)
+        else:
+            groupe.registres_seances_mutualisees.add(registre)
+    registre.refresh_from_db()
+    assert registre.est_verrouillee_par_pointage
+    assert SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get() == avant
+    assert Seance.objects.filter(pk=seance.pk).exists()
+    assert list(registre.instantanes_attendus.order_by("pk").values()) == photos
+    assert list(registre.evenements_sync.order_by("pk").values()) == evenements
+    assert list(registre.notifications_pointage_quarantaine.order_by("pk").values()) == notifications
+    assert not registre.groupes_mutualises.filter(pk=groupe.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("notification_sans_horodatage", ["brouillon", "publiee"], indirect=True)
+def test_notification_sans_date_est_signalee_en_lecture_et_au_tableau_de_bord(
+    notification_sans_horodatage, client, admin_client, acces
+):
+    _, registre, _ = notification_sans_horodatage
+    for suffixe in ("", "etudiants-attendus/"):
+        response = client.get(f"/api/interop/seances/{registre.seance_uuid}/{suffixe}", **acces)
+        assert response.status_code == 409
+    if registre.statut == "PUBLIEE":
+        assert client.get("/api/interop/seances/", **acces).status_code == 409
+    page = admin_client.get(reverse("injs_lmd:sync_dashboard"))
+    assert page.status_code == 200
+    assert page.context["nb_quarantaines"] == page.context["nb_verrouillees"] == 1
+    assert "Quarantaine — vérification nécessaire" in page.content.decode()
+    registre.refresh_from_db()
+    assert registre.quarantaine_pointage_at is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("notification_sans_horodatage", ["brouillon", "publiee"], indirect=True)
+def test_callback_sur_notification_sans_date_ne_repare_ni_napplique_la_transition(
+    notification_sans_horodatage, client, acces
+):
+    _, registre, notification = notification_sans_horodatage
+    avant = SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get()
+    photos = list(registre.instantanes_attendus.order_by("pk").values())
+    evenements = list(registre.evenements_sync.order_by("pk").values())
+    trace = NotificationPointageEnQuarantaine.objects.filter(pk=notification.pk).values().get()
+    rejeu = _poster(client, registre, {"etat_pointage": "DEJA_POINTEE", "nb_pointages": 1}, acces)
+    assert rejeu.status_code == 409 and rejeu.json()["resume_enregistre"] is True
+    assert list(registre.notifications_pointage_quarantaine.values()) == [trace]
+    response = _poster(client, registre, {"etat_pointage": "CLOTUREE", "nb_pointages": 2}, acces)
+    assert response.status_code == 409 and response.json()["resume_enregistre"] is True
+    assert SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get() == avant
+    assert list(registre.instantanes_attendus.order_by("pk").values()) == photos
+    assert list(registre.evenements_sync.order_by("pk").values()) == evenements
+    assert NotificationPointageEnQuarantaine.objects.filter(pk=notification.pk).values().get() == trace
+    assert set(registre.notifications_pointage_quarantaine.values_list("etat_pointage", "nb_pointages")) == {
+        ("DEJA_POINTEE", 1),
+        ("CLOTUREE", 2),
+    }
+    sortie = StringIO()
+    with pytest.raises(CommandError, match="incohérences interop"):
+        call_command("auditer_historiques_interop", stdout=sortie)
+    assert "NOTIFICATION_QUARANTAINE_SANS_VERROU" in sortie.getvalue()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("notification_sans_horodatage", ["brouillon", "publiee"], indirect=True)
+def test_notification_sans_date_bloque_patch_sans_modifier_la_seance(notification_sans_horodatage, admin_client):
+    seance, registre, _ = notification_sans_horodatage
+    heure_initiale = seance.heure_fin
+    response = admin_client.patch(
+        reverse("api_seance_detail", kwargs={"pk": seance.pk}),
+        data=json.dumps({"heure_fin": "11:00"}),
+        content_type="application/json",
+    )
+    assert response.status_code == 409
+    seance.refresh_from_db()
+    assert seance.heure_fin == heure_initiale
+    registre.refresh_from_db()
+    assert registre.quarantaine_pointage_at is None and registre.est_verrouillee_par_pointage
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("lecture", ["liste", "detail", "attendus"])
+@pytest.mark.parametrize("cloturee", [False, True])
+def test_lecture_refuse_notification_sans_date_arrivee_pendant_la_construction(
+    brouillon, client, acces, monkeypatch, lecture, cloturee
+):
+    from apps.injs_lmd.services import sync_presences
+
+    seance, _ = brouillon
+    registre, _ = publier_seance(seance)
+    if cloturee:
+        notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE")
+        cible = "_snapshot_depuis_evenement_cloture"
+    else:
+        cible = "resoudre_auditeurs_attendus"
+    originale = getattr(sync_presences, cible)
+    injections = []
+
+    def intercaler(*args, **kwargs):
+        resultat = originale(*args, **kwargs)
+        NotificationPointageEnQuarantaine.objects.create(
+            registre=registre, etat_pointage="DEJA_POINTEE", nb_pointages=1, motif="ANOMALIE_FICTIVE"
+        )
+        injections.append(True)
+        return resultat
+
+    monkeypatch.setattr(sync_presences, cible, intercaler)
+    url = {
+        "liste": "/api/interop/seances/",
+        "detail": f"/api/interop/seances/{registre.seance_uuid}/",
+        "attendus": f"/api/interop/seances/{registre.seance_uuid}/etudiants-attendus/",
+    }[lecture]
+    response = client.get(url, **acces)
+    assert injections == [True]
+    assert response.status_code == 409
+    assert "attendus" not in response.json() and "seances" not in response.json()
+    registre.refresh_from_db()
+    assert registre.quarantaine_pointage_at is None and registre.notifications_pointage_quarantaine.count() == 1
+
+
+@pytest.mark.django_db
+def test_controle_de_notification_ne_fait_pas_confiance_au_prefetch_perime(brouillon):
+    _, registre = brouillon
+    perime = SeancePublicationRegistry.objects.prefetch_related("notifications_pointage_quarantaine").get(
+        pk=registre.pk
+    )
+    assert list(perime.notifications_pointage_quarantaine.all()) == []
+    NotificationPointageEnQuarantaine.objects.create(
+        registre=registre, etat_pointage="DEJA_POINTEE", nb_pointages=1, motif="ANOMALIE_FICTIVE"
+    )
+    # La relation préchargée reste vide, mais les gardes doivent relire la base.
+    assert list(perime.notifications_pointage_quarantaine.all()) == []
+    assert perime.est_en_quarantaine and perime.est_verrouillee_par_pointage
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("etat", ["OUVERTE_EN_COURS", "CLOTUREE"])
+def test_audit_signale_notification_sans_date_meme_sur_historique_protege(brouillon, etat):
+    from django.db import connection
+
+    seance, _ = brouillon
+    registre, _ = publier_seance(seance)
+    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage=etat)
+    NotificationPointageEnQuarantaine.objects.create(
+        registre=registre, etat_pointage="DEJA_POINTEE", nb_pointages=1, motif="ANOMALIE_FICTIVE"
+    )
+    avant = list(NotificationPointageEnQuarantaine.objects.values())
+    sortie = StringIO()
+    with CaptureQueriesContext(connection) as requetes, pytest.raises(CommandError, match="incohérences interop"):
+        call_command("auditer_historiques_interop", stdout=sortie)
+    assert "NOTIFICATION_QUARANTAINE_SANS_VERROU" in sortie.getvalue()
+    assert not any(q["sql"].lstrip().upper().startswith(("INSERT ", "UPDATE ", "DELETE ")) for q in requetes)
+    assert list(NotificationPointageEnQuarantaine.objects.values()) == avant
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("etat", ["OUVERTE_EN_COURS", "CLOTUREE"])
+def test_audit_signale_quarantaine_apparue_entre_lectures_sans_planter(brouillon, monkeypatch, etat):
+    from apps.injs_lmd.management.commands import auditer_historiques_interop as audit
+
+    seance, _ = brouillon
+    registre, _ = publier_seance(seance)
+    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage=etat)
+    originale = audit.resoudre_auditeurs_attendus
+    injections = []
+
+    def intercaler(reg):
+        NotificationPointageEnQuarantaine.objects.create(
+            registre=reg, etat_pointage="DEJA_POINTEE", nb_pointages=1, motif="ANOMALIE_FICTIVE"
+        )
+        injections.append(True)
+        return originale(reg)
+
+    monkeypatch.setattr(audit, "resoudre_auditeurs_attendus", intercaler)
+    sortie = StringIO()
+    with pytest.raises(CommandError, match="incohérences interop"):
+        call_command("auditer_historiques_interop", stdout=sortie)
+    assert injections == [True]
+    assert "QUARANTAINE_APPARUE_PENDANT_AUDIT" in sortie.getvalue()
+    registre.refresh_from_db()
+    assert registre.quarantaine_pointage_at is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("notification_sans_horodatage", ["brouillon", "publiee"], indirect=True)
+def test_rollback_dun_callback_sur_notification_sans_date_preserve_le_signal_preexistant(notification_sans_horodatage):
+    _, registre, notification = notification_sans_horodatage
+    avant = SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get()
+    with pytest.raises(RuntimeError, match="rollback fictif"), transaction.atomic():
+        resultat = notifier_etat_pointage_depuis_presences_qr(
+            str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=2
+        )
+        assert isinstance(resultat, CallbackEnQuarantaine)
+        assert registre.notifications_pointage_quarantaine.count() == 2
+        raise RuntimeError("rollback fictif")
+    registre.refresh_from_db()
+    assert SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get() == avant
+    assert list(registre.notifications_pointage_quarantaine.values_list("pk", flat=True)) == [notification.pk]
+    assert registre.est_verrouillee_par_pointage
+
+
+@pytest.mark.django_db
+def test_dashboard_compte_les_signaux_sans_multiplier_les_registres_ou_les_requetes(formation, admin_client):
+    from django.db import connection
+
+    registres = [SeancePublicationRegistry.objects.create(formation=formation) for _ in range(12)]
+    for nombre in (1, 2):
+        NotificationPointageEnQuarantaine.objects.create(
+            registre=registres[0], etat_pointage="DEJA_POINTEE", nb_pointages=nombre, motif="ANOMALIE_FICTIVE"
+        )
+    with CaptureQueriesContext(connection) as requetes:
+        page = admin_client.get(reverse("injs_lmd:sync_dashboard"))
+    assert page.status_code == 200
+    assert page.context["nb_quarantaines"] == page.context["nb_verrouillees"] == 1
+    table = NotificationPointageEnQuarantaine._meta.db_table
+    # Barrière, deux compteurs et liste annotée ; pas une requête par registre.
+    assert sum(table in q["sql"] for q in requetes) == 4
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("emplacement", ["origine", "cible"])
+def test_reprogrammation_refuse_notification_sans_date_sur_origine_ou_cible(brouillon, emplacement):
+    from apps.injs_lmd.services.sync_presences import reprogrammer_seance_annulee
+
+    seance, cible = brouillon
+    origine = SeancePublicationRegistry.objects.create(
+        formation=cible.formation, statut="ANNULEE", est_publiee_au_moins_une_fois=True
+    )
+    suspect = origine if emplacement == "origine" else cible
+    NotificationPointageEnQuarantaine.objects.create(
+        registre=suspect, etat_pointage="DEJA_POINTEE", nb_pointages=1, motif="ANOMALIE_FICTIVE"
+    )
+    valeurs_avant = list(
+        SeancePublicationRegistry.objects.filter(pk__in=[origine.pk, cible.pk]).order_by("pk").values()
+    )
+    with pytest.raises(ValidationError), transaction.atomic():
+        reprogrammer_seance_annulee(origine, seance)
+    assert list(SeancePublicationRegistry.objects.filter(pk__in=[origine.pk, cible.pk]).order_by("pk").values()) == (
+        valeurs_avant
+    )
+    assert not SyncOutboxEvent.objects.filter(registre_id__in=[origine.pk, cible.pk]).exists()
+    assert suspect.est_en_quarantaine and suspect.quarantaine_pointage_at is None

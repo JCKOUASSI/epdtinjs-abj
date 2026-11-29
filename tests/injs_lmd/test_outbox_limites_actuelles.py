@@ -39,7 +39,7 @@ def evenement(db):
     )
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_echec_suivi_dun_evenement_delivre_et_relance_avant_next_retry(evenement, settings):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     suivant = SyncOutboxEvent.objects.create(
@@ -77,7 +77,7 @@ def test_echec_suivi_dun_evenement_delivre_et_relance_avant_next_retry(evenement
     assert (bilan["delivered"], bilan["failed"]) == (1, 0)
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_livraisons_entrelacees_peuvent_redelivrer_sans_retrograder_le_statut(evenement, settings):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     transmissions = []
@@ -108,7 +108,7 @@ def test_livraisons_entrelacees_peuvent_redelivrer_sans_retrograder_le_statut(ev
     assert evenement.next_retry_at is None
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_acquittement_pull_pendant_un_push_en_echec_nest_pas_ecrase(evenement, settings, client):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     settings.SYGET_INTEROP_API_TOKEN = "jeton-fictif-pull"
@@ -131,7 +131,7 @@ def test_acquittement_pull_pendant_un_push_en_echec_nest_pas_ecrase(evenement, s
     assert evenement.next_retry_at is None
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_acquittement_pull_apres_echec_efface_la_relance_et_preserve_la_premiere_date(evenement, settings, client):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     settings.SYGET_INTEROP_API_TOKEN = "jeton-fictif-pull"
@@ -154,7 +154,7 @@ def test_acquittement_pull_apres_echec_efface_la_relance_et_preserve_la_premiere
     assert client.post("/api/interop/evenements/999999999/acquitter/", **auth).status_code == 404
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_compteur_de_tentatives_sature_sans_debordement(evenement, settings):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     evenement.tentatives = 32767
@@ -166,7 +166,7 @@ def test_compteur_de_tentatives_sature_sans_debordement(evenement, settings):
     assert evenement.statut_livraison == "DELIVERED"
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_push_et_acquittement_pull_partagent_le_statut_de_livraison(evenement, settings, client):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     settings.SYGET_INTEROP_API_TOKEN = "jeton-fictif-pull"

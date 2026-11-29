@@ -41,7 +41,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import URLValidator
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Case, F, IntegerField, When
 from django.utils import timezone
 
@@ -175,7 +175,7 @@ def verifier_seance_modifiable(
     if registre is None:
         return
 
-    if registre.quarantaine_pointage_at is not None:
+    if registre.est_en_quarantaine:
         raise SeanceVerrouilleeError(
             "Action refusée : la séance est en quarantaine après un callback de pointage ; vérification nécessaire."
         )
@@ -307,13 +307,13 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
     L'appelant fournit un registre à jour, idéalement verrouillé pour une écriture ;
     les lectures HTTP utilisent `lire_attendus_interop` avec contrôle optimiste.
     """
-    if registre.quarantaine_pointage_at is not None:
+    if registre.est_en_quarantaine:
         raise PointageEnQuarantaine(registre.seance_uuid)
     cloture = (
         registre.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
         or registre.etat_pointage == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
     )
-    if cloture or registre.est_verrouillee_par_pointage:
+    if cloture or registre.est_protegee_hors_quarantaine:
         motif = "CLOTURE" if cloture else "DEBUT_POINTAGE"
         if registre.pk is None:
             raise InstantaneAttendusIndisponible(registre.seance_uuid)
@@ -516,9 +516,9 @@ def synchroniser_snapshot_registre(
             if not Seance.objects.select_for_update().filter(pk=seance.pk).exists():
                 raise ValidationError("La séance n'existe plus ; recommencez l'opération.")
             reg = registres.filter(seance_id=seance.pk).first()
-    if reg and reg.quarantaine_pointage_at is not None:
+    if reg and reg.est_en_quarantaine:
         raise PointageEnQuarantaine(reg.seance_uuid)
-    if reg and reg.est_verrouillee_par_pointage:
+    if reg and reg.est_protegee_hors_quarantaine:
         raise SeanceVerrouilleeError("Séance ouverte, pointée ou clôturée : mise à jour du registre interdite.")
     # Ne pas réécrire ni publier un registre prétendument neuf qui possède
     # déjà des traces. Le contrôle est effectué après sa relecture sous verrou.
@@ -905,7 +905,7 @@ def _lecture_interop_coherente(registre, lire_courant, lire_cloture):
             raise LectureInteropConcurrente(registre.seance_uuid) from None
 
     def refuser_quarantaine():
-        if registre.quarantaine_pointage_at is not None:
+        if registre.est_en_quarantaine:
             raise PointageEnQuarantaine(registre.seance_uuid)
 
     def cloture_verifiee():
@@ -915,6 +915,9 @@ def _lecture_interop_coherente(registre, lire_courant, lire_cloture):
             rafraichir()
             refuser_quarantaine()
             raise LectureInteropConcurrente(registre.seance_uuid)
+        # Une notification seule peut être apparue sans modifier l'état du
+        # registre : refuser aussi cette anomalie après la construction.
+        refuser_quarantaine()
         return resultat
 
     etat = _etat_pour_lecture(registre)
@@ -956,6 +959,7 @@ def _lecture_interop_coherente(registre, lire_courant, lire_cloture):
     apres = _etat_pour_lecture(registre)
     if apres != avant:
         return gerer_changement(apres)
+    refuser_quarantaine()
     return resultat
 
 
@@ -1031,9 +1035,9 @@ def publier_seance(
     # Le callback et la publication doivent lire le même état sous le même
     # verrou avant de modifier le snapshot ou de décider d'une republication.
     existant = SeancePublicationRegistry.objects.select_for_update().filter(seance_id=seance.pk).first()
-    if existant and existant.quarantaine_pointage_at is not None:
+    if existant and existant.est_en_quarantaine:
         raise PointageEnQuarantaine(existant.seance_uuid)
-    if existant and existant.est_verrouillee_par_pointage:
+    if existant and existant.est_protegee_hors_quarantaine:
         if _est_cloture(existant):
             raise SeanceVerrouilleeError("Séance déjà clôturée : republication interdite.")
         # Un rejeu sur une publication active peut retourner l'événement déjà
@@ -1324,14 +1328,18 @@ def reprogrammer_seance_annulee(
     return _publier_registre_synchronise(nouveau_reg, actor=actor)
 
 
-def _mettre_callback_en_quarantaine(reg, etat_pointage: str, nb_pointages: int, motif: str) -> CallbackEnQuarantaine:
+def _mettre_callback_en_quarantaine(
+    reg, etat_pointage: str, nb_pointages: int, motif: str, *, conserver_date_manquante: bool = False
+) -> CallbackEnQuarantaine:
     """Sous le verrou du registre, conserver le signal sans appliquer sa transition.
 
     La protection et la trace ne sont durables qu'après commit de la transaction
     englobante. Une erreur d'écriture les annule ensemble. Sans identifiant
     distant, le rejeu du même couple état/compteur ne crée pas de nouvelle ligne.
+    Si une notification orpheline préexiste, préserver l'absence de date afin que
+    l'audit ne perde pas cette incohérence ; seule la nouvelle trace est ajoutée.
     """
-    if reg.quarantaine_pointage_at is None:
+    if reg.quarantaine_pointage_at is None and not conserver_date_manquante:
         reg.quarantaine_pointage_at = timezone.now()
         reg.save(update_fields=["quarantaine_pointage_at", "updated_at"])
     NotificationPointageEnQuarantaine.objects.get_or_create(
@@ -1379,8 +1387,14 @@ def notifier_etat_pointage_depuis_presences_qr(
     # Sur PostgreSQL, ce verrou sérialise les notifications concurrentes de la
     # même séance jusqu'à la fin de la transaction (SQLite ne le garantit pas).
     reg = SeancePublicationRegistry.objects.select_for_update().get(seance_uuid=seance_uuid)
-    if reg.quarantaine_pointage_at is not None:
-        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "QUARANTAINE_EXISTANTE")
+    if reg.est_en_quarantaine:
+        return _mettre_callback_en_quarantaine(
+            reg,
+            etat_pointage,
+            nb_pointages,
+            "QUARANTAINE_EXISTANTE",
+            conserver_date_manquante=reg.quarantaine_pointage_at is None,
+        )
     # Même AUCUN/0 sur un registre jamais publié est contradictoire : l'UUID ne
     # devrait pas encore être connu du destinataire. Ne pas en déduire qu'un
     # pointage est avéré, ni effacer des traces déjà présentes.
@@ -1394,7 +1408,8 @@ def notifier_etat_pointage_depuis_presences_qr(
         return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "STATUT_ENREGISTRE_INVALIDE")
 
     deja_cloturee = _est_cloture(reg)
-    deja_protegee = reg.est_verrouillee_par_pointage
+    # La quarantaine (avec ou sans horodatage) a déjà été contrôlée sous verrou.
+    deja_protegee = reg.est_protegee_hors_quarantaine
     if not deja_cloturee and (
         reg.instantanes_attendus.filter(motif="CLOTURE").exists()
         or reg.evenements_sync.filter(event_type=SyncOutboxEvent.EventType.SEANCE_CLOTUREE).exists()
@@ -1537,9 +1552,9 @@ def preparer_regeneration_groupe(groupe_id: int) -> tuple[list[Seance], _Registr
     for seance, reg, cle in lignes:
         # Une quarantaine nécessite un arbitrage, pas une réconciliation
         # heuristique de la séance ou une régénération partielle du lot.
-        if reg and reg.quarantaine_pointage_at is not None:
+        if reg and reg.est_en_quarantaine:
             raise PointageEnQuarantaine(reg.seance_uuid)
-        if reg and reg.est_verrouillee_par_pointage:
+        if reg and reg.est_protegee_hors_quarantaine:
             sanctuarisees.append(seance)
             preparation.cles_reservees.add(cle)
             continue
@@ -1641,6 +1656,54 @@ class InteropConfigurationError(ImproperlyConfigured):
     """Configuration de livraison push absente ou dangereuse."""
 
 
+class InteropTransactionLivraisonError(RuntimeError):
+    """Le push ne peut pas effectuer de transport dans une transaction englobante."""
+
+
+@dataclass(frozen=True)
+class BarriereQuarantaineOutbox:
+    """Premier événement d'un registre en quarantaine, quel que soit son statut."""
+
+    evenement_id: int
+    seance_uuid: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"evenement_id": self.evenement_id, "seance_uuid": self.seance_uuid}
+
+
+def premiere_barriere_quarantaine_outbox() -> BarriereQuarantaineOutbox | None:
+    """Repérer le premier événement suspect sans filtrer sur le statut ni le curseur.
+
+    Une notification orpheline sans horodatage de quarantaine est elle aussi
+    une anomalie à examiner. Les requêtes s'exécutent avec l'isolation de la
+    connexion courante et ne voient pas les quarantaines non encore commises.
+    """
+    # Identifier les registres suspects par sous-requête plutôt qu'exécuter une
+    # recherche corrélée pour chaque événement. UNION ALL accepte les doublons
+    # sans les charger en mémoire ; le plan réel reste à mesurer en exploitation.
+    avec_date = (
+        SeancePublicationRegistry.objects.filter(quarantaine_pointage_at__isnull=False)
+        .order_by()
+        .values_list("pk", flat=True)
+    )
+    avec_notification = NotificationPointageEnQuarantaine.objects.order_by().values_list("registre_id", flat=True)
+    suspects = avec_date.union(avec_notification, all=True)
+    ligne = (
+        SyncOutboxEvent.objects.filter(registre_id__in=suspects)
+        .order_by("pk")
+        .values_list("pk", "registre__seance_uuid")
+        .first()
+    )
+    return BarriereQuarantaineOutbox(ligne[0], str(ligne[1])) if ligne else None
+
+
+def _suspendre_livraison_outbox(stats: dict[str, Any], barriere: BarriereQuarantaineOutbox) -> dict[str, Any]:
+    # Des tentatives antérieures du lot ont pu aboutir : ne pas prétendre à un rollback.
+    stats["suspendue_par_quarantaine"] = True
+    stats["barriere_quarantaine"] = barriere.as_dict()
+    return stats
+
+
 def _configuration_livraison_presences_qr(webhook_url: str | None = None) -> tuple[str, str]:
     url = webhook_url if webhook_url is not None else getattr(settings, "PRESENCES_QR_WEBHOOK_URL", "")
     if not isinstance(url, str):
@@ -1706,20 +1769,30 @@ def livrer_evenements_outbox_vers_presences_qr(
     webhook_url: str | None = None,
     transport: TransportCallable | None = None,
     limit: int = 200,
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """
     Sélectionne les événements PENDING ou FAILED par identifiant croissant.
 
-    La sélection ne filtre pas next_retry_at et les traitements continuent après
-    un échec ; aucun verrou de livraison n'est revendiqué. L'ordre effectif et la
-    déduplication distante ne sont donc pas garantis par cette fonction. Chaque
-    tentative est comptée atomiquement et un échec tardif ne rétrograde pas un
-    statut DELIVERED déjà enregistré. Le compteur sature à 32767.
-    Sans URL, le flux pull reste disponible et l'Outbox n'est pas modifiée. En push,
-    chaque signature HMAC-SHA256 porte sur les octets UTF-8 envoyés tels quels.
-    Un transport injecté doit accepter ces octets, et non un dictionnaire JSON.
+    Une quarantaine arrête le lot au premier événement concerné, même s'il a
+    déjà été livré : les événements ultérieurs ne sont pas silencieusement sautés.
+    Les essais antérieurs du lot peuvent avoir abouti. Avant chaque tentative,
+    le registre est verrouillé et la barrière relue dans une courte transaction.
+    Une tentative admise avant la quarantaine peut toujours être en vol ensuite.
+    Le transport avec URL est refusé dans une transaction englobante pour ne pas
+    garder le verrou pendant le réseau ou expédier des écritures non commises.
+
+    La sélection ne filtre pas next_retry_at et continue après un échec ; aucune
+    revendication exclusive n'empêche les doubles envois. L'ordre effectif et la
+    déduplication distante ne sont donc pas garantis. Chaque tentative admise est
+    comptée atomiquement, avec saturation à 32767 ; un échec tardif ne rétrograde
+    pas DELIVERED. Sans URL, aucune tentative n'est faite. Chaque signature HMAC
+    porte sur les octets UTF-8 envoyés tels quels par le transport.
     """
     target_url, secret = _configuration_livraison_presences_qr(webhook_url)
+    if target_url and not connection.get_autocommit():
+        raise InteropTransactionLivraisonError(
+            "Livraison push refusée dans une transaction englobante ; relancez après son commit."
+        )
     sender = transport or _default_http_transport
     qs = SyncOutboxEvent.objects.filter(
         statut_livraison__in=[
@@ -1727,23 +1800,35 @@ def livrer_evenements_outbox_vers_presences_qr(
             SyncOutboxEvent.DeliveryStatus.FAILED,
         ]
     ).order_by("id")[:limit]
-    stats = {"processed": 0, "delivered": 0, "failed": 0, "skipped_no_url": 0}
+    stats: dict[str, Any] = {"processed": 0, "delivered": 0, "failed": 0, "skipped_no_url": 0}
     if not target_url:
         stats["skipped_no_url"] = qs.count()
-        return stats
+        barriere = premiere_barriere_quarantaine_outbox()
+        return _suspendre_livraison_outbox(stats, barriere) if barriere else stats
 
     eligibles = [SyncOutboxEvent.DeliveryStatus.PENDING, SyncOutboxEvent.DeliveryStatus.FAILED]
     for evt in qs:
-        # Une affectation issue d'un objet périmé perdrait les incréments d'un
-        # autre livreur. Le compteur décrit les tentatives commencées, pas la
-        # réception distante ; une interruption après cet UPDATE reste possible.
-        modifie = SyncOutboxEvent.objects.filter(pk=evt.pk, statut_livraison__in=eligibles).update(
-            tentatives=Case(
-                When(tentatives__lt=32767, then=F("tentatives") + 1),
-                default=F("tentatives"),
-                output_field=IntegerField(),
+        # Prendre le même verrou que le callback, puis relire la barrière. Si le
+        # callback de ce registre a commencé, attendre son commit ou rollback.
+        # Le verrou est libéré avant le réseau grâce au refus d'un bloc externe.
+        with transaction.atomic():
+            registre = SeancePublicationRegistry.objects.select_for_update().filter(pk=evt.registre_id).first()
+            if registre is None:
+                continue
+            barriere = premiere_barriere_quarantaine_outbox()
+            if barriere and evt.pk >= barriere.evenement_id:
+                return _suspendre_livraison_outbox(stats, barriere)
+            # L'incrément est atomique mais ne revendique pas la ligne : un autre
+            # livreur peut admettre la même tentative après libération du verrou.
+            modifie = SyncOutboxEvent.objects.filter(
+                pk=evt.pk, registre_id=registre.pk, statut_livraison__in=eligibles
+            ).update(
+                tentatives=Case(
+                    When(tentatives__lt=32767, then=F("tentatives") + 1),
+                    default=F("tentatives"),
+                    output_field=IntegerField(),
+                )
             )
-        )
         if not modifie:
             continue  # déjà acquitté ou supprimé depuis la sélection
         try:
@@ -1795,4 +1880,7 @@ def livrer_evenements_outbox_vers_presences_qr(
         # Cela ne revendique pas la ligne et n'empêche PAS les doubles envois.
         SyncOutboxEvent.objects.filter(pk=evt.pk, statut_livraison__in=eligibles).update(**valeurs)
 
-    return stats
+    # Une barrière déjà acquittée, hors de la limite ou arrivée pendant le lot
+    # doit aussi être visible : les statistiques précédentes restent partielles.
+    barriere = premiere_barriere_quarantaine_outbox()
+    return _suspendre_livraison_outbox(stats, barriere) if barriere else stats

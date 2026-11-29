@@ -942,7 +942,27 @@ class SeancePublicationRegistry(models.Model):
         ordering = ["-snapshot_date", "snapshot_heure_debut"]
 
     @property
-    def est_verrouillee_par_pointage(self) -> bool:
+    def est_en_quarantaine(self) -> bool:
+        """Protéger aussi une notification anormale dont l'horodatage manque.
+
+        La requête n'utilise pas le cache de relations de l'instance. Les
+        appelants qui écrivent doivent toujours relire sous le verrou du registre.
+        Une notification et sa date sont normalement écrites ensemble : une
+        notification sans date signale une incohérence à arbitrer, pas une levée.
+        """
+        if self.quarantaine_pointage_at is not None:
+            return True
+        if self.pk is None:
+            return False
+        return (
+            NotificationPointageEnQuarantaine.objects.using(self._state.db or "default")
+            .filter(registre_id=self.pk)
+            .exists()
+        )
+
+    @property
+    def est_protegee_hors_quarantaine(self) -> bool:
+        """État protecteur enregistré, sans déduire une quarantaine de son absence."""
         return (
             self.etat_pointage
             in {
@@ -952,8 +972,11 @@ class SeancePublicationRegistry(models.Model):
             }
             or self.statut == self.StatutPublication.CLOTUREE
             or self.nb_pointages_signales > 0
-            or self.quarantaine_pointage_at is not None
         )
+
+    @property
+    def est_verrouillee_par_pointage(self) -> bool:
+        return self.est_protegee_hors_quarantaine or self.est_en_quarantaine
 
     def __str__(self) -> str:
         return f"Séance {self.seance_uuid} [{self.statut} v{self.version}]"
@@ -1014,9 +1037,11 @@ class SyncOutboxEvent(models.Model):
     """
     Boîte d'envoi transactionnelle (Outbox Pattern) vers Présences QR et INJS-LMD.
 
-    Exposée en Pull (`/api/interop/evenements/?apres=<id>`) et en Push Webhook signé.
-    Les garanties de déduplication distante, d'ordre et de relance restent à établir ;
-    le pull et le push partagent le statut de livraison.
+    Exposée en Pull et en Push Webhook signé. Une barrière locale freine les
+    événements à partir du premier registre en quarantaine, sans révoquer les
+    échanges déjà autorisés. Un identifiant n'est pas un ordre de commit : le
+    curseur `apres` peut manquer un événement. Déduplication, reprise et ordre
+    distants restent à établir ; le pull et le push partagent le statut.
     """
 
     class EventType(models.TextChoices):

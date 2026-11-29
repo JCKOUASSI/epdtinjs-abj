@@ -16,6 +16,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
@@ -37,8 +38,10 @@ from apps.injs_lmd.models import (
     UniteEnseignementRef,
 )
 from apps.injs_lmd.services.sync_presences import (
+    BarriereQuarantaineOutbox,
     CallbackEnQuarantaine,
     InteropConfigurationError,
+    InteropTransactionLivraisonError,
     LectureInteropConflit,
     PointageEnQuarantaine,
     SeanceVerrouilleeError,
@@ -47,6 +50,7 @@ from apps.injs_lmd.services.sync_presences import (
     lire_attendus_interop,
     livrer_evenements_outbox_vers_presences_qr,
     notifier_etat_pointage_depuis_presences_qr,
+    premiere_barriere_quarantaine_outbox,
     publier_planning_groupe,
     publier_seance,
 )
@@ -65,6 +69,19 @@ def _json_body(request: HttpRequest) -> dict[str, Any]:
 def _reponse_lecture_interop_conflictuelle(exc: LectureInteropConflit) -> JsonResponse:
     """Refuser une lecture périmée ou une opération avec historique incomplet."""
     return JsonResponse({"detail": str(exc), "seance_uuid": exc.seance_uuid}, status=409)
+
+
+def _reponse_outbox_suspendue(
+    barriere: BarriereQuarantaineOutbox, *, modification_concurrente: bool = False
+) -> JsonResponse:
+    detail = (
+        "La barrière Outbox a changé pendant la lecture ; recommencez et examinez la quarantaine."
+        if modification_concurrente
+        else "Flux Outbox suspendu à partir d'un événement en quarantaine ; vérification nécessaire."
+    )
+    return JsonResponse(
+        {"detail": detail, "suspendue_par_quarantaine": True, "barriere_quarantaine": barriere.as_dict()}, status=409
+    )
 
 
 def _verifier_acces_interop(request: HttpRequest, *, write: bool = False) -> JsonResponse | None:
@@ -180,7 +197,7 @@ class InteropSeanceDetailAPIView(View):
         )
         if reg is None:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
-        if reg.quarantaine_pointage_at is not None:
+        if reg.est_en_quarantaine:
             return _reponse_lecture_interop_conflictuelle(PointageEnQuarantaine(reg.seance_uuid))
         if reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
@@ -200,7 +217,7 @@ class InteropSeanceAttendusAPIView(View):
         reg = SeancePublicationRegistry.objects.filter(seance_uuid=seance_uuid).first()
         if reg is None:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
-        if reg.quarantaine_pointage_at is not None:
+        if reg.est_en_quarantaine:
             return _reponse_lecture_interop_conflictuelle(PointageEnQuarantaine(reg.seance_uuid))
         if reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
@@ -230,12 +247,30 @@ class InteropEvenementsListAPIView(View):
         if denied:
             return denied
 
-        qs = SyncOutboxEvent.objects.select_related("registre").order_by("id")
+        # Ne jamais masquer un événement suspect en continuant le flux : un
+        # curseur de consommateur pourrait sinon dépasser le trou définitivement.
+        # La barrière considère même les événements déjà acquittés et ceux avant
+        # le curseur fourni, jusqu'à arbitrage et reprise convenus séparément.
         apres = (request.GET.get("apres") or "").strip()
-        if apres.isdigit():
-            qs = qs.filter(id__gt=int(apres))
+        apres_id = None
+        if apres:
+            # Un curseur invalide ne doit pas être silencieusement remplacé par
+            # zéro, ni produire une erreur d'entier hors plage dans la base.
+            if not apres.isascii() or not apres.isdecimal() or len(apres) > 19:
+                return JsonResponse({"detail": "Curseur apres invalide."}, status=400)
+            apres_id = int(apres)
+            if apres_id > 2**63 - 1:
+                return JsonResponse({"detail": "Curseur apres invalide."}, status=400)
+        barriere = premiere_barriere_quarantaine_outbox()
+        qs = SyncOutboxEvent.objects.select_related("registre").order_by("id")
+        if apres_id is not None:
+            if barriere and apres_id >= barriere.evenement_id:
+                return _reponse_outbox_suspendue(barriere)
+            qs = qs.filter(id__gt=apres_id)
         if (request.GET.get("non_consommes") or "").strip() in {"1", "true", "oui"}:
             qs = qs.filter(consomme_par_pull=False)
+        if barriere:
+            qs = qs.filter(id__lt=barriere.evenement_id)
 
         events = [
             {
@@ -252,7 +287,17 @@ class InteropEvenementsListAPIView(View):
             }
             for e in qs[:300]
         ]
-        return JsonResponse({"count": len(events), "evenements": events})
+        # Une quarantaine commise pendant la construction peut invalider la page
+        # entière. Une réponse déjà autorisée ou en vol ne peut pas être rétractée.
+        barriere_finale = premiere_barriere_quarantaine_outbox()
+        if barriere_finale != barriere:
+            return _reponse_outbox_suspendue(barriere_finale or barriere, modification_concurrente=True)
+        if barriere and not events:
+            return _reponse_outbox_suspendue(barriere)
+        reponse = {"count": len(events), "evenements": events}
+        if barriere:
+            reponse["barriere_quarantaine"] = barriere.as_dict()
+        return JsonResponse(reponse)
 
 
 @method_decorator(csrf_exempt, name="dispatch")
@@ -263,17 +308,29 @@ class InteropEvenementAcquitterAPIView(View):
         denied = _verifier_acces_interop(request, write=True)
         if denied:
             return denied
-        # Un push peut acquitter cet événement simultanément. Préserver la
-        # première date déjà enregistrée sans relire puis écraser une valeur
-        # périmée ; supprimer l'échéance de relance devenue sans objet.
-        modifie = SyncOutboxEvent.objects.filter(pk=event_id).update(
-            consomme_par_pull=True,
-            statut_livraison=SyncOutboxEvent.DeliveryStatus.DELIVERED,
-            delivered_at=Coalesce("delivered_at", timezone.now()),
-            next_retry_at=None,
-        )
-        if not modifie:
-            return JsonResponse({"detail": "Événement introuvable."}, status=404)
+        # Verrouiller d'abord le registre comme le callback. Si ce dernier a
+        # commencé pour cet événement, son commit ou rollback est vu avant
+        # d'autoriser l'acquittement. Aucun verrou n'est maintenu sur du réseau.
+        with transaction.atomic():
+            registre_id = SyncOutboxEvent.objects.filter(pk=event_id).values_list("registre_id", flat=True).first()
+            if registre_id is None:
+                return JsonResponse({"detail": "Événement introuvable."}, status=404)
+            registre = SeancePublicationRegistry.objects.select_for_update().filter(pk=registre_id).first()
+            if registre is None:
+                return JsonResponse({"detail": "Événement introuvable."}, status=404)
+            barriere = premiere_barriere_quarantaine_outbox()
+            if barriere and event_id >= barriere.evenement_id:
+                return _reponse_outbox_suspendue(barriere)
+            # Préserver la première date d'un push concurrent, sans rétrograder
+            # DELIVERED ni laisser une échéance de relance devenue sans objet.
+            modifie = SyncOutboxEvent.objects.filter(pk=event_id, registre_id=registre.pk).update(
+                consomme_par_pull=True,
+                statut_livraison=SyncOutboxEvent.DeliveryStatus.DELIVERED,
+                delivered_at=Coalesce("delivered_at", timezone.now()),
+                next_retry_at=None,
+            )
+            if not modifie:
+                return JsonResponse({"detail": "Événement introuvable."}, status=404)
         return JsonResponse({"id": event_id, "status": "acquitte"})
 
 
@@ -430,6 +487,7 @@ class InteropPublierGroupeAPIView(View):
         )
 
 
+@method_decorator(transaction.non_atomic_requests, name="dispatch")
 @method_decorator(csrf_exempt, name="dispatch")
 class InteropFlushOutboxAPIView(View):
     """POST /api/interop/outbox/livrer/ — déclenche la livraison/reprise des événements en attente."""
@@ -442,4 +500,11 @@ class InteropFlushOutboxAPIView(View):
             stats = livrer_evenements_outbox_vers_presences_qr()
         except InteropConfigurationError as exc:
             return JsonResponse({"detail": str(exc)}, status=503)
+        except InteropTransactionLivraisonError as exc:
+            return JsonResponse({"detail": str(exc)}, status=409)
+        if stats.get("suspendue_par_quarantaine"):
+            # Le lot peut déjà avoir livré des événements antérieurs : les
+            # compteurs sont préservés même si la réponse est un conflit.
+            stats["detail"] = "Livraison suspendue à une barrière de quarantaine ; le bilan peut être partiel."
+            return JsonResponse(stats, status=409)
         return JsonResponse(stats)
