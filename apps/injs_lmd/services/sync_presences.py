@@ -1388,11 +1388,17 @@ def notifier_etat_pointage_depuis_presences_qr(
     # même séance jusqu'à la fin de la transaction (SQLite ne le garantit pas).
     reg = SeancePublicationRegistry.objects.select_for_update().get(seance_uuid=seance_uuid)
     if reg.est_en_quarantaine:
+        motif = "QUARANTAINE_EXISTANTE"
+        if reg.quarantaine_pointage_at is not None and not reg.notifications_pointage_quarantaine.exists():
+            # Le nouveau signal rendrait l'absence indétectable par l'inventaire.
+            # Consigner l'observation sur CE signal, sans inventer le précédent.
+            # Les callbacks participants tiennent le verrou du registre ici.
+            motif = NotificationPointageEnQuarantaine.MOTIF_ABSENCE_NOTIFICATION_OBSERVEE
         return _mettre_callback_en_quarantaine(
             reg,
             etat_pointage,
             nb_pointages,
-            "QUARANTAINE_EXISTANTE",
+            motif,
             conserver_date_manquante=reg.quarantaine_pointage_at is None,
         )
     # Même AUCUN/0 sur un registre jamais publié est contradictoire : l'UUID ne

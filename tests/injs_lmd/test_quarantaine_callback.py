@@ -870,3 +870,216 @@ def test_reprogrammation_refuse_notification_sans_date_sur_origine_ou_cible(brou
     )
     assert not SyncOutboxEvent.objects.filter(registre_id__in=[origine.pk, cible.pk]).exists()
     assert suspect.est_en_quarantaine and suspect.quarantaine_pointage_at is None
+
+
+@pytest.fixture
+def registre_date_sans_notification(brouillon, request):
+    """Anomalie fictive : une date de quarantaine, mais aucune notification."""
+    seance, registre = brouillon
+    if getattr(request, "param", "brouillon") == "publiee":
+        registre, _ = publier_seance(seance)
+    date_fictive = datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc)
+    SeancePublicationRegistry.objects.filter(pk=registre.pk).update(quarantaine_pointage_at=date_fictive)
+    registre.refresh_from_db()
+    assert registre.quarantaine_pointage_at == date_fictive
+    assert not registre.notifications_pointage_quarantaine.exists()
+    return seance, registre
+
+
+def _codes_audit_pour_registre(registre):
+    sortie = StringIO()
+    with pytest.raises(CommandError, match="incohérences interop"):
+        call_command("auditer_historiques_interop", stdout=sortie)
+    rapport = json.loads(sortie.getvalue())
+    return next(item["anomalies"] for item in rapport["details"] if item["seance_uuid"] == str(registre.seance_uuid))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("registre_date_sans_notification", ["brouillon", "publiee"], indirect=True)
+def test_callback_conserve_lobservation_de_notification_initialement_absente(
+    registre_date_sans_notification, client, acces
+):
+    seance, registre = registre_date_sans_notification
+    codes_avant = _codes_audit_pour_registre(registre)
+    assert "QUARANTAINE_SANS_NOTIFICATION" in codes_avant
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" not in codes_avant
+    avant = SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get()
+    seance_avant = Seance.objects.filter(pk=seance.pk).values().get()
+    photos = list(registre.instantanes_attendus.order_by("pk").values())
+    evenements = list(registre.evenements_sync.order_by("pk").values())
+
+    payload = {"etat_pointage": "CLOTUREE", "nb_pointages": 2}
+    response = _poster(client, registre, payload, acces)
+    assert response.status_code == 409 and response.json()["resume_enregistre"] is True
+    notification = registre.notifications_pointage_quarantaine.get()
+    assert (notification.etat_pointage, notification.nb_pointages) == ("CLOTUREE", 2)
+    assert notification.motif == "QUARANTAINE_SANS_NOTIFICATION"
+    assert notification.recu_at is not None  # date du nouveau signal, pas de celui qui manque
+    premiere_trace = NotificationPointageEnQuarantaine.objects.filter(pk=notification.pk).values().get()
+    for _ in range(2):
+        assert _poster(client, registre, payload, acces).status_code == 409
+    assert _poster(client, registre, {"etat_pointage": "AUCUN", "nb_pointages": 0}, acces).status_code == 409
+    assert registre.notifications_pointage_quarantaine.count() == 2
+    assert NotificationPointageEnQuarantaine.objects.filter(pk=notification.pk).values().get() == premiere_trace
+    assert (
+        registre.notifications_pointage_quarantaine.exclude(pk=notification.pk).get().motif == "QUARANTAINE_EXISTANTE"
+    )
+
+    codes_apres = _codes_audit_pour_registre(registre)
+    assert "CALLBACK_POINTAGE_EN_QUARANTAINE" in codes_apres
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" in codes_apres
+    assert "QUARANTAINE_SANS_NOTIFICATION" not in codes_apres
+    assert SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get() == avant
+    assert Seance.objects.filter(pk=seance.pk).values().get() == seance_avant
+    assert list(registre.instantanes_attendus.order_by("pk").values()) == photos
+    assert list(registre.evenements_sync.order_by("pk").values()) == evenements
+    assert registre.est_verrouillee_par_pointage
+
+
+@pytest.mark.django_db
+def test_absence_de_notification_ne_peut_pas_etre_inventee_sur_quarantaine_coherente(brouillon):
+    _, registre = brouillon
+    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="OUVERTE_EN_COURS")
+    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=2)
+    codes = _codes_audit_pour_registre(registre)
+    assert "QUARANTAINE_SANS_NOTIFICATION" not in codes
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" not in codes
+    assert not registre.notifications_pointage_quarantaine.filter(motif="QUARANTAINE_SANS_NOTIFICATION").exists()
+
+
+@pytest.mark.django_db
+def test_observation_survit_si_date_manquante_et_ne_modifie_pas_les_traces(registre_date_sans_notification):
+    _, registre = registre_date_sans_notification
+    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=2)
+    trace = list(registre.notifications_pointage_quarantaine.values())
+    SeancePublicationRegistry.objects.filter(pk=registre.pk).update(quarantaine_pointage_at=None)
+    registre.refresh_from_db()
+    codes = _codes_audit_pour_registre(registre)
+    assert "NOTIFICATION_QUARANTAINE_SANS_VERROU" in codes
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" in codes
+    resultat = notifier_etat_pointage_depuis_presences_qr(
+        str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=2
+    )
+    assert isinstance(resultat, CallbackEnQuarantaine)
+    registre.refresh_from_db()
+    assert registre.quarantaine_pointage_at is None and registre.est_verrouillee_par_pointage
+    assert list(registre.notifications_pointage_quarantaine.values()) == trace
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" in _codes_audit_pour_registre(registre)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mode", ["rollback", "echec_ecriture"])
+def test_observation_sans_notification_est_atomique_avec_le_nouveau_signal(
+    registre_date_sans_notification, monkeypatch, mode
+):
+    _, registre = registre_date_sans_notification
+    avant = SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get()
+    if mode == "echec_ecriture":
+
+        def panne(*_args, **_kwargs):
+            raise RuntimeError("panne fictive")
+
+        monkeypatch.setattr(NotificationPointageEnQuarantaine.objects, "get_or_create", panne)
+        with pytest.raises(RuntimeError, match="panne fictive"):
+            notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE")
+    else:
+        with pytest.raises(RuntimeError, match="rollback fictif"), transaction.atomic():
+            resultat = notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE")
+            assert isinstance(resultat, CallbackEnQuarantaine)
+            assert registre.notifications_pointage_quarantaine.get().motif == "QUARANTAINE_SANS_NOTIFICATION"
+            raise RuntimeError("rollback fictif")
+    assert SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get() == avant
+    assert not registre.notifications_pointage_quarantaine.exists()
+    codes = _codes_audit_pour_registre(registre)
+    assert "QUARANTAINE_SANS_NOTIFICATION" in codes
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" not in codes
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("payload", [{"etat_pointage": "INVALIDE"}, {"etat_pointage": "CLOTUREE", "nb_pointages": -1}])
+def test_signal_invalide_ou_non_autorise_ne_cree_pas_observation(
+    registre_date_sans_notification, client, acces, payload
+):
+    _, registre = registre_date_sans_notification
+    avant = SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get()
+    assert _poster(client, registre, {"etat_pointage": "CLOTUREE"}, {}).status_code == 401
+    assert _poster(client, registre, payload, acces).status_code == 400
+    assert not registre.notifications_pointage_quarantaine.exists()
+    assert SeancePublicationRegistry.objects.filter(pk=registre.pk).values().get() == avant
+    assert "QUARANTAINE_SANS_NOTIFICATION" in _codes_audit_pour_registre(registre)
+
+
+@pytest.mark.django_db
+def test_audit_de_lobservation_reste_en_lecture_seule(registre_date_sans_notification):
+    from django.db import connection
+
+    _, registre = registre_date_sans_notification
+    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=2)
+    avant = (list(SeancePublicationRegistry.objects.values()), list(NotificationPointageEnQuarantaine.objects.values()))
+    with CaptureQueriesContext(connection) as requetes:
+        codes = _codes_audit_pour_registre(registre)
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" in codes
+    assert not any(q["sql"].lstrip().upper().startswith(("INSERT ", "UPDATE ", "DELETE ")) for q in requetes)
+    assert avant == (
+        list(SeancePublicationRegistry.objects.values()),
+        list(NotificationPointageEnQuarantaine.objects.values()),
+    )
+
+
+@pytest.mark.django_db
+def test_aucune_inference_retroactive_si_seul_un_signal_ancien_est_visible(registre_date_sans_notification):
+    _, registre = registre_date_sans_notification
+    # Simuler une notification écrite par une ancienne version qui n'a pas
+    # enregistré l'observation : l'absence passée est devenue indétectable.
+    NotificationPointageEnQuarantaine.objects.create(
+        registre=registre, etat_pointage="CLOTUREE", nb_pointages=2, motif="QUARANTAINE_EXISTANTE"
+    )
+    codes = _codes_audit_pour_registre(registre)
+    assert "QUARANTAINE_SANS_NOTIFICATION" not in codes
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" not in codes
+    assert "CALLBACK_POINTAGE_EN_QUARANTAINE" in codes
+    resultat = notifier_etat_pointage_depuis_presences_qr(
+        str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=2
+    )
+    assert isinstance(resultat, CallbackEnQuarantaine)
+    assert registre.notifications_pointage_quarantaine.count() == 1
+    assert registre.notifications_pointage_quarantaine.get().motif == "QUARANTAINE_EXISTANTE"
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" not in _codes_audit_pour_registre(registre)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("registre_date_sans_notification", ["publiee"], indirect=True)
+def test_outbox_reste_suspendue_avant_et_apres_lobservation(registre_date_sans_notification, client, acces):
+    _, registre = registre_date_sans_notification
+    evenement = registre.evenements_sync.get(event_type="SEANCE_PUBLIEE")
+    avant = SyncOutboxEvent.objects.filter(pk=evenement.pk).values().get()
+    for etape in ("avant", "apres"):
+        if etape == "apres":
+            resultat = notifier_etat_pointage_depuis_presences_qr(
+                str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=2
+            )
+            assert isinstance(resultat, CallbackEnQuarantaine)
+        response = client.get("/api/interop/evenements/", **acces)
+        assert response.status_code == 409
+        assert response.json()["barriere_quarantaine"]["evenement_id"] == evenement.pk
+        assert client.post(f"/api/interop/evenements/{evenement.pk}/acquitter/", **acces).status_code == 409
+    assert SyncOutboxEvent.objects.filter(pk=evenement.pk).values().get() == avant
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" in _codes_audit_pour_registre(registre)
+
+
+@pytest.mark.django_db
+def test_suppression_directe_du_signal_marque_perd_lobservation(registre_date_sans_notification):
+    """Limite caractérisée : le marqueur n'est pas un journal indépendant inviolable."""
+    _, registre = registre_date_sans_notification
+    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=2)
+    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="DEJA_POINTEE", nb_pointages=3)
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" in _codes_audit_pour_registre(registre)
+    # Écriture directe hors protocole : aucune route d'application ne propose
+    # cette suppression. La seconde notification et le verrou restent présents.
+    NotificationPointageEnQuarantaine.objects.filter(registre=registre, motif="QUARANTAINE_SANS_NOTIFICATION").delete()
+    registre.refresh_from_db()
+    codes = _codes_audit_pour_registre(registre)
+    assert "CALLBACK_POINTAGE_EN_QUARANTAINE" in codes
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" not in codes
+    assert "QUARANTAINE_SANS_NOTIFICATION" not in codes
+    assert registre.est_verrouillee_par_pointage and registre.notifications_pointage_quarantaine.count() == 1

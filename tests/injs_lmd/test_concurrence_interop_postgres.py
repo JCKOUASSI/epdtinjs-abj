@@ -3626,3 +3626,92 @@ def test_notification_sans_date_reste_protectrice_apres_callback_concurrent(sean
     assert registre.est_en_quarantaine and registre.quarantaine_pointage_at is None
     signaux = set(registre.notifications_pointage_quarantaine.values_list("etat_pointage", "nb_pointages"))
     assert signaux == ({("DEJA_POINTEE", 1), ("CLOTUREE", 2)} if commit else {("DEJA_POINTEE", 1)})
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("premier_commit", [True, False])
+@pytest.mark.parametrize("rejeu_identique", [True, False])
+def test_callbacks_concurrents_preservent_lobservation_de_notification_initialement_absente(
+    seance_publiee_commise, premier_commit, rejeu_identique
+):
+    """Le premier commit visible porte l'observation ; un rollback ne la fabrique pas."""
+    from apps.injs_lmd.management.commands.auditer_historiques_interop import _conflits
+
+    _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    date_fictive = datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc)
+
+    def preparer():
+        SeancePublicationRegistry.objects.filter(pk=registre_id).update(quarantaine_pointage_at=date_fictive)
+        assert not NotificationPointageEnQuarantaine.objects.filter(registre_id=registre_id).exists()
+        return SeancePublicationRegistry.objects.filter(pk=registre_id).values().get()
+
+    avant = _seul_fil(preparer)
+    pret = threading.Event()
+    liberer = threading.Event()
+    pids = [queue.Queue(maxsize=1), queue.Queue(maxsize=1)]
+
+    def premier():
+        def operation():
+            try:
+                with transaction.atomic():
+                    pids[0].put(connection.connection.get_backend_pid())
+                    resultat = notifier_etat_pointage_depuis_presences_qr(
+                        identifiant, etat_pointage="CLOTUREE", nb_pointages=2
+                    )
+                    assert isinstance(resultat, sync_presences.CallbackEnQuarantaine)
+                    trace = NotificationPointageEnQuarantaine.objects.get(registre_id=registre_id)
+                    assert trace.motif == "QUARANTAINE_SANS_NOTIFICATION"
+                    pret.set()
+                    if not liberer.wait(timeout=8):
+                        raise TimeoutError("Le test n'a pas libéré le callback.")
+                    if not premier_commit:
+                        raise RuntimeError("rollback fictif")
+            except RuntimeError as exc:
+                assert not premier_commit and str(exc) == "rollback fictif"
+                return "rollback"
+            return "commit"
+
+        return _dans_fil(operation)
+
+    def second():
+        def operation():
+            pids[1].put(connection.connection.get_backend_pid())
+            return notifier_etat_pointage_depuis_presences_qr(
+                identifiant,
+                etat_pointage="CLOTUREE" if rejeu_identique else "DEJA_POINTEE",
+                nb_pointages=2 if rejeu_identique else 3,
+            )
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier_resultat = executeur.submit(premier)
+        try:
+            assert pret.wait(timeout=8)
+            bloqueur = pids[0].get(timeout=8)
+            second_resultat = executeur.submit(second)
+            bloque = pids[1].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "Le second callback n'attend pas le registre."
+        finally:
+            liberer.set()
+        assert premier_resultat.result(timeout=30) == ("commit" if premier_commit else "rollback")
+        assert isinstance(second_resultat.result(timeout=30), sync_presences.CallbackEnQuarantaine)
+
+    registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+    assert SeancePublicationRegistry.objects.filter(pk=registre_id).values().get() == avant
+    signaux = list(
+        registre.notifications_pointage_quarantaine.order_by("pk").values_list("etat_pointage", "nb_pointages", "motif")
+    )
+    marqueur = "QUARANTAINE_SANS_NOTIFICATION"
+    if premier_commit and not rejeu_identique:
+        attendu = [("CLOTUREE", 2, marqueur), ("DEJA_POINTEE", 3, "QUARANTAINE_EXISTANTE")]
+    elif premier_commit or rejeu_identique:
+        attendu = [("CLOTUREE", 2, marqueur)]
+    else:
+        attendu = [("DEJA_POINTEE", 3, marqueur)]
+    assert signaux == attendu
+    codes = _conflits(registre)
+    assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" in codes
+    assert "QUARANTAINE_SANS_NOTIFICATION" not in codes
+    assert registre.est_verrouillee_par_pointage
+    assert list(registre.evenements_sync.values_list("payload", flat=True)) == [{"version": 1}]

@@ -987,7 +987,11 @@ class NotificationPointageEnQuarantaine(models.Model):
 
     Sans identifiant de notification distant, les mêmes état et compteur sont
     dédupliqués par registre : il ne s'agit pas d'un journal de tous les appels.
+    Le motif d'absence indique ce qui était visible juste avant ce nouveau
+    signal, pas le contenu ni la date d'un signal antérieur manquant.
     """
+
+    MOTIF_ABSENCE_NOTIFICATION_OBSERVEE = "QUARANTAINE_SANS_NOTIFICATION"
 
     registre = models.ForeignKey(
         SeancePublicationRegistry,

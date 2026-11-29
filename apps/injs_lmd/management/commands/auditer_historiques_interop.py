@@ -7,7 +7,7 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
 
-from apps.injs_lmd.models import SeancePublicationRegistry, SyncOutboxEvent
+from apps.injs_lmd.models import NotificationPointageEnQuarantaine, SeancePublicationRegistry, SyncOutboxEvent
 from apps.injs_lmd.services.sync_presences import (
     InstantaneAttendusIndisponible,
     InstantaneClotureIndisponible,
@@ -33,13 +33,21 @@ def _conflits(registre: SeancePublicationRegistry) -> list[str]:
     if registre.statut == "BROUILLON" and registre.est_publiee_au_moins_une_fois:
         erreurs.append("BROUILLON_DEJA_PUBLIE")
     en_quarantaine = registre.quarantaine_pointage_at is not None
-    notifications = registre.notifications_pointage_quarantaine.exists()
+    signaux = registre.notifications_pointage_quarantaine
+    notifications = signaux.exists()
     if en_quarantaine:
         erreurs.append("CALLBACK_POINTAGE_EN_QUARANTAINE")
         if not notifications:
             erreurs.append("QUARANTAINE_SANS_NOTIFICATION")
     elif notifications:
         erreurs.append("NOTIFICATION_QUARANTAINE_SANS_VERROU")
+    if (
+        notifications
+        and signaux.filter(motif=NotificationPointageEnQuarantaine.MOTIF_ABSENCE_NOTIFICATION_OBSERVEE).exists()
+    ):
+        # Une absence constatée avant un nouveau signal ne signifie pas que ce
+        # signal est le premier ni que son contenu reconstitue celui manquant.
+        erreurs.append("QUARANTAINE_SANS_NOTIFICATION_OBSERVEE")
 
     if _est_cloture(registre):
         if registre.statut != "CLOTUREE" or registre.etat_pointage != "CLOTUREE":
