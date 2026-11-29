@@ -896,6 +896,13 @@ class SeancePublicationRegistry(models.Model):
         db_index=True,
     )
     nb_pointages_signales = models.PositiveIntegerField(default=0)
+    quarantaine_pointage_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        db_index=True,
+        help_text="Protection conservatoire après un callback contradictoire ; ne prouve pas un pointage réel.",
+    )
     version = models.PositiveIntegerField(default=1)
     est_publiee_au_moins_une_fois = models.BooleanField(default=False)
     motif_annulation = models.CharField(max_length=255, blank=True, default="")
@@ -945,10 +952,42 @@ class SeancePublicationRegistry(models.Model):
             }
             or self.statut == self.StatutPublication.CLOTUREE
             or self.nb_pointages_signales > 0
+            or self.quarantaine_pointage_at is not None
         )
 
     def __str__(self) -> str:
         return f"Séance {self.seance_uuid} [{self.statut} v{self.version}]"
+
+
+class NotificationPointageEnQuarantaine(models.Model):
+    """Signal normalisé conservé sans prétendre qu'il a été appliqué.
+
+    Sans identifiant de notification distant, les mêmes état et compteur sont
+    dédupliqués par registre : il ne s'agit pas d'un journal de tous les appels.
+    """
+
+    registre = models.ForeignKey(
+        SeancePublicationRegistry,
+        on_delete=models.PROTECT,
+        related_name="notifications_pointage_quarantaine",
+    )
+    etat_pointage = models.CharField(max_length=20, choices=SeancePublicationRegistry.EtatPointageExterne.choices)
+    nb_pointages = models.PositiveIntegerField()
+    motif = models.CharField(max_length=40)
+    recu_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Notification de pointage en quarantaine"
+        verbose_name_plural = "Notifications de pointage en quarantaine"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["registre", "etat_pointage", "nb_pointages"],
+                name="uniq_quarantaine_signal_pointage",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.registre.seance_uuid} — {self.etat_pointage} ({self.nb_pointages})"
 
 
 class InstantaneAttendusSeance(models.Model):

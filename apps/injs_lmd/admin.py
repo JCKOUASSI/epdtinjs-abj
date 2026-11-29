@@ -20,6 +20,7 @@ from apps.injs_lmd.models import (
     MaquetteLMDRef,
     MentionRef,
     NiveauRef,
+    NotificationPointageEnQuarantaine,
     ParcoursRef,
     PeriodeProfilLMD,
     SalleProfilINJS,
@@ -138,10 +139,18 @@ class SeancePublicationRegistryAdmin(HistoriqueInteropLectureSeuleAdmin):
         "snapshot_heure_debut",
         "statut",
         "etat_pointage",
+        "quarantaine_pointage_at",
         "version",
     )
     list_filter = ("statut", "etat_pointage", "type_seance", "formation")
     search_fields = ("seance_uuid", "cle_logique", "snapshot_formateur_nom", "snapshot_salle_nom")
+
+
+@admin.register(NotificationPointageEnQuarantaine)
+class NotificationPointageEnQuarantaineAdmin(HistoriqueInteropLectureSeuleAdmin):
+    list_display = ("registre", "etat_pointage", "nb_pointages", "motif", "recu_at")
+    list_filter = ("motif", "etat_pointage")
+    search_fields = ("registre__seance_uuid",)
 
 
 @admin.register(SyncOutboxEvent)

@@ -46,7 +46,9 @@ def empecher_mutualisation_seance_protegee(sender, instance, action, reverse, pk
         ids = [instance.pk]
     verrouilles = registres.select_for_update().filter(pk__in=ids).order_by("pk")
     if any(registre.est_verrouillee_par_pointage for registre in verrouilles):
-        raise ValidationError("Modification des groupes mutualisés refusée : une séance est ouverte ou pointée.")
+        raise ValidationError(
+            "Modification des groupes mutualisés refusée : une séance est protégée ou en quarantaine."
+        )
 
 
 def _verifier_groupe_avant_suppression(instance: Groupe, using: str) -> None:

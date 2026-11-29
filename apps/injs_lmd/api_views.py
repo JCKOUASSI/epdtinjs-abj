@@ -37,8 +37,10 @@ from apps.injs_lmd.models import (
     UniteEnseignementRef,
 )
 from apps.injs_lmd.services.sync_presences import (
+    CallbackEnQuarantaine,
     InteropConfigurationError,
     LectureInteropConflit,
+    PointageEnQuarantaine,
     SeanceVerrouilleeError,
     construire_payload_synchronisation,
     depublier_seance,
@@ -176,7 +178,11 @@ class InteropSeanceDetailAPIView(View):
             .filter(seance_uuid=seance_uuid)
             .first()
         )
-        if reg is None or reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
+        if reg is None:
+            return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
+        if reg.quarantaine_pointage_at is not None:
+            return _reponse_lecture_interop_conflictuelle(PointageEnQuarantaine(reg.seance_uuid))
+        if reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
         try:
             return JsonResponse(construire_payload_synchronisation(reg, event_type="SNAPSHOT"))
@@ -192,7 +198,11 @@ class InteropSeanceAttendusAPIView(View):
         if denied:
             return denied
         reg = SeancePublicationRegistry.objects.filter(seance_uuid=seance_uuid).first()
-        if reg is None or reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
+        if reg is None:
+            return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
+        if reg.quarantaine_pointage_at is not None:
+            return _reponse_lecture_interop_conflictuelle(PointageEnQuarantaine(reg.seance_uuid))
+        if reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
         try:
             statut, version, attendus = lire_attendus_interop(reg)
@@ -306,6 +316,18 @@ class InteropNotifierPointageAPIView(View):
             return _reponse_lecture_interop_conflictuelle(exc)
         except ValidationError as exc:
             return JsonResponse({"detail": str(exc)}, status=400)
+        if isinstance(reg, CallbackEnQuarantaine):
+            # Retourner normalement après la transaction du service : lever ici
+            # dans une transaction englobante annulerait aussi la protection.
+            return JsonResponse(
+                {
+                    "detail": str(PointageEnQuarantaine(reg.seance_uuid)),
+                    "seance_uuid": reg.seance_uuid,
+                    "mise_en_quarantaine": True,
+                    "resume_enregistre": True,
+                },
+                status=409,
+            )
         return JsonResponse(
             {
                 "seance_uuid": str(reg.seance_uuid),

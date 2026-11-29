@@ -14,6 +14,7 @@ from apps.groupes.models import Groupe, GroupeAuditeur
 from apps.injs_lmd.models import SeancePublicationRegistry, SyncOutboxEvent
 from apps.injs_lmd.services import sync_presences
 from apps.injs_lmd.services.sync_presences import (
+    CallbackEnQuarantaine,
     SeanceVerrouilleeError,
     depublier_seance,
     notifier_etat_pointage_depuis_presences_qr,
@@ -295,12 +296,14 @@ def test_service_refuse_nombre_invalide_sans_mutation(registre, nombre):
 
 
 @pytest.mark.django_db
-def test_etat_historique_inconnu_est_refuse_sans_ecriture(registre):
+def test_etat_historique_inconnu_est_preserve_et_callback_en_quarantaine(registre):
     registre.etat_pointage = "NON_RECONNU"
     registre.save(update_fields=["etat_pointage"])
-    with pytest.raises(ValidationError, match="vérification administrative"):
-        notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE")
+    resultat = notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE")
+    assert isinstance(resultat, CallbackEnQuarantaine)
     registre.refresh_from_db()
     assert (registre.statut, registre.etat_pointage, registre.version) == ("PUBLIEE", "NON_RECONNU", 1)
+    assert registre.est_verrouillee_par_pointage
+    assert registre.notifications_pointage_quarantaine.get().motif == "ETAT_ENREGISTRE_INVALIDE"
     assert not registre.instantanes_attendus.exists()
     assert not registre.evenements_sync.exists()

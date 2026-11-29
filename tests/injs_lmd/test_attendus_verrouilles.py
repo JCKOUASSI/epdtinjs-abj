@@ -658,10 +658,11 @@ def test_publication_refuse_brouillon_avec_evenement_et_conserve_ses_traces(
 
 
 @pytest.mark.django_db
-def test_caracterisation_callback_cloture_brouillon_suspect(seance_brouillon, client, acces_interop):
-    """Limite connue à arbitrer : ce résultat ne constitue pas le comportement cible."""
+def test_callback_cloture_brouillon_suspect_conserve_traces_et_protege(seance_brouillon, client, acces_interop):
+    """La clôture contradictoire n'écrase rien et déclenche une protection conservatoire."""
     _, registre = seance_brouillon
-    registre.dernier_payload = {"trace_preexistante": "fictive"}
+    ancien_payload = {"trace_preexistante": "fictive"}
+    registre.dernier_payload = ancien_payload
     registre.save(update_fields=["dernier_payload"])
     ancien = SyncOutboxEvent.objects.create(
         registre=registre,
@@ -672,49 +673,32 @@ def test_caracterisation_callback_cloture_brouillon_suspect(seance_brouillon, cl
     )
     response = client.post(
         f"/api/interop/seances/{registre.seance_uuid}/notifier-pointage/",
-        data=json.dumps({"etat_pointage": "CLOTUREE"}),
+        data=json.dumps({"etat_pointage": "CLOTUREE", "nb_pointages": 2}),
         content_type="application/json",
         **acces_interop,
     )
-    assert response.status_code == 200
+    assert response.status_code == 409
+    assert response.json()["seance_uuid"] == str(registre.seance_uuid)
+    assert response.json()["mise_en_quarantaine"] is True
+    assert response.json()["resume_enregistre"] is True
     registre.refresh_from_db()
     ancien.refresh_from_db()
-    assert not registre.est_publiee_au_moins_une_fois and registre.statut == "CLOTUREE"
-    assert registre.dernier_payload["event_type"] == "SEANCE_CLOTUREE"  # ancienne valeur écrasée
-    assert ancien.payload == {"conserve": True}  # l'ancien événement reste présent
+    assert (registre.statut, registre.etat_pointage, registre.version) == ("BROUILLON", "AUCUN", 1)
+    assert not registre.est_publiee_au_moins_une_fois and registre.est_verrouillee_par_pointage
+    assert registre.dernier_payload == ancien_payload and ancien.payload == {"conserve": True}
+    assert registre.evenements_sync.count() == 1 and not registre.instantanes_attendus.exists()
+    assert registre.quarantaine_pointage_at is not None
+    notification = registre.notifications_pointage_quarantaine.get()
+    assert (notification.etat_pointage, notification.nb_pointages, notification.motif) == (
+        "CLOTUREE",
+        2,
+        "REGISTRE_JAMAIS_PUBLIE",
+    )
     sortie = StringIO()
     with pytest.raises(CommandError, match="incohérences interop"):
         call_command("auditer_historiques_interop", stdout=sortie)
     assert "REGISTRE_JAMAIS_PUBLIE_NON_VIDE" in sortie.getvalue()
-
-
-@pytest.mark.django_db
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Callback sur brouillon suspect : préserver les traces tout en protégeant le pointage reste à concevoir.",
-)
-def test_callback_brouillon_suspect_devrait_preserver_payload_et_protection(seance_brouillon, client, acces_interop):
-    _, registre = seance_brouillon
-    ancien_payload = {"trace_preexistante": "fictive"}
-    registre.dernier_payload = ancien_payload
-    registre.save(update_fields=["dernier_payload"])
-    SyncOutboxEvent.objects.create(
-        registre=registre,
-        event_type="SEANCE_PUBLIEE",
-        seance_version=1,
-        idempotency_key="callback-brouillon-cible-fictive",
-        payload={"conserve": True},
-    )
-    client.post(
-        f"/api/interop/seances/{registre.seance_uuid}/notifier-pointage/",
-        data=json.dumps({"etat_pointage": "CLOTUREE"}),
-        content_type="application/json",
-        **acces_interop,
-    )
-    registre.refresh_from_db()
-    assert registre.dernier_payload == ancien_payload
-    assert registre.est_verrouillee_par_pointage
+    assert "CALLBACK_POINTAGE_EN_QUARANTAINE" in sortie.getvalue()
 
 
 @pytest.mark.django_db

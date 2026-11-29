@@ -39,7 +39,12 @@ from apps.groupes.repositories import ConfigGroupeRepository, GroupeRepository, 
 from apps.groupes.services import GroupeService
 from apps.injs_lmd import api_views as interop_api
 from apps.injs_lmd import signals as interop_signals
-from apps.injs_lmd.models import InstantaneAttendusSeance, SeancePublicationRegistry, SyncOutboxEvent
+from apps.injs_lmd.models import (
+    InstantaneAttendusSeance,
+    NotificationPointageEnQuarantaine,
+    SeancePublicationRegistry,
+    SyncOutboxEvent,
+)
 from apps.injs_lmd.services import sync_presences
 from apps.injs_lmd.services.sync_presences import (
     SeanceVerrouilleeError,
@@ -111,7 +116,9 @@ def evenement_commis(db):
                 date_debut=datetime.date(2035, 1, 1),
                 date_fin=datetime.date(2035, 12, 31),
             )
-            registre = SeancePublicationRegistry.objects.create(formation=formation, statut="PUBLIEE")
+            registre = SeancePublicationRegistry.objects.create(
+                formation=formation, statut="PUBLIEE", est_publiee_au_moins_une_fois=True
+            )
             evenement = SyncOutboxEvent.objects.create(
                 registre=registre,
                 event_type="SEANCE_PUBLIEE",
@@ -133,6 +140,7 @@ def evenement_commis(db):
                 # Cette formation et tous ses registres ont été créés uniquement
                 # pour ce test, dans le cluster jetable. La protection normale
                 # des parents exige de retirer explicitement ces données fictives.
+                NotificationPointageEnQuarantaine.objects.filter(registre__formation_id=formation_id).delete()
                 SeancePublicationRegistry.objects.filter(formation_id=formation_id).delete()
                 Formation.objects.filter(pk=formation_id).delete()
                 TypeFormation.objects.filter(pk=type_id).delete()
@@ -184,6 +192,7 @@ def seance_publiee_commise(evenement_commis):
                 # Uniquement cette formation fictive du cluster jetable. Les
                 # scénarios de première publication peuvent remplacer le registre
                 # initial : retirer tous ceux créés pour ce test avant le parent.
+                NotificationPointageEnQuarantaine.objects.filter(registre__formation_id=formation_id).delete()
                 SeancePublicationRegistry.objects.filter(formation_id=formation_id).delete()
                 Seance.objects.filter(pk=seance_id).delete()
                 Groupe.objects.filter(pk=groupe_id).delete()
@@ -2648,3 +2657,414 @@ def test_ouverture_et_mutualisation_m2m_se_serialisent_sur_le_registre(
         )
     finally:
         _seul_fil(lambda: Auditeur.objects.filter(pk=auditeur_id).delete())
+
+
+def _preparer_brouillon_commis(registre_id, *, avec_trace):
+    """Créer un brouillon fictif commis, sans jamais toucher à une base existante."""
+
+    def modifier():
+        with transaction.atomic():
+            if not avec_trace:
+                SyncOutboxEvent.objects.filter(registre_id=registre_id).delete()
+            SeancePublicationRegistry.objects.filter(pk=registre_id).update(
+                statut="BROUILLON",
+                etat_pointage="AUCUN",
+                nb_pointages_signales=0,
+                est_publiee_au_moins_une_fois=False,
+                dernier_payload={"ancien": "fictif"} if avec_trace else {},
+            )
+
+    _seul_fil(modifier)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("rejeu_identique", [True, False])
+def test_callbacks_quarantaine_concurrents_serialisent_et_conservent_les_signaux(
+    seance_publiee_commise, rejeu_identique
+):
+    _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    _preparer_brouillon_commis(registre_id, avec_trace=True)
+    premier_dans_transaction = threading.Event()
+    liberer = threading.Event()
+    pids = [queue.Queue(maxsize=1), queue.Queue(maxsize=1)]
+
+    def premier():
+        def operation():
+            with transaction.atomic():
+                pids[0].put(connection.connection.get_backend_pid())
+                resultat = notifier_etat_pointage_depuis_presences_qr(
+                    identifiant, etat_pointage="CLOTUREE", nb_pointages=2
+                )
+                premier_dans_transaction.set()
+                if not liberer.wait(timeout=8):
+                    raise TimeoutError("Le test n'a pas libéré la quarantaine.")
+                return resultat
+
+        return _dans_fil(operation)
+
+    def second():
+        def operation():
+            pids[1].put(connection.connection.get_backend_pid())
+            return notifier_etat_pointage_depuis_presences_qr(
+                identifiant, etat_pointage="CLOTUREE" if rejeu_identique else "DEJA_POINTEE", nb_pointages=2
+            )
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier_resultat = executeur.submit(premier)
+        try:
+            assert premier_dans_transaction.wait(timeout=8)
+            bloqueur = pids[0].get(timeout=8)
+            second_resultat = executeur.submit(second)
+            bloque = pids[1].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "Le second callback n'attend pas le registre."
+        finally:
+            liberer.set()
+        assert isinstance(premier_resultat.result(timeout=30), sync_presences.CallbackEnQuarantaine)
+        assert isinstance(second_resultat.result(timeout=30), sync_presences.CallbackEnQuarantaine)
+
+    registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+    assert registre.est_verrouillee_par_pointage
+    assert (registre.statut, registre.etat_pointage, registre.version) == ("BROUILLON", "AUCUN", 1)
+    assert registre.dernier_payload == {"ancien": "fictif"}
+    assert list(registre.evenements_sync.values_list("payload", flat=True)) == [{"version": 1}]
+    assert not registre.instantanes_attendus.exists()
+    signaux = list(
+        registre.notifications_pointage_quarantaine.order_by("pk").values_list("etat_pointage", "nb_pointages")
+    )
+    assert signaux == ([("CLOTUREE", 2)] if rejeu_identique else [("CLOTUREE", 2), ("DEJA_POINTEE", 2)])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "operation", ["publication", "suppression", "modification", "regeneration", "m2m", "m2m_inverse"]
+)
+def test_operation_attend_quarantaine_du_brouillon_et_refuse_de_le_modifier(seance_publiee_commise, operation):
+    seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    _preparer_brouillon_commis(registre_id, avec_trace=False)
+    protection_ecrite = threading.Event()
+    liberer = threading.Event()
+    pids = [queue.Queue(maxsize=1), queue.Queue(maxsize=1)]
+
+    def callback():
+        def notifier():
+            with transaction.atomic():
+                pids[0].put(connection.connection.get_backend_pid())
+                resultat = notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE")
+                protection_ecrite.set()
+                if not liberer.wait(timeout=8):
+                    raise TimeoutError("Le test n'a pas libéré le callback.")
+                return resultat
+
+        return _dans_fil(notifier)
+
+    def mutation():
+        def modifier():
+            pids[1].put(connection.connection.get_backend_pid())
+            seance = Seance.objects.get(pk=seance_id)
+            try:
+                with transaction.atomic():
+                    if operation == "publication":
+                        publier_seance(seance)
+                    elif operation == "suppression":
+                        annuler_ou_supprimer_seance(seance)
+                    elif operation == "modification":
+                        enregistrer_modification_seance(seance)
+                    elif operation == "regeneration":
+                        preparer_regeneration_groupe(seance.groupe_id)
+                    elif operation == "m2m":
+                        SeancePublicationRegistry.objects.get(pk=registre_id).groupes_mutualises.add(seance.groupe)
+                    else:
+                        seance.groupe.registres_seances_mutualisees.add(
+                            SeancePublicationRegistry.objects.get(pk=registre_id)
+                        )
+            except (sync_presences.LectureInteropConflit, ValidationError):
+                return "refusee"
+            return "modifiee"
+
+        return _dans_fil(modifier)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier = executeur.submit(callback)
+        try:
+            assert protection_ecrite.wait(timeout=8)
+            bloqueur = pids[0].get(timeout=8)
+            second = executeur.submit(mutation)
+            bloque = pids[1].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "La mutation n'attend pas le verrou du registre."
+        finally:
+            liberer.set()
+        assert isinstance(premier.result(timeout=30), sync_presences.CallbackEnQuarantaine)
+        assert second.result(timeout=30) == "refusee"
+
+    registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+    assert registre.est_verrouillee_par_pointage and registre.seance_id == seance_id
+    assert registre.notifications_pointage_quarantaine.count() == 1
+    assert not registre.evenements_sync.exists() and not registre.instantanes_attendus.exists()
+    assert not registre.groupes_mutualises.exists()
+
+
+@pytest.mark.django_db
+def test_publication_commise_avant_callback_sur_brouillon_permet_la_cloture_normale(seance_publiee_commise):
+    seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    _preparer_brouillon_commis(registre_id, avec_trace=False)
+    publication_ecrite = threading.Event()
+    liberer = threading.Event()
+    pids = [queue.Queue(maxsize=1), queue.Queue(maxsize=1)]
+
+    def publication():
+        def operation():
+            with transaction.atomic():
+                pids[0].put(connection.connection.get_backend_pid())
+                publier_seance(Seance.objects.get(pk=seance_id))
+                publication_ecrite.set()
+                if not liberer.wait(timeout=8):
+                    raise TimeoutError("Le test n'a pas libéré la publication.")
+
+        return _dans_fil(operation)
+
+    def callback():
+        def operation():
+            pids[1].put(connection.connection.get_backend_pid())
+            return notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE", nb_pointages=2)
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier = executeur.submit(publication)
+        try:
+            assert publication_ecrite.wait(timeout=8)
+            bloqueur = pids[0].get(timeout=8)
+            second = executeur.submit(callback)
+            bloque = pids[1].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "Le callback n'attend pas la publication."
+        finally:
+            liberer.set()
+        premier.result(timeout=30)
+        assert not isinstance(second.result(timeout=30), sync_presences.CallbackEnQuarantaine)
+
+    registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+    assert (registre.statut, registre.etat_pointage, registre.version) == ("CLOTUREE", "CLOTUREE", 2)
+    assert registre.quarantaine_pointage_at is None and not registre.notifications_pointage_quarantaine.exists()
+    assert registre.evenements_sync.count() == 2 and registre.instantanes_attendus.filter(motif="CLOTURE").count() == 1
+
+
+@pytest.mark.django_db
+def test_suppression_commise_avant_callback_rend_lidentite_introuvable(seance_publiee_commise):
+    """Limite : un callback tardif ne peut pas protéger une séance déjà supprimée."""
+    seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    _preparer_brouillon_commis(registre_id, avec_trace=False)
+    suppression_effectuee = threading.Event()
+    liberer = threading.Event()
+    pids = [queue.Queue(maxsize=1), queue.Queue(maxsize=1)]
+
+    def suppression():
+        def operation():
+            with transaction.atomic():
+                pids[0].put(connection.connection.get_backend_pid())
+                annuler_ou_supprimer_seance(Seance.objects.get(pk=seance_id))
+                suppression_effectuee.set()
+                if not liberer.wait(timeout=8):
+                    raise TimeoutError("Le test n'a pas libéré la suppression.")
+
+        return _dans_fil(operation)
+
+    def callback():
+        def operation():
+            pids[1].put(connection.connection.get_backend_pid())
+            try:
+                notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE")
+            except SeancePublicationRegistry.DoesNotExist:
+                return "introuvable"
+            return "accepte"
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier = executeur.submit(suppression)
+        try:
+            assert suppression_effectuee.wait(timeout=8)
+            bloqueur = pids[0].get(timeout=8)
+            second = executeur.submit(callback)
+            bloque = pids[1].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "Le callback n'attend pas la suppression."
+        finally:
+            liberer.set()
+        premier.result(timeout=30)
+        assert second.result(timeout=30) == "introuvable"
+    assert not SeancePublicationRegistry.objects.filter(pk=registre_id).exists()
+    assert not Seance.objects.filter(pk=seance_id).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["detail", "liste", "attendus"])
+@pytest.mark.parametrize("moment", ["avant_construction", "apres_resolution", "cloture"])
+def test_lecture_concurrente_avec_quarantaine_refuse_un_etat_perime(
+    seance_publiee_commise, settings, monkeypatch, route, moment
+):
+    _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    settings.SYGET_INTEROP_API_TOKEN = "jeton-quarantaine-concurrent-fictif"
+    if moment == "cloture":
+        _seul_fil(lambda: notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE"))
+    # Historique volontairement contradictoire : statut publié ou clôturé,
+    # mais registre déclaré jamais publié. Le callback va le mettre en quarantaine.
+    _seul_fil(
+        lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).update(est_publiee_au_moins_une_fois=False)
+    )
+    lecture_suspendue = threading.Event()
+    liberer = threading.Event()
+    fil_lecture = {}
+
+    def suspendre():
+        lecture_suspendue.set()
+        if not liberer.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas libéré la lecture.")
+
+    if moment == "avant_construction":
+        nom = "lire_attendus_interop" if route == "attendus" else "construire_payload_synchronisation"
+        original = getattr(interop_api, nom)
+
+        def intercepter(*args, **kwargs):
+            suspendre()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(interop_api, nom, intercepter)
+    else:
+        nom = "_snapshot_depuis_evenement_cloture" if moment == "cloture" else "resoudre_auditeurs_attendus"
+        original = getattr(sync_presences, nom)
+
+        def intercepter(registre):
+            resultat = original(registre)
+            if threading.get_ident() == fil_lecture.get("id"):
+                suspendre()
+            return resultat
+
+        monkeypatch.setattr(sync_presences, nom, intercepter)
+
+    def lire():
+        def requete():
+            fil_lecture["id"] = threading.get_ident()
+            base = f"/api/interop/seances/{identifiant}/"
+            url = {"detail": base, "liste": "/api/interop/seances/", "attendus": base + "etudiants-attendus/"}[route]
+            response = Client().get(url, HTTP_AUTHORIZATION="Bearer jeton-quarantaine-concurrent-fictif")
+            return response.status_code, response.json()
+
+        return _dans_fil(requete)
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(lire)
+        try:
+            assert lecture_suspendue.wait(timeout=8)
+            resultat = _seul_fil(
+                lambda: notifier_etat_pointage_depuis_presences_qr(
+                    identifiant, etat_pointage="CLOTUREE", nb_pointages=3
+                )
+            )
+            assert isinstance(resultat, sync_presences.CallbackEnQuarantaine)
+        finally:
+            liberer.set()
+        code, reponse = avenir.result(timeout=30)
+    assert code == 409 and reponse["seance_uuid"] == identifiant
+    assert "quarantaine" in reponse["detail"].lower()
+
+
+@pytest.mark.django_db
+def test_rollback_de_quarantaine_attendue_nest_pas_prise_pour_une_protection_commise(seance_publiee_commise):
+    """Le résultat interne n'est durable qu'au commit externe, même en concurrence."""
+    seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    _preparer_brouillon_commis(registre_id, avec_trace=False)
+    protection_ecrite = threading.Event()
+    liberer = threading.Event()
+    pids = [queue.Queue(maxsize=1), queue.Queue(maxsize=1)]
+
+    def callback_annule():
+        def operation():
+            try:
+                with transaction.atomic():
+                    pids[0].put(connection.connection.get_backend_pid())
+                    resultat = notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE")
+                    assert isinstance(resultat, sync_presences.CallbackEnQuarantaine)
+                    protection_ecrite.set()
+                    if not liberer.wait(timeout=8):
+                        raise TimeoutError("Le test n'a pas libéré la transaction.")
+                    raise RuntimeError("rollback fictif")
+            except RuntimeError:
+                return "annule"
+
+        return _dans_fil(operation)
+
+    def publication():
+        def operation():
+            pids[1].put(connection.connection.get_backend_pid())
+            publier_seance(Seance.objects.get(pk=seance_id))
+            return "publiee"
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier = executeur.submit(callback_annule)
+        try:
+            assert protection_ecrite.wait(timeout=8)
+            bloqueur = pids[0].get(timeout=8)
+            second = executeur.submit(publication)
+            bloque = pids[1].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "La publication n'attend pas la transaction."
+        finally:
+            liberer.set()
+        assert premier.result(timeout=30) == "annule"
+        assert second.result(timeout=30) == "publiee"
+    registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+    assert registre.statut == "PUBLIEE" and registre.quarantaine_pointage_at is None
+    assert not registre.notifications_pointage_quarantaine.exists()
+    assert registre.evenements_sync.count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("inverse", [False, True])
+def test_mutualisation_commise_avant_quarantaine_est_preservee(seance_publiee_commise, inverse):
+    seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    _preparer_brouillon_commis(registre_id, avec_trace=False)
+    mutualisation_ecrite = threading.Event()
+    liberer = threading.Event()
+    pids = [queue.Queue(maxsize=1), queue.Queue(maxsize=1)]
+
+    def mutualisation():
+        def operation():
+            with transaction.atomic():
+                pids[0].put(connection.connection.get_backend_pid())
+                registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+                groupe = Seance.objects.get(pk=seance_id).groupe
+                if inverse:
+                    groupe.registres_seances_mutualisees.add(registre)
+                else:
+                    registre.groupes_mutualises.add(groupe)
+                mutualisation_ecrite.set()
+                if not liberer.wait(timeout=8):
+                    raise TimeoutError("Le test n'a pas libéré la mutualisation.")
+                return groupe.pk
+
+        return _dans_fil(operation)
+
+    def callback():
+        def operation():
+            pids[1].put(connection.connection.get_backend_pid())
+            return notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="OUVERTE_EN_COURS")
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier = executeur.submit(mutualisation)
+        try:
+            assert mutualisation_ecrite.wait(timeout=8)
+            bloqueur = pids[0].get(timeout=8)
+            second = executeur.submit(callback)
+            bloque = pids[1].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "Le callback n'attend pas la mutualisation."
+        finally:
+            liberer.set()
+        groupe_id = premier.result(timeout=30)
+        assert isinstance(second.result(timeout=30), sync_presences.CallbackEnQuarantaine)
+    registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+    assert registre.est_verrouillee_par_pointage and registre.groupes_mutualises.filter(pk=groupe_id).exists()
+    assert not registre.evenements_sync.exists() and not registre.instantanes_attendus.exists()

@@ -33,8 +33,9 @@ paths:
       tags: [interop-injs-presences-qr]
       summary: Liste des séances publiées vers Présences QR (identifiées par seance_uuid)
       description: |
-        Une séance non lisible entraîne le refus de toute la liste (409). Les résultats
-        ne constituent pas un instantané transactionnel global de toutes les séances.
+        Une séance non lisible entraîne le refus de toute la liste (409). La liste
+        normale ne comprend pas les brouillons, même en quarantaine : elle ne remplace
+        pas l'audit. Les résultats ne sont pas un instantané transactionnel global.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -57,6 +58,7 @@ paths:
       description: |
         Après clôture, reprend une copie de l'unique événement de clôture cohérent,
         avec event_type SNAPSHOT ; avant clôture, les autres référentiels restent dynamiques.
+        Une séance en quarantaine est refusée même si son statut est BROUILLON.
         Ce contrat local reste à valider avec Présences QR.
       security:
         - interopBearer: []
@@ -89,7 +91,8 @@ paths:
         Les membres SYGET sont dédoublonnés ; la liste est figée lors de la réception
         de l'ouverture ou du premier pointage. Elle ne prouve pas une inscription
         active ni une autorisation QR. Les mutations concurrentes de membres ne sont
-        pas toutes sérialisées avec la photographie.
+        pas toutes sérialisées avec la photographie. Toute séance en quarantaine est
+        refusée, y compris un brouillon.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -119,19 +122,26 @@ paths:
       summary: Callback Présences QR verrouillant une séance ouverte, déjà pointée ou clôturée
       description: |
         Contrat local SYGET, pas encore validé avec le module Présences QR réel.
-        Sans séquence externe, un état moins protecteur ne remplace pas l'état enregistré ;
-        le nombre signalé ne diminue pas. À la première ouverture ou premier pointage
-        (y compris AUCUN avec compteur positif), les attendus visibles dans SYGET sont
-        photographiés et figés pour cette séance ; une clôture directe les photographie
-        à réception. Une clôture déjà enregistrée ne crée pas d'autre version,
-        instantané ou événement. Si une séance déjà ouverte ou pointée, mais non
-        clôturée, n'a pas de photographie de début exploitable, le callback est refusé
-        sans reconstitution (409).
-        Les corrections à la baisse, des attendus et les réouvertures ne sont pas prises
-        en charge par ce contrat provisoire. Le délai et les courses avec les appartenances
-        ne prouvent pas la liste détenue par le système distant. Une clôture peut encore
-        être acceptée pour un brouillon suspect et remplacer son dernier_payload : ce défaut
-        est ouvert et le traitement d'un tel callback reste à arbitrer avant activation.
+        Pour un historique utilisable, un état moins protecteur ne remplace pas l'état
+        enregistré et le nombre signalé ne diminue pas. À la première ouverture ou au
+        premier pointage, les attendus visibles sont figés ; une clôture directe les
+        photographie à réception. Une clôture déjà enregistrée ne crée pas d'autre version.
+
+        Tout signal valide sur un registre déclaré jamais publié (même AUCUN/0), sur
+        un brouillon marqué déjà publié, déjà en quarantaine, ou présentant certaines
+        incohérences d'état ou de photographie,
+        reçoit 409 et déclenche une protection conservatoire. Le couple état/compteur
+        normalisé est conservé, sans appliquer la transition ni réécrire les traces
+        existantes. Les couples identiques sont dédupliqués faute d'identifiant distant.
+        La réponse mise_en_quarantaine=true et resume_enregistre=true indique ce chemin,
+        pas une clôture appliquée ni un pointage avéré ; un autre conflit 409 peut ne pas
+        avoir ces propriétés. La protection ne devient durable qu'au commit de la
+        transaction englobante. Elle n'arrête pas les événements Outbox préexistants et
+        ne prévoit aucune levée automatique. Une identité déjà supprimée retourne 404.
+
+        Les corrections, réouvertures, reprise, politique des notifications tardives et
+        réactions distantes au 409 restent à convenir. Les courses avec les appartenances
+        ne prouvent pas la liste détenue par le système distant. Ne pas activer avant revue.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -187,11 +197,14 @@ paths:
         "404":
           description: Séance introuvable.
         "409":
-          description: Photographie de début absente ou incohérente ; aucune modification appliquée.
+          description: |
+            Historique incohérent ou autre conflit. En cas de mise en quarantaine,
+            le signal normalisé et la protection sont enregistrés sans transition métier.
+            Les champs de quarantaine sont absents pour les autres conflits.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/InteropConflit"
+                $ref: "#/components/schemas/InteropCallbackConflit"
   /api/interop/seances/syget/{seance_pk}/publier/:
     post:
       tags: [interop-injs-presences-qr]
@@ -551,6 +564,23 @@ components:
         seance_uuid:
           type: string
           format: uuid
+    InteropCallbackConflit:
+      type: object
+      required: [detail, seance_uuid]
+      properties:
+        detail:
+          type: string
+        seance_uuid:
+          type: string
+          format: uuid
+        mise_en_quarantaine:
+          type: boolean
+          enum: [true]
+          description: Présent si le signal a été placé en quarantaine conservatoire.
+        resume_enregistre:
+          type: boolean
+          enum: [true]
+          description: Le couple état/compteur normalisé est conservé ou déjà présent, sous réserve du commit.
     InteropOperationConflit:
       type: object
       required: [detail]

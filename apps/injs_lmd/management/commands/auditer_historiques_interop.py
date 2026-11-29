@@ -29,6 +29,16 @@ def _conflits(registre: SeancePublicationRegistry) -> list[str]:
         erreurs.append("STATUT_PUBLICATION_INVALIDE")
     if not registre.est_publiee_au_moins_une_fois and not _brouillon_sans_historique(registre):
         erreurs.append("REGISTRE_JAMAIS_PUBLIE_NON_VIDE")
+    if registre.statut == "BROUILLON" and registre.est_publiee_au_moins_une_fois:
+        erreurs.append("BROUILLON_DEJA_PUBLIE")
+    en_quarantaine = registre.quarantaine_pointage_at is not None
+    notifications = registre.notifications_pointage_quarantaine.exists()
+    if en_quarantaine:
+        erreurs.append("CALLBACK_POINTAGE_EN_QUARANTAINE")
+        if not notifications:
+            erreurs.append("QUARANTAINE_SANS_NOTIFICATION")
+    elif notifications:
+        erreurs.append("NOTIFICATION_QUARANTAINE_SANS_VERROU")
 
     if _est_cloture(registre):
         if registre.statut != "CLOTUREE" or registre.etat_pointage != "CLOTUREE":
@@ -38,20 +48,22 @@ def _conflits(registre: SeancePublicationRegistry) -> list[str]:
         except InstantaneClotureIndisponible:
             erreurs.append("EVENEMENT_CLOTURE_INDISPONIBLE_OU_INCOHERENT")
             payload = None
-        try:
-            photo = resoudre_auditeurs_attendus(registre)
-        except InstantaneAttendusIndisponible:
-            erreurs.append("PHOTO_CLOTURE_INDISPONIBLE_OU_INCOHERENTE")
-        else:
-            if payload is not None and photo != payload["attendus"]["liste"]:
-                erreurs.append("PHOTO_ET_EVENEMENT_CLOTURE_DIFFERENTS")
-    elif registre.est_verrouillee_par_pointage:
+        if not en_quarantaine:
+            try:
+                photo = resoudre_auditeurs_attendus(registre)
+            except InstantaneAttendusIndisponible:
+                erreurs.append("PHOTO_CLOTURE_INDISPONIBLE_OU_INCOHERENTE")
+            else:
+                if payload is not None and photo != payload["attendus"]["liste"]:
+                    erreurs.append("PHOTO_ET_EVENEMENT_CLOTURE_DIFFERENTS")
+    elif registre.etat_pointage in {"OUVERTE_EN_COURS", "DEJA_POINTEE"} or registre.nb_pointages_signales > 0:
         if registre.statut not in {"PUBLIEE", "MODIFIEE"}:
             erreurs.append("POINTAGE_SUR_STATUT_NON_ACTIF")
-        try:
-            resoudre_auditeurs_attendus(registre)
-        except InstantaneAttendusIndisponible:
-            erreurs.append("PHOTO_DEBUT_INDISPONIBLE_OU_INCOHERENTE")
+        if not en_quarantaine:
+            try:
+                resoudre_auditeurs_attendus(registre)
+            except InstantaneAttendusIndisponible:
+                erreurs.append("PHOTO_DEBUT_INDISPONIBLE_OU_INCOHERENTE")
     elif registre.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
         erreurs.append("PHOTO_DEBUT_SANS_ETAT_PROTEGE")
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
 
@@ -340,7 +341,15 @@ class SyncPresencesDashboardView(RoleProtectedMixin, View):
                 "evenements": evenements,
                 "etat_livraison": diagnostiquer_livraison_presences_qr(),
                 "nb_publiees": SeancePublicationRegistry.objects.filter(statut__in=["PUBLIEE", "MODIFIEE"]).count(),
-                "nb_verrouillees": SeancePublicationRegistry.objects.exclude(etat_pointage="AUCUN").count(),
+                "nb_verrouillees": SeancePublicationRegistry.objects.filter(
+                    Q(etat_pointage__in=["OUVERTE_EN_COURS", "DEJA_POINTEE", "CLOTUREE"])
+                    | Q(statut="CLOTUREE")
+                    | Q(nb_pointages_signales__gt=0)
+                    | Q(quarantaine_pointage_at__isnull=False)
+                ).count(),
+                "nb_quarantaines": SeancePublicationRegistry.objects.filter(
+                    quarantaine_pointage_at__isnull=False
+                ).count(),
                 "nb_annulees": SeancePublicationRegistry.objects.filter(statut="ANNULEE").count(),
                 "nb_pending": SyncOutboxEvent.objects.filter(statut_livraison="PENDING").count(),
                 "nb_failed": SyncOutboxEvent.objects.filter(statut_livraison="FAILED").count(),

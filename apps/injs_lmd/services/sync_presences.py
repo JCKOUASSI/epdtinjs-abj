@@ -57,6 +57,7 @@ from apps.injs_lmd.models import (
     FormationProfilLMD,
     GroupeProfilLMD,
     InstantaneAttendusSeance,
+    NotificationPointageEnQuarantaine,
     SalleProfilINJS,
     SeancePublicationRegistry,
     SyncOutboxEvent,
@@ -110,6 +111,23 @@ class HistoriqueBrouillonIncoherent(LectureInteropConflit):
         )
 
 
+class PointageEnQuarantaine(LectureInteropConflit):
+    """La séance est protégée en attendant l'examen d'un callback contradictoire."""
+
+    def __init__(self, seance_uuid):
+        super().__init__(
+            seance_uuid,
+            "Séance en quarantaine après un callback de pointage incohérent ; vérification nécessaire.",
+        )
+
+
+@dataclass(frozen=True)
+class CallbackEnQuarantaine:
+    """Résultat distinct d'une transition appliquée, à ne pas transformer en exception dans la transaction."""
+
+    seance_uuid: str
+
+
 def _construire_cle_logique(formation_id: int, groupe_id: int | None, module_id: int | None, rang: int) -> str:
     return f"F{formation_id}:G{groupe_id or 0}:M{module_id or 0}:R{rang:04d}"
 
@@ -156,6 +174,11 @@ def verifier_seance_modifiable(
 
     if registre is None:
         return
+
+    if registre.quarantaine_pointage_at is not None:
+        raise SeanceVerrouilleeError(
+            "Action refusée : la séance est en quarantaine après un callback de pointage ; vérification nécessaire."
+        )
 
     if (
         registre.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
@@ -284,6 +307,8 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
     L'appelant fournit un registre à jour, idéalement verrouillé pour une écriture ;
     les lectures HTTP utilisent `lire_attendus_interop` avec contrôle optimiste.
     """
+    if registre.quarantaine_pointage_at is not None:
+        raise PointageEnQuarantaine(registre.seance_uuid)
     cloture = (
         registre.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
         or registre.etat_pointage == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
@@ -491,11 +516,13 @@ def synchroniser_snapshot_registre(
             if not Seance.objects.select_for_update().filter(pk=seance.pk).exists():
                 raise ValidationError("La séance n'existe plus ; recommencez l'opération.")
             reg = registres.filter(seance_id=seance.pk).first()
+    if reg and reg.quarantaine_pointage_at is not None:
+        raise PointageEnQuarantaine(reg.seance_uuid)
     if reg and reg.est_verrouillee_par_pointage:
         raise SeanceVerrouilleeError("Séance ouverte, pointée ou clôturée : mise à jour du registre interdite.")
     # Ne pas réécrire ni publier un registre prétendument neuf qui possède
     # déjà des traces. Le contrôle est effectué après sa relecture sous verrou.
-    if reg and not reg.est_publiee_au_moins_une_fois:
+    if reg and (not reg.est_publiee_au_moins_une_fois or reg.statut == reg.StatutPublication.BROUILLON):
         _verifier_brouillon_sans_historique(reg)
     # Même un rejeu de publication ne doit pas synchroniser un registre dont
     # la photo de début contredit l'état non protégé ; l'historique est suspect.
@@ -849,21 +876,27 @@ def _etat_pour_lecture(registre: SeancePublicationRegistry):
     return (
         SeancePublicationRegistry.objects.using(registre._state.db or "default")
         .filter(pk=registre.pk)
-        .values_list("statut", "etat_pointage", "version", "nb_pointages_signales")
+        .values_list("statut", "etat_pointage", "version", "nb_pointages_signales", "quarantaine_pointage_at")
         .first()
     )
 
 
 def _lecture_interop_coherente(registre, lire_courant, lire_cloture):
-    """Éviter de servir un registre périmé si sa clôture se produit pendant la lecture.
+    """Refuser une lecture périmée lors d'un changement de l'état du registre.
 
-    Ce contrôle optimiste couvre les changements d'état ou de version du registre
-    visibles avant/après la lecture sous READ COMMITTED. Il ne sérialise pas les
-    mutations des référentiels ou appartenances qui ne changent pas ces champs.
+    Le contrôle optimiste inclut la quarantaine et couvre aussi la lecture de
+    clôture sous READ COMMITTED. Il ne sérialise pas les mutations indépendantes
+    des référentiels ou appartenances, ni celles après la dernière vérification.
     """
 
     def etat_instance():
-        return registre.statut, registre.etat_pointage, registre.version, registre.nb_pointages_signales
+        return (
+            registre.statut,
+            registre.etat_pointage,
+            registre.version,
+            registre.nb_pointages_signales,
+            registre.quarantaine_pointage_at,
+        )
 
     def rafraichir():
         try:
@@ -871,26 +904,44 @@ def _lecture_interop_coherente(registre, lire_courant, lire_cloture):
         except SeancePublicationRegistry.DoesNotExist:
             raise LectureInteropConcurrente(registre.seance_uuid) from None
 
+    def refuser_quarantaine():
+        if registre.quarantaine_pointage_at is not None:
+            raise PointageEnQuarantaine(registre.seance_uuid)
+
+    def cloture_verifiee():
+        avant_cloture = etat_instance()
+        resultat = lire_cloture(registre)
+        if _etat_pour_lecture(registre) != avant_cloture:
+            rafraichir()
+            refuser_quarantaine()
+            raise LectureInteropConcurrente(registre.seance_uuid)
+        return resultat
+
     etat = _etat_pour_lecture(registre)
     if etat is None:
         raise LectureInteropConcurrente(registre.seance_uuid)
     if etat != etat_instance():
         rafraichir()
+    refuser_quarantaine()
     if registre.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
         raise LectureInteropConcurrente(registre.seance_uuid)
     if _est_cloture(registre):
-        return lire_cloture(registre)
+        return cloture_verifiee()
 
     avant = etat_instance()
 
     def gerer_changement(apres):
+        if apres and apres[4] is not None:
+            rafraichir()
+            refuser_quarantaine()
         if apres and (
             apres[0] == SeancePublicationRegistry.StatutPublication.CLOTUREE
             or apres[1] == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
         ):
             rafraichir()
+            refuser_quarantaine()
             if _est_cloture(registre):
-                return lire_cloture(registre)
+                return cloture_verifiee()
         raise LectureInteropConcurrente(registre.seance_uuid)
 
     try:
@@ -980,6 +1031,8 @@ def publier_seance(
     # Le callback et la publication doivent lire le même état sous le même
     # verrou avant de modifier le snapshot ou de décider d'une republication.
     existant = SeancePublicationRegistry.objects.select_for_update().filter(seance_id=seance.pk).first()
+    if existant and existant.quarantaine_pointage_at is not None:
+        raise PointageEnQuarantaine(existant.seance_uuid)
     if existant and existant.est_verrouillee_par_pointage:
         if _est_cloture(existant):
             raise SeanceVerrouilleeError("Séance déjà clôturée : republication interdite.")
@@ -1160,6 +1213,7 @@ def _brouillon_sans_historique(registre: SeancePublicationRegistry) -> bool:
         or registre.statut != SeancePublicationRegistry.StatutPublication.BROUILLON
         or registre.etat_pointage != SeancePublicationRegistry.EtatPointageExterne.AUCUN
         or registre.nb_pointages_signales != 0
+        or registre.quarantaine_pointage_at is not None
         or registre.version != 1
         or registre.dernier_payload != {}
         or registre.published_at is not None
@@ -1169,6 +1223,7 @@ def _brouillon_sans_historique(registre: SeancePublicationRegistry) -> bool:
         or registre.reprogrammations.exists()
         or registre.instantanes_attendus.exists()
         or registre.evenements_sync.exists()
+        or registre.notifications_pointage_quarantaine.exists()
     )
 
 
@@ -1269,20 +1324,43 @@ def reprogrammer_seance_annulee(
     return _publier_registre_synchronise(nouveau_reg, actor=actor)
 
 
+def _mettre_callback_en_quarantaine(reg, etat_pointage: str, nb_pointages: int, motif: str) -> CallbackEnQuarantaine:
+    """Sous le verrou du registre, conserver le signal sans appliquer sa transition.
+
+    La protection et la trace ne sont durables qu'après commit de la transaction
+    englobante. Une erreur d'écriture les annule ensemble. Sans identifiant
+    distant, le rejeu du même couple état/compteur ne crée pas de nouvelle ligne.
+    """
+    if reg.quarantaine_pointage_at is None:
+        reg.quarantaine_pointage_at = timezone.now()
+        reg.save(update_fields=["quarantaine_pointage_at", "updated_at"])
+    NotificationPointageEnQuarantaine.objects.get_or_create(
+        registre=reg,
+        etat_pointage=etat_pointage,
+        nb_pointages=nb_pointages,
+        defaults={"motif": motif},
+    )
+    return CallbackEnQuarantaine(str(reg.seance_uuid))
+
+
 @transaction.atomic
 def notifier_etat_pointage_depuis_presences_qr(
     seance_uuid: str,
     *,
     etat_pointage: str,
     nb_pointages: int = 0,
-) -> SeancePublicationRegistry:
-    """
-    Protège une séance dès son ouverture, son premier pointage ou sa clôture.
+) -> SeancePublicationRegistry | CallbackEnQuarantaine:
+    """Protège une séance dès son ouverture, son premier pointage ou sa clôture.
 
     Sans numéro de séquence externe, on conserve l'état le plus protecteur et le
     plus grand nombre signalé. Une clôture déjà enregistrée ne crée jamais un
     second instantané ni un second événement, même si une notification arrive
     en retard ou contient un nombre différent.
+
+    Un signal sur un registre jamais publié ou dont l'historique nécessaire est
+    contradictoire est conservé en quarantaine, sans appliquer sa transition.
+    Le résultat distinct doit être traité comme un conflit, sans lever dans la
+    transaction englobante : un rollback annulerait aussi cette protection.
     """
     etats = SeancePublicationRegistry.EtatPointageExterne
     ordre = {
@@ -1301,12 +1379,31 @@ def notifier_etat_pointage_depuis_presences_qr(
     # Sur PostgreSQL, ce verrou sérialise les notifications concurrentes de la
     # même séance jusqu'à la fin de la transaction (SQLite ne le garantit pas).
     reg = SeancePublicationRegistry.objects.select_for_update().get(seance_uuid=seance_uuid)
+    if reg.quarantaine_pointage_at is not None:
+        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "QUARANTAINE_EXISTANTE")
+    # Même AUCUN/0 sur un registre jamais publié est contradictoire : l'UUID ne
+    # devrait pas encore être connu du destinataire. Ne pas en déduire qu'un
+    # pointage est avéré, ni effacer des traces déjà présentes.
+    if not reg.est_publiee_au_moins_une_fois:
+        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "REGISTRE_JAMAIS_PUBLIE")
+    if reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
+        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "BROUILLON_DEJA_PUBLIE")
     if reg.etat_pointage not in ordre:
-        raise ValidationError("État de pointage enregistré invalide ; vérification administrative nécessaire.")
+        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "ETAT_ENREGISTRE_INVALIDE")
+    if reg.statut not in SeancePublicationRegistry.StatutPublication.values:
+        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "STATUT_ENREGISTRE_INVALIDE")
 
     deja_cloturee = _est_cloture(reg)
-    premiere_cloture = etat_pointage == etats.CLOTUREE and not deja_cloturee
     deja_protegee = reg.est_verrouillee_par_pointage
+    if not deja_cloturee and (
+        reg.instantanes_attendus.filter(motif="CLOTURE").exists()
+        or reg.evenements_sync.filter(event_type=SyncOutboxEvent.EventType.SEANCE_CLOTUREE).exists()
+    ):
+        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "CLOTURE_SANS_ETAT")
+    if not deja_protegee and reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
+        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "PHOTO_DEBUT_ORPHELINE")
+
+    premiere_cloture = etat_pointage == etats.CLOTUREE and not deja_cloturee
     debut_pointage = (
         not deja_protegee
         and not premiere_cloture
@@ -1317,12 +1414,15 @@ def notifier_etat_pointage_depuis_presences_qr(
     # pointage à partir des groupes actuels : l'historique peut avoir changé.
     # La clôture directe photographie les attendus visibles à sa réception.
     attendus = None
-    if deja_protegee and not deja_cloturee:
-        attendus = resoudre_auditeurs_attendus(reg)
-    elif debut_pointage or premiere_cloture:
-        if reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
-            raise InstantaneAttendusIndisponible(reg.seance_uuid)
-        attendus = resoudre_auditeurs_attendus(reg)
+    try:
+        if deja_protegee and not deja_cloturee:
+            attendus = resoudre_auditeurs_attendus(reg)
+        elif debut_pointage or premiere_cloture:
+            attendus = resoudre_auditeurs_attendus(reg)
+    except InstantaneAttendusIndisponible:
+        # La lecture échoue avant toute autre écriture : consigner le signal et
+        # verrouiller, sans reconstituer la photo ni modifier le dernier payload.
+        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "ATTENDUS_INCOHERENTS")
 
     if debut_pointage:
         InstantaneAttendusSeance.objects.create(
@@ -1435,6 +1535,10 @@ def preparer_regeneration_groupe(groupe_id: int) -> tuple[list[Seance], _Registr
     preparation = _RegistresRegeneration()
     ids_a_supprimer: list[int] = []
     for seance, reg, cle in lignes:
+        # Une quarantaine nécessite un arbitrage, pas une réconciliation
+        # heuristique de la séance ou une régénération partielle du lot.
+        if reg and reg.quarantaine_pointage_at is not None:
+            raise PointageEnQuarantaine(reg.seance_uuid)
         if reg and reg.est_verrouillee_par_pointage:
             sanctuarisees.append(seance)
             preparation.cles_reservees.add(cle)
@@ -1442,7 +1546,7 @@ def preparer_regeneration_groupe(groupe_id: int) -> tuple[list[Seance], _Registr
         if reg is not None:
             # Ne pas détacher un registre non protégé dont l'historique est déjà
             # suspect, même si aucune séance régénérée ne reprend ensuite sa clé.
-            if not reg.est_publiee_au_moins_une_fois:
+            if not reg.est_publiee_au_moins_une_fois or reg.statut == reg.StatutPublication.BROUILLON:
                 _verifier_brouillon_sans_historique(reg)
             if reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
                 raise InstantaneAttendusIndisponible(reg.seance_uuid)

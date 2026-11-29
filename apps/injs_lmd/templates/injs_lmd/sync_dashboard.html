@@ -55,7 +55,8 @@
 
   <div class="row row-cols-2 row-cols-md-6 g-3 mb-4">
     <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Publiées actives</div><div class="fs-4 fw-bold text-success">{{ nb_publiees }}</div></div></div>
-    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Pointées / Verrouillées</div><div class="fs-4 fw-bold text-danger">{{ nb_verrouillees }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Séances protégées</div><div class="fs-4 fw-bold text-danger">{{ nb_verrouillees }}</div></div></div>
+    <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Dont en quarantaine</div><div class="fs-4 fw-bold text-danger">{{ nb_quarantaines }}</div></div></div>
     <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Annulées tracées</div><div class="fs-4 fw-bold text-warning">{{ nb_annulees }}</div></div></div>
     <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Outbox En attente</div><div class="fs-4 fw-bold text-primary">{{ nb_pending }}</div></div></div>
     <div class="col"><div class="card shadow-sm p-3 text-center"><div class="small text-muted">Outbox Livrées</div><div class="fs-4 fw-bold text-success">{{ nb_delivered }}</div></div></div>
@@ -86,7 +87,9 @@
             <td class="small">{{ r.snapshot_date|date:"d/m/Y" }} {{ r.snapshot_heure_debut|time:"H:i" }}–{{ r.snapshot_heure_fin|time:"H:i" }}</td>
             <td><span class="badge bg-primary">{{ r.statut }}</span></td>
             <td>
-              {% if r.est_verrouillee_par_pointage %}
+              {% if r.quarantaine_pointage_at %}
+              <span class="badge bg-danger"><i class="bi bi-lock-fill me-1"></i>Quarantaine — vérification nécessaire</span>
+              {% elif r.est_verrouillee_par_pointage %}
               <span class="badge bg-danger"><i class="bi bi-lock-fill me-1"></i>{{ r.etat_pointage }} ({{ r.nb_pointages_signales }})</span>
               {% else %}
               <span class="badge bg-light text-dark border">{{ r.etat_pointage }}</span>
