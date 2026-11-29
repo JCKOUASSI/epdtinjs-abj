@@ -11,7 +11,8 @@ paramètres généraux). La lecture (page index) est ouverte aux trois groupes
 from __future__ import annotations
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -259,8 +260,13 @@ class SiteDeleteView(RoleProtectedMixin, View):
     permission_required = "parametrage.delete_site"
 
     def post(self, request, pk: int):
-        Site.objects.filter(pk=pk).delete()
-        messages.success(request, "Site supprimé.")
+        try:
+            with transaction.atomic():
+                Site.objects.filter(pk=pk).delete()
+        except PermissionDenied:
+            messages.error(request, "Suppression refusée : une salle est liée à un registre ou les séances ont changé.")
+        else:
+            messages.success(request, "Site supprimé.")
         return redirect("parametrage:index")
 
 
@@ -311,8 +317,13 @@ class BatimentDeleteView(RoleProtectedMixin, View):
     permission_required = "parametrage.delete_batiment"
 
     def post(self, request, pk: int):
-        Batiment.objects.filter(pk=pk).delete()
-        messages.success(request, "Bâtiment supprimé.")
+        try:
+            with transaction.atomic():
+                Batiment.objects.filter(pk=pk).delete()
+        except PermissionDenied:
+            messages.error(request, "Suppression refusée : une salle est liée à un registre ou les séances ont changé.")
+        else:
+            messages.success(request, "Bâtiment supprimé.")
         return redirect("parametrage:index")
 
 
@@ -369,8 +380,15 @@ class SalleDeleteView(RoleProtectedMixin, View):
     permission_required = "parametrage.delete_salle"
 
     def post(self, request, pk: int):
-        Salle.objects.filter(pk=pk).delete()
-        messages.success(request, "Salle supprimée.")
+        try:
+            with transaction.atomic():
+                Salle.objects.filter(pk=pk).delete()
+        except PermissionDenied:
+            messages.error(
+                request, "Suppression refusée : cette salle est liée à un registre ou les séances ont changé."
+            )
+        else:
+            messages.success(request, "Salle supprimée.")
         return redirect("parametrage:index")
 
 

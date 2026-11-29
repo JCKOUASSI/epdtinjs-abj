@@ -412,7 +412,7 @@ def test_formation_et_planning_utilisent_le_niveau_sans_le_confondre_avec_le_gra
         )
         == 20
     )
-    Seance.objects.filter(groupe=groupe).delete()
+    # Régénérer par le service : il détache et réconcilie les registres.
     assert len(service.generer_pour_groupe(groupe.pk)) == 5
     export = ExportSeancesService(SeanceRepository()).exporter(groupe.pk, format_export="cours")
     assert load_workbook(BytesIO(export), data_only=True)["Formations"].cell(2, 9).value == 20
@@ -425,9 +425,10 @@ def test_formation_et_planning_utilisent_le_niveau_sans_le_confondre_avec_le_gra
     assert niveau_groupe_id(groupe) == l1.pk
     groupe_profil.niveau = l3
     groupe_profil.save(update_fields=["niveau"])
-    Seance.objects.filter(groupe=groupe).delete()
+    ids_avant_refus = set(Seance.objects.filter(groupe=groupe).values_list("pk", flat=True))
     with pytest.raises(ValueError, match="Aucun module planifiable"):
         service.generer_pour_groupe(groupe.pk)
+    assert set(Seance.objects.filter(groupe=groupe).values_list("pk", flat=True)) == ids_avant_refus
 
 
 @pytest.mark.django_db

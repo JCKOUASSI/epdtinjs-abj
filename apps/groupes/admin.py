@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.db.models import Count
-from shared.admin import AdminModelAdmin
+from shared.admin import AdminModelAdmin, AtomicChangelistActionsMixin
 
 from .models import Groupe, GroupeAuditeur
 
@@ -34,7 +34,7 @@ class GroupeAuditeurAdmin(AdminModelAdmin):
 
 
 @admin.register(Groupe)
-class GroupeAdmin(AdminModelAdmin):
+class GroupeAdmin(AtomicChangelistActionsMixin, AdminModelAdmin):
     list_display = ["nom", "formation", "max_auditeurs", "nb_auditeurs_display"]
     list_filter = ["formation__type_formation", "formation"]
     search_fields = ["nom", "formation__intitule"]

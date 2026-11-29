@@ -803,8 +803,11 @@ class SeancePublicationRegistry(models.Model):
 
     - Survit à la suppression/recréation technique d'une ligne `seances.Seance` (`SET_NULL`)
       grâce à sa `cle_logique` de réconciliation.
-    - Les services de cycle de vie protègent les séances ouvertes, pointées ou clôturées.
-      Cette protection ne couvre pas toutes les écritures directes ou suppressions de parents.
+    - La formation et le groupe principal sont protégés contre les suppressions
+      ORM afin de conserver le registre, même après annulation. Les signaux
+      couvrent certains autres liens et les services de cycle de vie protègent
+      les séances ouvertes, pointées ou clôturées. Ces protections ne couvrent
+      pas les écritures directes hors protocole.
     """
 
     class StatutPublication(models.TextChoices):
@@ -831,12 +834,12 @@ class SeancePublicationRegistry(models.Model):
     )
     formation = models.ForeignKey(
         "formations.Formation",
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="registres_seances",
     )
     groupe_principal = models.ForeignKey(
         "groupes.Groupe",
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="registres_seances_principales",

@@ -100,8 +100,7 @@ class TestRegenererPlanningFormationView:
         fm.date_debut = formation.date_debut
         fm.date_fin = formation.date_fin
         fm.save()
-        Seance.objects.filter(groupe=groupe).delete()
-
+        # Le parcours de régénération gère lui-même les registres des séances.
         resp2 = logged_client.post(url)
         assert resp2.status_code == 302
         assert GroupeAuditeur.objects.filter(groupe=groupe, auditeur=auditeur).count() == 1

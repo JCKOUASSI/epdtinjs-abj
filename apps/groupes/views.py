@@ -6,6 +6,8 @@ import logging
 from typing import Optional
 
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models.deletion import ProtectedError
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -137,6 +139,12 @@ class GroupeDeleteView(RoleProtectedMixin, View):
         source_formation_id = _parse_source_formation_id(request.POST.get("source_formation"))
         try:
             nom = _make_service().supprimer(groupe_pk)
+        except (PermissionDenied, ProtectedError, ValidationError):
+            messages.error(
+                request,
+                "Suppression refusée : un registre de séance ou un autre élément protégé est lié à ce groupe.",
+            )
+            return _redirect_liste_groupes(groupe.formation_id, source_formation_id=source_formation_id)
         except ValueError as exc:
             messages.error(request, str(exc))
             return _redirect_liste_groupes(groupe.formation_id, source_formation_id=source_formation_id)
@@ -168,6 +176,12 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
                 mixage_grades=mixage_grades,
                 actor=request.user if request.user.is_authenticated else None,
             )
+        except (PermissionDenied, ProtectedError, ValidationError):
+            messages.error(
+                request,
+                "Régénération refusée : un registre de séance ou un autre élément protégé est lié aux groupes.",
+            )
+            return redirect("groupes:list", formation_pk=formation_pk)
         except ValueError as e:
             messages.error(request, str(e))
             logger.warning(

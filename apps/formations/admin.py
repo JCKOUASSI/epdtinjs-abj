@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.db.models import Count
 from unfold.contrib.inlines.admin import StackedInline
-from shared.admin import AdminModelAdmin
+from shared.admin import AdminModelAdmin, AtomicChangelistActionsMixin
 
 from .models import (
     AffectationFormateurGroupe,
@@ -73,7 +73,7 @@ class InscriptionAdmin(AdminModelAdmin):
 
 
 @admin.register(Formation)
-class FormationAdmin(AdminModelAdmin):
+class FormationAdmin(AtomicChangelistActionsMixin, AdminModelAdmin):
     """Fiche formation allégée (modules et inscriptions via leurs admins dédiés)."""
 
     list_display = [
@@ -105,7 +105,7 @@ class FormationAdmin(AdminModelAdmin):
 
 
 @admin.register(Formateur)
-class FormateurAdmin(AdminModelAdmin):
+class FormateurAdmin(AtomicChangelistActionsMixin, AdminModelAdmin):
     list_display = ["nom", "prenom", "numero", "organisation", "created_at"]
     search_fields = ["nom", "prenom", "numero", "email", "telephone"]
     autocomplete_fields = ["specialites"]

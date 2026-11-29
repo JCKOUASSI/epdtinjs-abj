@@ -7,7 +7,9 @@ from __future__ import annotations
 import logging
 
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import DatabaseError, transaction
+from django.db.models.deletion import ProtectedError
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -50,8 +52,22 @@ def _utilisateur_peut_affecter_formateur(user) -> bool:
     )
 
 
+@transaction.atomic
 def _appliquer_formateur_aux_seances(groupe_id: int, module_id: int, formateur=None) -> int:
-    """Met à jour les séances existantes après changement d'affectation formateur."""
+    """Applique une affectation sans contourner le cycle de vie interop.
+
+    Les registres existants sont verrouillés par PK, puis les séances par PK.
+    Une première publication apparue pendant l'attente de ces verrous provoque
+    un refus à réessayer : on ne prend pas un nouveau verrou de registre après
+    celui de la séance. Le lot entier est annulé si une séance est protégée.
+    Les séances sans registre conservent le parcours historique.
+    """
+    from apps.injs_lmd.models import SeancePublicationRegistry
+    from apps.injs_lmd.services.sync_presences import (
+        _empreinte_metier_seance,
+        enregistrer_modification_seance,
+        verifier_seance_modifiable,
+    )
     from apps.seances.models import Seance
     from apps.seances.planning.trainer_allocator import dict_formateur_depuis_instance, dict_formateur_vide
 
@@ -71,7 +87,36 @@ def _appliquer_formateur_aux_seances(groupe_id: int, module_id: int, formateur=N
         "formateur_organisation": data["organisation"],
         "formateur_referentiel_id": ref_id,
     }
-    return Seance.objects.filter(groupe_id=groupe_id, module_id=module_id).update(**update_kw)
+    selection = Seance.objects.filter(groupe_id=groupe_id, module_id=module_id)
+    ids = list(selection.order_by("pk").values_list("pk", flat=True))
+    registres = {
+        reg.seance_id: reg
+        for reg in SeancePublicationRegistry.objects.select_for_update().filter(seance_id__in=ids).order_by("pk")
+    }
+    seances = list(Seance.objects.select_for_update().filter(pk__in=ids).order_by("pk"))
+    ids_actuels = list(selection.order_by("pk").values_list("pk", flat=True))
+    registres_actuels = dict(SeancePublicationRegistry.objects.filter(seance_id__in=ids).values_list("seance_id", "pk"))
+    if (
+        ids_actuels != ids
+        or [seance.pk for seance in seances] != ids
+        or registres_actuels != {seance_id: reg.pk for seance_id, reg in registres.items()}
+    ):
+        raise ValidationError("Les séances ou leurs publications ont changé ; recommencez l'affectation.")
+
+    modifies = 0
+    for seance in seances:
+        if all(getattr(seance, champ) == valeur for champ, valeur in update_kw.items()):
+            continue
+        registre = registres.get(seance.pk)
+        verifier_seance_modifiable(registre or seance)
+        empreinte = _empreinte_metier_seance(seance, registre) if registre else None
+        for champ, valeur in update_kw.items():
+            setattr(seance, champ, valeur)
+        seance.save(update_fields=list(update_kw))
+        if registre:
+            enregistrer_modification_seance(seance, empreinte_avant=empreinte)
+        modifies += 1
+    return modifies
 
 
 def _redirect_apres_affectation_rup(request, formation_pk: int):
@@ -228,6 +273,12 @@ class FormationDeleteView(RoleProtectedMixin, View):
         try:
             FormationService(FormationRepository(), FormationModuleRepository()).supprimer(pk)
             messages.success(request, "Formation supprimée.")
+        except (PermissionDenied, ProtectedError, ValidationError):
+            messages.error(
+                request,
+                "Suppression refusée : un registre de séance ou un autre élément protégé est lié à cette formation.",
+            )
+            return redirect("formations:detail", pk=pk)
         except ValueError as e:
             messages.error(request, str(e))
             return redirect("formations:detail", pk=pk)
@@ -888,8 +939,6 @@ class RupAffectationFormateurView(RoleProtectedMixin, View):
         return _utilisateur_peut_affecter_formateur(self.request.user)
 
     def post(self, request, formation_pk: int, groupe_pk: int, module_pk: int):
-        from django.core.exceptions import PermissionDenied
-
         if not utilisateur_peut_gerer_module_up(request.user, module_pk):
             raise PermissionDenied
         formation = get_formation_pour_utilisateur(request.user, formation_pk)
@@ -900,33 +949,44 @@ class RupAffectationFormateurView(RoleProtectedMixin, View):
             raise Http404
 
         raw = (request.POST.get("formateur_id") or "").strip()
-        if raw:
-            formateur = get_object_or_404(Formateur, pk=int(raw))
-            if utilisateur_est_rup(request.user) and not formateur_eligible_pour_module(formateur, module_pk):
-                messages.error(
-                    request,
-                    "Cet enseignant n'a pas la spécialité requise pour ce module.",
-                )
-                return _redirect_apres_affectation_rup(request, formation_pk)
-            AffectationFormateurGroupe.objects.update_or_create(
-                groupe_id=groupe_pk,
-                module_id=module_pk,
-                defaults={"formateur_id": formateur.pk},
+        formateur = get_object_or_404(Formateur, pk=int(raw)) if raw else None
+        if formateur and utilisateur_est_rup(request.user) and not formateur_eligible_pour_module(formateur, module_pk):
+            messages.error(
+                request,
+                "Cet enseignant n'a pas la spécialité requise pour ce module.",
             )
-            nb = _appliquer_formateur_aux_seances(groupe_pk, module_pk, formateur)
-            msg = f"Enseignant affecté pour {groupe.nom}."
-            if nb:
-                msg += f" {nb} séance(s) mise(s) à jour."
-            messages.success(request, msg)
-        else:
-            deleted, _ = AffectationFormateurGroupe.objects.filter(
-                groupe_id=groupe_pk,
-                module_id=module_pk,
-            ).delete()
-            if deleted:
-                nb = _appliquer_formateur_aux_seances(groupe_pk, module_pk, None)
-                msg = f"Affectation retirée pour {groupe.nom}."
-                if nb:
+            return _redirect_apres_affectation_rup(request, formation_pk)
+
+        # L'affectation, les séances, leurs snapshots et leurs événements
+        # constituent une seule opération : aucun succès partiel si une garde
+        # refuse une séance ou si l'émission d'un événement échoue.
+        try:
+            with transaction.atomic():
+                # Verrouiller les registres/séances avant la ligne d'affectation.
+                # La suppression d'un formateur verrouille aussi ses séances
+                # avant de supprimer ses affectations ; l'ordre inverse peut
+                # provoquer un deadlock PostgreSQL.
+                affectations = AffectationFormateurGroupe.objects.filter(groupe_id=groupe_pk, module_id=module_pk)
+                if formateur:
+                    nb = _appliquer_formateur_aux_seances(groupe_pk, module_pk, formateur)
+                    AffectationFormateurGroupe.objects.update_or_create(
+                        groupe_id=groupe_pk,
+                        module_id=module_pk,
+                        defaults={"formateur_id": formateur.pk},
+                    )
+                    msg = f"Enseignant affecté pour {groupe.nom}."
+                elif affectations.exists():
+                    nb = _appliquer_formateur_aux_seances(groupe_pk, module_pk, None)
+                    deleted, _ = affectations.delete()
+                    msg = f"Affectation retirée pour {groupe.nom}." if deleted else ""
+                else:
+                    nb, msg = 0, ""
+                if msg and nb:
                     msg += f" {nb} séance(s) mise(s) à jour."
-                messages.info(request, msg)
+        except ValidationError as exc:
+            messages.error(request, "Affectation refusée : " + " ".join(exc.messages))
+            return _redirect_apres_affectation_rup(request, formation_pk)
+
+        if msg:
+            (messages.success if formateur else messages.info)(request, msg)
         return _redirect_apres_affectation_rup(request, formation_pk)

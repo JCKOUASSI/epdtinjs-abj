@@ -4,6 +4,8 @@ Repositories de l'app formations.
 
 from typing import Optional
 
+from django.db import transaction
+
 from shared.repositories.base import BaseRepository
 
 from .models import Formateur, Formation, FormationModule, Inscription
@@ -26,12 +28,14 @@ class FormationRepository(BaseRepository[Formation]):
         instance.save()
         return instance
 
+    @transaction.atomic
     def delete(self, pk: int) -> None:
         """
-        Supprime une Formation.
+        Supprime une formation et ses modules comme une seule opération.
 
         Les modules sont supprimés avant la formation : ``FormationModule.periode``
-        est en PROTECT et empêcherait sinon la suppression des périodes en cascade.
+        est en PROTECT. Si un registre protège la formation, le refus annule aussi
+        cette suppression préalable, y compris lors d'un appel direct du dépôt.
         """
         FormationModule.objects.filter(formation_id=pk).delete()
         Formation.objects.filter(pk=pk).delete()

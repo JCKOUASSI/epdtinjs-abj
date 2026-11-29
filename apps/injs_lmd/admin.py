@@ -115,8 +115,21 @@ class IndisponibiliteFormateurAdmin(ModelAdmin):
     search_fields = ("formateur__nom", "formateur__prenom", "formateur__numero", "motif")
 
 
+class HistoriqueInteropLectureSeuleAdmin(ModelAdmin):
+    """Les changements passent par les services, jamais par un formulaire admin."""
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(SeancePublicationRegistry)
-class SeancePublicationRegistryAdmin(ModelAdmin):
+class SeancePublicationRegistryAdmin(HistoriqueInteropLectureSeuleAdmin):
     list_display = (
         "seance_uuid",
         "formation",
@@ -132,7 +145,7 @@ class SeancePublicationRegistryAdmin(ModelAdmin):
 
 
 @admin.register(SyncOutboxEvent)
-class SyncOutboxEventAdmin(ModelAdmin):
+class SyncOutboxEventAdmin(HistoriqueInteropLectureSeuleAdmin):
     list_display = (
         "id",
         "event_type",
@@ -154,4 +167,4 @@ admin.site.register(GroupeProfilLMD, ModelAdmin)
 admin.site.register(AuditeurProfilLMD, ModelAdmin)
 admin.site.register(FormateurProfilLMD, ModelAdmin)
 admin.site.register(SalleProfilINJS, ModelAdmin)
-admin.site.register(InstantaneAttendusSeance, ModelAdmin)
+admin.site.register(InstantaneAttendusSeance, HistoriqueInteropLectureSeuleAdmin)

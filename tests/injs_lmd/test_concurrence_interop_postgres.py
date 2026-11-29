@@ -8,6 +8,7 @@ car la fixture standard db encapsule le fil principal dans une transaction.
 from __future__ import annotations
 
 import datetime
+import importlib
 import json
 import os
 import queue
@@ -15,17 +16,27 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
-from django.core.exceptions import ValidationError
-from django.db import close_old_connections, connection, connections, transaction
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import IntegrityError, OperationalError, close_old_connections, connection, connections, transaction
+from django.db.models.deletion import ProtectedError
 from django.test import Client
 from django.urls import reverse
 
-from apps.formations.models import Formation, FormationModule
+from apps.formations import views as formation_views
+from apps.formations.models import AffectationFormateurGroupe, Formateur, Formation, FormationModule
+from apps.formations.repositories import FormationRepository
+from apps.formations.views import _appliquer_formateur_aux_seances
 from apps.groupes.models import Groupe
+from apps.groupes.repositories import ConfigGroupeRepository, GroupeRepository, JourCoursRepository
+from apps.groupes.services import GroupeService
+from apps.injs_lmd import signals as interop_signals
 from apps.injs_lmd.models import InstantaneAttendusSeance, SeancePublicationRegistry, SyncOutboxEvent
 from apps.injs_lmd.services import sync_presences
 from apps.injs_lmd.services.sync_presences import (
@@ -41,6 +52,7 @@ from apps.injs_lmd.services.sync_presences import (
     reconcilier_registres_apres_regeneration,
     reprogrammer_seance_annulee,
 )
+from apps.parametrage.models import Batiment, Salle, Site
 from apps.referentiels.models import Module, Specialite, TypeFormation
 from apps.seances.models import PlanningAuditLog, Seance
 
@@ -116,6 +128,10 @@ def evenement_commis(db):
 
         def nettoyer():
             with transaction.atomic():
+                # Cette formation et tous ses registres ont été créés uniquement
+                # pour ce test, dans le cluster jetable. La protection normale
+                # des parents exige de retirer explicitement ces données fictives.
+                SeancePublicationRegistry.objects.filter(formation_id=formation_id).delete()
                 Formation.objects.filter(pk=formation_id).delete()
                 TypeFormation.objects.filter(pk=type_id).delete()
 
@@ -163,9 +179,10 @@ def seance_publiee_commise(evenement_commis):
 
         def nettoyer():
             with transaction.atomic():
-                # Uniquement ces données fictives du cluster jetable : retirer le
-                # registre avant la séance évite le garde-fou de suppression.
-                SeancePublicationRegistry.objects.filter(pk=registre_id).delete()
+                # Uniquement cette formation fictive du cluster jetable. Les
+                # scénarios de première publication peuvent remplacer le registre
+                # initial : retirer tous ceux créés pour ce test avant le parent.
+                SeancePublicationRegistry.objects.filter(formation_id=formation_id).delete()
                 Seance.objects.filter(pk=seance_id).delete()
                 Groupe.objects.filter(pk=groupe_id).delete()
                 FormationModule.objects.filter(formation_id=formation_id, module_id=module_id).delete()
@@ -1402,4 +1419,889 @@ def test_admin_refuse_publication_commise_pendant_operation(seance_publiee_commi
 
         assert not LogEntry.objects.filter(user_id=user_id, object_id=str(seance_id)).exists()
     finally:
+        _nettoyer_administrateur_temporaire(user_id, cle_session)
+
+
+def _creer_formateur_commis():
+    token = uuid.uuid4().hex
+    return _seul_fil(
+        lambda: Formateur.objects.create(numero="TEST-" + token[:20], nom="Concurrent", prenom="Fictif").pk
+    )
+
+
+def _nettoyer_formateur_fictif(formateur_id, seance_id):
+    def nettoyer():
+        with transaction.atomic():
+            # Uniquement le registre et le formateur créés dans ce scénario.
+            SeancePublicationRegistry.objects.filter(seance_id=seance_id).delete()
+            Formateur.objects.filter(pk=formateur_id).delete()
+
+    _seul_fil(nettoyer)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("premiere_operation", ["cloture", "affectation"])
+def test_affectation_rup_et_cloture_sont_serialisees(seance_publiee_commise, monkeypatch, premiere_operation):
+    seance_id, module_id, registre_id, identifiant = seance_publiee_commise
+    groupe_id = Seance.objects.get(pk=seance_id).groupe_id
+    formateur_id = _creer_formateur_commis()
+    premier_en_cours = threading.Event()
+    liberer_premier = threading.Event()
+    pid_cloture = queue.Queue(maxsize=1)
+    pid_affectation = queue.Queue(maxsize=1)
+    emettre_original = sync_presences._emettre_evenement_outbox
+    type_a_suspendre = "SEANCE_CLOTUREE" if premiere_operation == "cloture" else "SEANCE_MODIFIEE"
+
+    def suspendre(registre, event_type):
+        if event_type == type_a_suspendre:
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la première opération.")
+        return emettre_original(registre, event_type)
+
+    monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre)
+
+    def cloturer():
+        def operation():
+            connection.ensure_connection()
+            pid_cloture.put(connection.connection.get_backend_pid())
+            notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE", nb_pointages=1)
+            return "cloturee"
+
+        return _dans_fil(operation)
+
+    def affecter():
+        def operation():
+            connection.ensure_connection()
+            pid_affectation.put(connection.connection.get_backend_pid())
+            try:
+                _appliquer_formateur_aux_seances(groupe_id, module_id, Formateur.objects.get(pk=formateur_id))
+                return "modifiee"
+            except ValidationError:
+                return "refusee"
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            premiere = executeur.submit(cloturer if premiere_operation == "cloture" else affecter)
+            try:
+                assert premier_en_cours.wait(timeout=8)
+                bloqueur = (pid_cloture if premiere_operation == "cloture" else pid_affectation).get(timeout=8)
+                seconde = executeur.submit(affecter if premiere_operation == "cloture" else cloturer)
+                bloque = (pid_affectation if premiere_operation == "cloture" else pid_cloture).get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le verrou."
+            finally:
+                liberer_premier.set()
+            premier_resultat = premiere.result(timeout=30)
+            second_resultat = seconde.result(timeout=30)
+
+        seance = Seance.objects.get(pk=seance_id)
+        registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+        assert registre.statut == "CLOTUREE" and registre.etat_pointage == "CLOTUREE"
+        if premiere_operation == "cloture":
+            assert (premier_resultat, second_resultat) == ("cloturee", "refusee")
+            assert seance.formateur_referentiel_id is None and registre.version == 2
+            assert not registre.evenements_sync.filter(event_type="SEANCE_MODIFIEE").exists()
+        else:
+            assert (premier_resultat, second_resultat) == ("modifiee", "cloturee")
+            assert seance.formateur_referentiel_id == formateur_id and registre.version == 3
+            modification = registre.evenements_sync.get(event_type="SEANCE_MODIFIEE")
+            cloture = registre.evenements_sync.get(event_type="SEANCE_CLOTUREE")
+            assert (modification.seance_version, cloture.seance_version) == (2, 3)
+            assert cloture.payload["enseignant"]["syget_formateur_id"] == formateur_id
+    finally:
+        _nettoyer_formateur_fictif(formateur_id, seance_id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("premiere_operation", ["publication", "affectation"])
+def test_affectation_rup_et_premiere_publication_sont_serialisees(
+    seance_publiee_commise, monkeypatch, premiere_operation
+):
+    seance_id, module_id, registre_id, _ = seance_publiee_commise
+    groupe_id = Seance.objects.get(pk=seance_id).groupe_id
+    _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).delete())
+    formateur_id = _creer_formateur_commis()
+    premier_en_cours = threading.Event()
+    liberer_premier = threading.Event()
+    pid_publication = queue.Queue(maxsize=1)
+    pid_affectation = queue.Queue(maxsize=1)
+    emettre_original = sync_presences._emettre_evenement_outbox
+    verifier_original = sync_presences.verifier_seance_modifiable
+
+    def suspendre_publication(registre, event_type):
+        if event_type == "SEANCE_PUBLIEE":
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la publication.")
+        return emettre_original(registre, event_type)
+
+    def suspendre_affectation(seance_ou_registre, **kwargs):
+        if isinstance(seance_ou_registre, Seance) and seance_ou_registre.pk == seance_id:
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré l'affectation.")
+        return verifier_original(seance_ou_registre, **kwargs)
+
+    if premiere_operation == "publication":
+        monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre_publication)
+    else:
+        monkeypatch.setattr(sync_presences, "verifier_seance_modifiable", suspendre_affectation)
+
+    def publier():
+        def operation():
+            connection.ensure_connection()
+            pid_publication.put(connection.connection.get_backend_pid())
+            publier_seance(Seance.objects.get(pk=seance_id))
+            return "publiee"
+
+        return _dans_fil(operation)
+
+    def affecter():
+        def operation():
+            connection.ensure_connection()
+            pid_affectation.put(connection.connection.get_backend_pid())
+            try:
+                _appliquer_formateur_aux_seances(groupe_id, module_id, Formateur.objects.get(pk=formateur_id))
+                return "modifiee"
+            except ValidationError:
+                return "refusee"
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            premiere = executeur.submit(publier if premiere_operation == "publication" else affecter)
+            try:
+                assert premier_en_cours.wait(timeout=8)
+                bloqueur = (pid_publication if premiere_operation == "publication" else pid_affectation).get(timeout=8)
+                seconde = executeur.submit(affecter if premiere_operation == "publication" else publier)
+                bloque = (pid_affectation if premiere_operation == "publication" else pid_publication).get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le verrou de séance."
+            finally:
+                liberer_premier.set()
+            premier_resultat = premiere.result(timeout=30)
+            second_resultat = seconde.result(timeout=30)
+
+        seance = Seance.objects.get(pk=seance_id)
+        registre = SeancePublicationRegistry.objects.get(seance_id=seance_id)
+        evenement = registre.evenements_sync.get(event_type="SEANCE_PUBLIEE")
+        assert registre.version == 1 and registre.evenements_sync.count() == 1
+        if premiere_operation == "publication":
+            assert (premier_resultat, second_resultat) == ("publiee", "refusee")
+            assert seance.formateur_referentiel_id is None
+            assert evenement.payload["enseignant"]["syget_formateur_id"] is None
+        else:
+            assert (premier_resultat, second_resultat) == ("modifiee", "publiee")
+            assert seance.formateur_referentiel_id == formateur_id
+            assert evenement.payload["enseignant"]["syget_formateur_id"] == formateur_id
+    finally:
+        _nettoyer_formateur_fictif(formateur_id, seance_id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("parent", ["seance", "groupe", "formation", "reset"])
+@pytest.mark.parametrize("premiere_operation", ["publication", "suppression"])
+def test_suppression_parent_et_premiere_publication_sont_serialisees(
+    seance_publiee_commise, monkeypatch, parent, premiere_operation
+):
+    seance_id, module_id, registre_id, _ = seance_publiee_commise
+    seance_initiale = Seance.objects.select_related("groupe").get(pk=seance_id)
+    groupe_id, formation_id = seance_initiale.groupe_id, seance_initiale.groupe.formation_id
+    _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).delete())
+    premier_en_cours = threading.Event()
+    liberer_premier = threading.Event()
+    pid_publication = queue.Queue(maxsize=1)
+    pid_suppression = queue.Queue(maxsize=1)
+    emettre_original = sync_presences._emettre_evenement_outbox
+    verifier_groupe_original = interop_signals._verifier_groupe_avant_suppression
+    verifier_seance_original = interop_signals._verifier_seance_avant_suppression
+
+    def suspendre_publication(registre, event_type):
+        if event_type == "SEANCE_PUBLIEE":
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la publication.")
+        return emettre_original(registre, event_type)
+
+    def suspendre_suppression_groupe(groupe, using):
+        verifier_groupe_original(groupe, using)
+        if groupe.pk == groupe_id:
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la suppression.")
+
+    def suspendre_suppression_seance(seance, using):
+        verifier_seance_original(seance, using)
+        if seance.pk == seance_id:
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la suppression.")
+
+    if premiere_operation == "publication":
+        monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre_publication)
+    elif parent == "seance":
+        monkeypatch.setattr(interop_signals, "_verifier_seance_avant_suppression", suspendre_suppression_seance)
+    else:
+        monkeypatch.setattr(interop_signals, "_verifier_groupe_avant_suppression", suspendre_suppression_groupe)
+
+    def publier():
+        def operation():
+            connection.ensure_connection()
+            pid_publication.put(connection.connection.get_backend_pid())
+            try:
+                publier_seance(Seance.objects.get(pk=seance_id))
+                return "publiee"
+            except ValidationError:
+                return "refusee"
+
+        return _dans_fil(operation)
+
+    def supprimer():
+        def operation():
+            connection.ensure_connection()
+            pid_suppression.put(connection.connection.get_backend_pid())
+            try:
+                if parent == "seance":
+                    Seance.objects.filter(pk=seance_id).delete()
+                elif parent == "groupe":
+                    Groupe.objects.filter(pk=groupe_id).delete()
+                elif parent == "formation":
+                    FormationRepository().delete(formation_id)
+                else:
+                    GroupeService(
+                        GroupeRepository(), ConfigGroupeRepository(), JourCoursRepository()
+                    ).generer_automatiquement_par_grade(formation_id, reset=True)
+                return "supprimee"
+            except (PermissionDenied, ProtectedError, ValidationError):
+                return "refusee"
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premiere = executeur.submit(publier if premiere_operation == "publication" else supprimer)
+        try:
+            assert premier_en_cours.wait(timeout=8)
+            bloqueur = (pid_publication if premiere_operation == "publication" else pid_suppression).get(timeout=8)
+            seconde = executeur.submit(supprimer if premiere_operation == "publication" else publier)
+            bloque = (pid_suppression if premiere_operation == "publication" else pid_publication).get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le verrou de séance."
+        finally:
+            liberer_premier.set()
+        premier_resultat = premiere.result(timeout=30)
+        second_resultat = seconde.result(timeout=30)
+
+    if premiere_operation == "publication":
+        assert (premier_resultat, second_resultat) == ("publiee", "refusee")
+        assert Groupe.objects.filter(pk=groupe_id).exists() and Seance.objects.filter(pk=seance_id).exists()
+        assert FormationModule.objects.filter(formation_id=formation_id, module_id=module_id).exists()
+        registre = SeancePublicationRegistry.objects.get(seance_id=seance_id)
+        assert registre.statut == "PUBLIEE" and registre.evenements_sync.count() == 1
+    else:
+        assert (premier_resultat, second_resultat) == ("supprimee", "refusee")
+        assert Groupe.objects.filter(pk=groupe_id).exists() == (parent == "seance")
+        assert not Seance.objects.filter(pk=seance_id).exists()
+        assert not SeancePublicationRegistry.objects.filter(seance_id=seance_id).exists()
+        assert not SyncOutboxEvent.objects.exists()
+
+
+def _creer_references_pour_seance_commise(seance_id, *, lier_formateur):
+    def creer():
+        with transaction.atomic():
+            token = uuid.uuid4().hex[:16]
+            site = Site.objects.create(nom="Site fictif " + token)
+            batiment = Batiment.objects.create(site=site, nom="Bâtiment fictif " + token)
+            salle = Salle.objects.create(batiment=batiment, nom="Salle fictive " + token)
+            formateur = Formateur.objects.create(numero="F-" + token, nom="Concurrent", prenom="Fictif")
+            Seance.objects.filter(pk=seance_id).update(
+                salle_id=salle.pk,
+                salle_nom=salle.nom,
+                site_nom="ANCIEN SITE",
+                batiment_nom="ANCIEN BATIMENT",
+                formateur_numero=formateur.numero,
+                formateur_referentiel_id=formateur.pk if lier_formateur else None,
+            )
+            return site.pk, batiment.pk, salle.pk, formateur.pk
+
+    return _seul_fil(creer)
+
+
+def _nettoyer_references_fictives(seance_id, references):
+    site_id, _batiment_id, _salle_id, formateur_id = references
+
+    def nettoyer():
+        with transaction.atomic():
+            # Seulement les objets et le registre de cette séance fictive.
+            SeancePublicationRegistry.objects.filter(seance_id=seance_id).delete()
+            Site.objects.filter(pk=site_id).delete()
+            Formateur.objects.filter(pk=formateur_id).delete()
+
+    _seul_fil(nettoyer)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("parent", ["salle", "batiment", "site", "formateur"])
+@pytest.mark.parametrize("premiere_operation", ["publication", "suppression"])
+def test_suppression_reference_et_premiere_publication_sont_serialisees(
+    seance_publiee_commise, monkeypatch, parent, premiere_operation
+):
+    seance_id, _, registre_id, _ = seance_publiee_commise
+    references = _creer_references_pour_seance_commise(seance_id, lier_formateur=True)
+    site_id, batiment_id, salle_id, formateur_id = references
+    _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).delete())
+    cible_model, cible_id = {
+        "salle": (Salle, salle_id),
+        "batiment": (Batiment, batiment_id),
+        "site": (Site, site_id),
+        "formateur": (Formateur, formateur_id),
+    }[parent]
+    premier_en_cours = threading.Event()
+    liberer_premier = threading.Event()
+    pid_publication = queue.Queue(maxsize=1)
+    pid_suppression = queue.Queue(maxsize=1)
+    emettre_original = sync_presences._emettre_evenement_outbox
+    verifier_reference_original = interop_signals._verifier_reference_avant_suppression
+
+    def suspendre_publication(registre, event_type):
+        if event_type == "SEANCE_PUBLIEE":
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la publication.")
+        return emettre_original(registre, event_type)
+
+    def suspendre_suppression(instance, using, champ, snapshot):
+        verifier_reference_original(instance, using, champ, snapshot)
+        attendu = formateur_id if parent == "formateur" else salle_id
+        if instance.pk == attendu:
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la suppression.")
+
+    if premiere_operation == "publication":
+        monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre_publication)
+    else:
+        monkeypatch.setattr(interop_signals, "_verifier_reference_avant_suppression", suspendre_suppression)
+
+    def publier():
+        def operation():
+            connection.ensure_connection()
+            pid_publication.put(connection.connection.get_backend_pid())
+            publier_seance(Seance.objects.get(pk=seance_id))
+            return "publiee"
+
+        return _dans_fil(operation)
+
+    def supprimer():
+        def operation():
+            connection.ensure_connection()
+            pid_suppression.put(connection.connection.get_backend_pid())
+            try:
+                cible_model.objects.filter(pk=cible_id).delete()
+                return "supprimee"
+            except PermissionDenied:
+                return "refusee"
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            premiere = executeur.submit(publier if premiere_operation == "publication" else supprimer)
+            try:
+                assert premier_en_cours.wait(timeout=8)
+                bloqueur = (pid_publication if premiere_operation == "publication" else pid_suppression).get(timeout=8)
+                seconde = executeur.submit(supprimer if premiere_operation == "publication" else publier)
+                bloque = (pid_suppression if premiere_operation == "publication" else pid_publication).get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le verrou de séance."
+            finally:
+                liberer_premier.set()
+            premier_resultat = premiere.result(timeout=30)
+            second_resultat = seconde.result(timeout=30)
+
+        seance = Seance.objects.get(pk=seance_id)
+        registre = SeancePublicationRegistry.objects.get(seance_id=seance_id)
+        evenement = registre.evenements_sync.get(event_type="SEANCE_PUBLIEE")
+        if premiere_operation == "publication":
+            assert (premier_resultat, second_resultat) == ("publiee", "refusee")
+            assert cible_model.objects.filter(pk=cible_id).exists()
+            assert seance.salle_id == salle_id and seance.formateur_referentiel_id == formateur_id
+            assert evenement.payload["salle"]["syget_salle_id"] == salle_id
+            assert evenement.payload["enseignant"]["syget_formateur_id"] == formateur_id
+        else:
+            assert (premier_resultat, second_resultat) == ("supprimee", "publiee")
+            assert not cible_model.objects.filter(pk=cible_id).exists()
+            if parent == "formateur":
+                assert seance.formateur_referentiel_id is None and registre.snapshot_formateur_id is None
+                assert evenement.payload["enseignant"]["syget_formateur_id"] is None
+            else:
+                assert seance.salle_id is None and registre.snapshot_salle_id is None
+                assert evenement.payload["salle"]["syget_salle_id"] is None
+    finally:
+        _nettoyer_references_fictives(seance_id, references)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("premiere_operation", ["liaison", "suppression"])
+def test_suppression_groupe_et_ajout_mutualise_concurrents_preservent_une_liaison_commise(
+    seance_publiee_commise, monkeypatch, premiere_operation
+):
+    """Sonde une liaison M2M fictive, sans prétendre qu'elle émet un événement interop."""
+    seance_id, _, registre_id, _ = seance_publiee_commise
+    formation_id = Seance.objects.get(pk=seance_id).groupe.formation_id
+    groupe_id = _seul_fil(
+        lambda: Groupe.objects.create(formation_id=formation_id, nom="Mutualisé fictif " + uuid.uuid4().hex).pk
+    )
+    premier_en_cours = threading.Event()
+    liberer_premier = threading.Event()
+    pid_liaison = queue.Queue(maxsize=1)
+    pid_suppression = queue.Queue(maxsize=1)
+    verifier_original = interop_signals._verifier_groupe_avant_suppression
+
+    def suspendre_suppression(instance, using):
+        verifier_original(instance, using)
+        if instance.pk == groupe_id:
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la suppression.")
+
+    if premiere_operation == "suppression":
+        monkeypatch.setattr(interop_signals, "_verifier_groupe_avant_suppression", suspendre_suppression)
+
+    def lier():
+        def operation():
+            connection.ensure_connection()
+            pid_liaison.put(connection.connection.get_backend_pid())
+            try:
+                with transaction.atomic():
+                    registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+                    registre.groupes_mutualises.add(groupe_id)
+                    # Forcer la vérification FK différée pour observer le verrou
+                    # de la ligne groupe, avant de laisser l'autre fil avancer.
+                    with connection.cursor() as curseur:
+                        curseur.execute("SET CONSTRAINTS ALL IMMEDIATE")
+                    if premiere_operation == "liaison":
+                        premier_en_cours.set()
+                        if not liberer_premier.wait(timeout=8):
+                            raise TimeoutError("Le test n'a pas libéré la liaison.")
+                return "liee"
+            except IntegrityError:
+                return "refusee"
+
+        return _dans_fil(operation)
+
+    def supprimer():
+        def operation():
+            connection.ensure_connection()
+            pid_suppression.put(connection.connection.get_backend_pid())
+            try:
+                Groupe.objects.filter(pk=groupe_id).delete()
+                return "supprimee"
+            except PermissionDenied:
+                return "refusee"
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premiere = executeur.submit(lier if premiere_operation == "liaison" else supprimer)
+        try:
+            assert premier_en_cours.wait(timeout=8)
+            bloqueur = (pid_liaison if premiere_operation == "liaison" else pid_suppression).get(timeout=8)
+            seconde = executeur.submit(supprimer if premiere_operation == "liaison" else lier)
+            bloque = (pid_suppression if premiere_operation == "liaison" else pid_liaison).get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le verrou du groupe."
+        finally:
+            liberer_premier.set()
+        premier_resultat = premiere.result(timeout=30)
+        second_resultat = seconde.result(timeout=30)
+
+    registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+    if premiere_operation == "liaison":
+        assert (premier_resultat, second_resultat) == ("liee", "refusee")
+        assert (
+            Groupe.objects.filter(pk=groupe_id).exists() and registre.groupes_mutualises.filter(pk=groupe_id).exists()
+        )
+    else:
+        assert (premier_resultat, second_resultat) == ("supprimee", "refusee")
+        assert not Groupe.objects.filter(pk=groupe_id).exists() and not registre.groupes_mutualises.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("commande", ["resync_seances_lieux", "resync_seances_formateurs"])
+@pytest.mark.parametrize("premiere_operation", ["cloture", "resynchronisation"])
+def test_resynchronisation_et_cloture_sont_serialisees(
+    seance_publiee_commise, monkeypatch, commande, premiere_operation
+):
+    seance_id, _, registre_id, identifiant = seance_publiee_commise
+    references = _creer_references_pour_seance_commise(seance_id, lier_formateur=False)
+    site_id, _, _, formateur_id = references
+    formation_id = Seance.objects.get(pk=seance_id).groupe.formation_id
+    premier_en_cours = threading.Event()
+    liberer_premier = threading.Event()
+    pid_cloture = queue.Queue(maxsize=1)
+    pid_resync = queue.Queue(maxsize=1)
+    emettre_original = sync_presences._emettre_evenement_outbox
+    type_a_suspendre = "SEANCE_CLOTUREE" if premiere_operation == "cloture" else "SEANCE_MODIFIEE"
+
+    def suspendre(registre, event_type):
+        if event_type == type_a_suspendre:
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la première opération.")
+        return emettre_original(registre, event_type)
+
+    monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre)
+
+    def cloturer():
+        def operation():
+            connection.ensure_connection()
+            pid_cloture.put(connection.connection.get_backend_pid())
+            notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE", nb_pointages=1)
+            return "cloturee"
+
+        return _dans_fil(operation)
+
+    def resynchroniser():
+        def operation():
+            connection.ensure_connection()
+            pid_resync.put(connection.connection.get_backend_pid())
+            try:
+                call_command(commande, formation_id=formation_id, stdout=StringIO())
+                return "modifiee"
+            except CommandError:
+                return "refusee"
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            premiere = executeur.submit(cloturer if premiere_operation == "cloture" else resynchroniser)
+            try:
+                assert premier_en_cours.wait(timeout=8)
+                bloqueur = (pid_cloture if premiere_operation == "cloture" else pid_resync).get(timeout=8)
+                seconde = executeur.submit(resynchroniser if premiere_operation == "cloture" else cloturer)
+                bloque = (pid_resync if premiere_operation == "cloture" else pid_cloture).get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le verrou du registre."
+            finally:
+                liberer_premier.set()
+            premier_resultat = premiere.result(timeout=30)
+            second_resultat = seconde.result(timeout=30)
+
+        seance = Seance.objects.get(pk=seance_id)
+        registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+        assert registre.statut == "CLOTUREE"
+        if premiere_operation == "cloture":
+            assert (premier_resultat, second_resultat) == ("cloturee", "refusee")
+            assert seance.site_nom == "ANCIEN SITE" and seance.formateur_referentiel_id is None
+            assert registre.version == 2 and not registre.evenements_sync.filter(event_type="SEANCE_MODIFIEE").exists()
+        else:
+            assert (premier_resultat, second_resultat) == ("modifiee", "cloturee")
+            modification = registre.evenements_sync.get(event_type="SEANCE_MODIFIEE")
+            cloture = registre.evenements_sync.get(event_type="SEANCE_CLOTUREE")
+            assert registre.version == 3 and (modification.seance_version, cloture.seance_version) == (2, 3)
+            if commande.endswith("lieux"):
+                assert seance.site_nom == Site.objects.get(pk=site_id).nom
+                assert cloture.payload["salle"]["site_nom"] == seance.site_nom
+            else:
+                assert seance.formateur_referentiel_id == formateur_id
+                assert cloture.payload["enseignant"]["syget_formateur_id"] == formateur_id
+    finally:
+        _nettoyer_references_fictives(seance_id, references)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("commande", ["resync_seances_lieux", "resync_seances_formateurs"])
+@pytest.mark.parametrize("premiere_operation", ["publication", "resynchronisation"])
+def test_resynchronisation_et_premiere_publication_sont_serialisees(
+    seance_publiee_commise, monkeypatch, commande, premiere_operation
+):
+    seance_id, _, registre_id, _ = seance_publiee_commise
+    references = _creer_references_pour_seance_commise(seance_id, lier_formateur=False)
+    site_id, _, _, formateur_id = references
+    formation_id = Seance.objects.get(pk=seance_id).groupe.formation_id
+    _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).delete())
+    premier_en_cours = threading.Event()
+    liberer_premier = threading.Event()
+    pid_publication = queue.Queue(maxsize=1)
+    pid_resync = queue.Queue(maxsize=1)
+    emettre_original = sync_presences._emettre_evenement_outbox
+    module_commande = importlib.import_module("config.management.commands." + commande)
+    verrouiller_original = module_commande.verrouiller_selection
+
+    def suspendre_publication(registre, event_type):
+        if event_type == "SEANCE_PUBLIEE":
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la publication.")
+        return emettre_original(registre, event_type)
+
+    def suspendre_selection(selection):
+        resultat = verrouiller_original(selection)
+        premier_en_cours.set()
+        if not liberer_premier.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas libéré la resynchronisation.")
+        return resultat
+
+    if premiere_operation == "publication":
+        monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre_publication)
+    else:
+        monkeypatch.setattr(module_commande, "verrouiller_selection", suspendre_selection)
+
+    def publier():
+        def operation():
+            connection.ensure_connection()
+            pid_publication.put(connection.connection.get_backend_pid())
+            publier_seance(Seance.objects.get(pk=seance_id))
+            return "publiee"
+
+        return _dans_fil(operation)
+
+    def resynchroniser():
+        def operation():
+            connection.ensure_connection()
+            pid_resync.put(connection.connection.get_backend_pid())
+            try:
+                call_command(commande, formation_id=formation_id, stdout=StringIO())
+                return "modifiee"
+            except CommandError:
+                return "refusee"
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            premiere = executeur.submit(publier if premiere_operation == "publication" else resynchroniser)
+            try:
+                assert premier_en_cours.wait(timeout=8)
+                bloqueur = (pid_publication if premiere_operation == "publication" else pid_resync).get(timeout=8)
+                seconde = executeur.submit(resynchroniser if premiere_operation == "publication" else publier)
+                bloque = (pid_resync if premiere_operation == "publication" else pid_publication).get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le verrou de séance."
+            finally:
+                liberer_premier.set()
+            premier_resultat = premiere.result(timeout=30)
+            second_resultat = seconde.result(timeout=30)
+
+        seance = Seance.objects.get(pk=seance_id)
+        registre = SeancePublicationRegistry.objects.get(seance_id=seance_id)
+        evenement = registre.evenements_sync.get(event_type="SEANCE_PUBLIEE")
+        assert registre.version == 1 and registre.evenements_sync.count() == 1
+        if premiere_operation == "publication":
+            assert (premier_resultat, second_resultat) == ("publiee", "refusee")
+            assert seance.site_nom == "ANCIEN SITE" and seance.formateur_referentiel_id is None
+            assert evenement.payload["salle"]["site_nom"] == "ANCIEN SITE"
+            assert evenement.payload["enseignant"]["syget_formateur_id"] is None
+        else:
+            assert (premier_resultat, second_resultat) == ("modifiee", "publiee")
+            if commande.endswith("lieux"):
+                assert seance.site_nom == Site.objects.get(pk=site_id).nom
+                assert evenement.payload["salle"]["site_nom"] == seance.site_nom
+            else:
+                assert seance.formateur_referentiel_id == formateur_id
+                assert evenement.payload["enseignant"]["syget_formateur_id"] == formateur_id
+    finally:
+        _nettoyer_references_fictives(seance_id, references)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("retirer", [False, True])
+def test_affectation_rup_et_suppression_formateur_evitent_le_cycle_de_verrous(
+    seance_publiee_commise, monkeypatch, retirer
+):
+    """L'affectation et le collecteur ne doivent pas se verrouiller en ordre inverse."""
+    seance_id, module_id, registre_id, _ = seance_publiee_commise
+    seance = Seance.objects.select_related("groupe").get(pk=seance_id)
+    groupe_id, formation_id = seance.groupe_id, seance.groupe.formation_id
+    ancien_id, nouveau_id = _creer_formateur_commis(), _creer_formateur_commis()
+    user_id = _administrateur_temporaire()
+    cle_session = queue.Queue(maxsize=1)
+    pid_rup = queue.Queue(maxsize=1)
+    pid_suppression = queue.Queue(maxsize=1)
+    rup_commence = threading.Event()
+    suppression_verrouillee = threading.Event()
+    liberer_suppression = threading.Event()
+    appliquer_original = formation_views._appliquer_formateur_aux_seances
+    verifier_original = interop_signals._verifier_reference_avant_suppression
+
+    def preparer():
+        with transaction.atomic():
+            SeancePublicationRegistry.objects.filter(pk=registre_id).delete()
+            Seance.objects.filter(pk=seance_id).update(formateur_referentiel_id=ancien_id)
+            AffectationFormateurGroupe.objects.create(groupe_id=groupe_id, module_id=module_id, formateur_id=ancien_id)
+
+    _seul_fil(preparer)
+
+    def suspendre_rup(*args, **kwargs):
+        rup_commence.set()
+        if not suppression_verrouillee.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas verrouillé la suppression.")
+        return appliquer_original(*args, **kwargs)
+
+    def suspendre_suppression(instance, using, champ, snapshot):
+        verifier_original(instance, using, champ, snapshot)
+        if isinstance(instance, Formateur) and instance.pk == ancien_id:
+            suppression_verrouillee.set()
+            if not liberer_suppression.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la suppression.")
+
+    monkeypatch.setattr(formation_views, "_appliquer_formateur_aux_seances", suspendre_rup)
+    monkeypatch.setattr(interop_signals, "_verifier_reference_avant_suppression", suspendre_suppression)
+
+    def affecter():
+        def operation():
+            client = Client()
+            client.force_login(get_user_model().objects.get(pk=user_id))
+            cle_session.put(client.session.session_key)
+            pid_rup.put(connection.connection.get_backend_pid())
+            try:
+                return client.post(
+                    reverse(
+                        "formations:rup_affectation",
+                        kwargs={"formation_pk": formation_id, "groupe_pk": groupe_id, "module_pk": module_id},
+                    ),
+                    {"formateur_id": "" if retirer else nouveau_id},
+                ).status_code
+            except OperationalError:
+                return "erreur-base"
+
+        return _dans_fil(operation)
+
+    def supprimer():
+        def operation():
+            connection.ensure_connection()
+            pid_suppression.put(connection.connection.get_backend_pid())
+            try:
+                Formateur.objects.filter(pk=ancien_id).delete()
+                return "supprime"
+            except OperationalError:
+                return "erreur-base"
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            resultat_rup = executeur.submit(affecter)
+            try:
+                assert rup_commence.wait(timeout=8)
+                pid_affectation = pid_rup.get(timeout=8)
+                resultat_suppression = executeur.submit(supprimer)
+                pid_effacement = pid_suppression.get(timeout=8)
+                assert suppression_verrouillee.wait(timeout=8)
+                assert _attendre_blocage(pid_affectation, pid_effacement), "L'affectation n'attend pas la séance."
+            finally:
+                liberer_suppression.set()
+            issue_rup = resultat_rup.result(timeout=30)
+            issue_suppression = resultat_suppression.result(timeout=30)
+
+        assert (issue_rup, issue_suppression) == (302, "supprime")
+        affectation = AffectationFormateurGroupe.objects.filter(groupe_id=groupe_id, module_id=module_id)
+        if retirer:
+            assert Seance.objects.get(pk=seance_id).formateur_referentiel_id is None
+            assert not affectation.exists()
+        else:
+            assert Seance.objects.get(pk=seance_id).formateur_referentiel_id == nouveau_id
+            assert affectation.get().formateur_id == nouveau_id
+        assert not Formateur.objects.filter(pk=ancien_id).exists()
+    finally:
+
+        def nettoyer():
+            with transaction.atomic():
+                SeancePublicationRegistry.objects.filter(seance_id=seance_id).delete()
+                AffectationFormateurGroupe.objects.filter(groupe_id=groupe_id, module_id=module_id).delete()
+                Formateur.objects.filter(pk__in=[ancien_id, nouveau_id]).delete()
+
+        _seul_fil(nettoyer)
+        _nettoyer_administrateur_temporaire(user_id, cle_session)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("retirer", [False, True])
+def test_affectation_rup_commise_puis_suppression_recontrole_la_reference(seance_publiee_commise, monkeypatch, retirer):
+    seance_id, module_id, registre_id, _ = seance_publiee_commise
+    seance = Seance.objects.select_related("groupe").get(pk=seance_id)
+    groupe_id, formation_id = seance.groupe_id, seance.groupe.formation_id
+    ancien_id, nouveau_id = _creer_formateur_commis(), _creer_formateur_commis()
+    user_id = _administrateur_temporaire()
+    cle_session = queue.Queue(maxsize=1)
+    pid_rup = queue.Queue(maxsize=1)
+    pid_suppression = queue.Queue(maxsize=1)
+    rup_verrouille = threading.Event()
+    liberer_rup = threading.Event()
+    appliquer_original = formation_views._appliquer_formateur_aux_seances
+
+    def preparer():
+        with transaction.atomic():
+            SeancePublicationRegistry.objects.filter(pk=registre_id).delete()
+            Seance.objects.filter(pk=seance_id).update(formateur_referentiel_id=ancien_id)
+            AffectationFormateurGroupe.objects.create(groupe_id=groupe_id, module_id=module_id, formateur_id=ancien_id)
+
+    _seul_fil(preparer)
+
+    def suspendre_rup(*args, **kwargs):
+        resultat = appliquer_original(*args, **kwargs)
+        rup_verrouille.set()
+        if not liberer_rup.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas libéré l'affectation.")
+        return resultat
+
+    monkeypatch.setattr(formation_views, "_appliquer_formateur_aux_seances", suspendre_rup)
+
+    def affecter():
+        def operation():
+            client = Client()
+            client.force_login(get_user_model().objects.get(pk=user_id))
+            cle_session.put(client.session.session_key)
+            pid_rup.put(connection.connection.get_backend_pid())
+            return client.post(
+                reverse(
+                    "formations:rup_affectation",
+                    kwargs={"formation_pk": formation_id, "groupe_pk": groupe_id, "module_pk": module_id},
+                ),
+                {"formateur_id": "" if retirer else nouveau_id},
+            ).status_code
+
+        return _dans_fil(operation)
+
+    def supprimer():
+        def operation():
+            connection.ensure_connection()
+            pid_suppression.put(connection.connection.get_backend_pid())
+            try:
+                Formateur.objects.filter(pk=ancien_id).delete()
+                return "supprime"
+            except PermissionDenied:
+                return "refuse"
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            resultat_rup = executeur.submit(affecter)
+            try:
+                assert rup_verrouille.wait(timeout=8)
+                bloqueur = pid_rup.get(timeout=8)
+                resultat_suppression = executeur.submit(supprimer)
+                bloque = pid_suppression.get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La suppression n'attend pas le verrou de séance."
+            finally:
+                liberer_rup.set()
+            assert resultat_rup.result(timeout=30) == 302
+            assert resultat_suppression.result(timeout=30) == "refuse"
+
+        assert Formateur.objects.filter(pk=ancien_id).exists()  # refus prudent ; une reprise pourra le supprimer
+        affectation = AffectationFormateurGroupe.objects.filter(groupe_id=groupe_id, module_id=module_id)
+        if retirer:
+            assert Seance.objects.get(pk=seance_id).formateur_referentiel_id is None
+            assert not affectation.exists()
+        else:
+            assert Seance.objects.get(pk=seance_id).formateur_referentiel_id == nouveau_id
+            assert affectation.get().formateur_id == nouveau_id
+    finally:
+
+        def nettoyer():
+            with transaction.atomic():
+                SeancePublicationRegistry.objects.filter(seance_id=seance_id).delete()
+                AffectationFormateurGroupe.objects.filter(groupe_id=groupe_id, module_id=module_id).delete()
+                Formateur.objects.filter(pk__in=[ancien_id, nouveau_id]).delete()
+
+        _seul_fil(nettoyer)
         _nettoyer_administrateur_temporaire(user_id, cle_session)
