@@ -1,6 +1,6 @@
 # Consigne historique pour les tests synthétiques dans l'espace INJS existant
 
-> **Étape rapportée exécutée ; ne pas relancer cette procédure telle quelle.** Elle visait le commit initial et un dépôt suivi propre. Le travail INJS a depuis évolué ; le [nouveau rapport](RAPPORT_INJS_TESTS_LOCAUX.md) distingue 105 tests initiaux, puis 106 tests Django et 16 tests purs, ainsi que les limites de vérification. Pour poursuivre sans connexion, utiliser la [consigne de cycle](CONSIGNE_CYCLE_ESPACE_INJS.md) après revue des conditions d'isolation.
+> **Étape rapportée exécutée ; ne pas relancer cette procédure telle quelle.** Elle visait le commit initial et un dépôt suivi propre. Le travail INJS a depuis évolué ; le [rapport actualisé](RAPPORT_INJS_TESTS_LOCAUX.md) distingue 105 tests initiaux, puis 106 tests Django et enfin 21 tests purs, ainsi que les limites de vérification. Le transfert et les tests de cycle sont eux aussi rapportés comme effectués ; obtenir le patch et le test actualisé avant revue indépendante.
 
 ## Objectif et limites
 

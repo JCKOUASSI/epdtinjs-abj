@@ -1,8 +1,8 @@
 # Consigne INJS : compléter les tests du cycle, sans connexion
 
-Le [rapport relayé](RAPPORT_INJS_TESTS_LOCAUX.md) indique 106 tests Django locaux et 16 `unittest` purs réussis sur un arbre INJS non commité. Il n'a pas été reproduit ici ; les processus de test auraient retourné `0` mais l'outil aurait affiché `1` pour les commandes Bash englobantes. Le code du parseur n'est pas accessible depuis l'espace SYGET. Les consignes précédentes sont conservées comme historique, **pas à rejouer telles quelles**.
+Le [rapport relayé](RAPPORT_INJS_TESTS_LOCAUX.md) indique 106 tests Django locaux, puis **21 `unittest` purs réussis** sur un arbre INJS non commité. Le dernier passage pur est rapporté avec processus et commande englobante à `0`, mais les anciens statuts divergents demeurent distincts. Rien n'a été reproduit ici et le code du parseur n'est pas accessible depuis SYGET. Les consignes ci-dessous sont conservées comme historique, **pas à rejouer telles quelles**.
 
-La tentative suivante de récupération des vecteurs par `gh` a échoué avec **403** ; aucun fichier n'a été copié et aucun nouveau test n'a été lancé, selon le rapport. Ne pas réessayer aveuglément : utiliser la [consigne de transfert hors ligne](CONSIGNE_TRANSFERT_HORS_LIGNE.md) ou rétablir les droits de l'intégration. Aucune de ces étapes n'ajoute de récepteur ni d'accès aux données de démonstration ou de production.
+La récupération par `gh` avait échoué avec **403** ; les vecteurs ont ensuite été transférés hors ligne et les tests du cycle réalisés, selon le rapport. Ne pas recopier les fixtures existantes. Aucune de ces étapes n'ajoute de récepteur ni d'accès aux données de démonstration ou de production. La prochaine étape est de joindre le patch antérieur et le fichier de test actualisé pour revue indépendante.
 
 Les deux commandes ci-dessous ont été contrôlées localement sur un **faux dépôt et un faux backend** : la copie est exacte et refuse une deuxième écriture ; la commande `unittest` propage les codes `0` et `1` d'un test simulé. Cela ne vérifie pas le vrai parseur et n'explique pas la divergence précédente de l'outil.
 

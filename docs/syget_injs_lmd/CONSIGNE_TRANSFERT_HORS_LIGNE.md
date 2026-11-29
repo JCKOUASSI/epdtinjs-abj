@@ -1,8 +1,10 @@
-# Consigne INJS : transfert des vecteurs fictifs sans accès GitHub
+# Consigne historique INJS : transfert des vecteurs fictifs sans accès GitHub
 
-Le dépôt SYGET est privé ; le `gh` de l'espace INJS a rapporté une erreur d'autorisation 403. Le message ci-dessous transmet seulement des **données fictives** par la conversation, sans clé d'accès, sans appel à GitHub ni au service INJS. Le [script SYGET correspondant](../../scripts/transferer_vecteurs_cycle_hors_ligne.py) et ses tests ont été vérifiés sur un faux clone ; le transfert ci-dessous n'a pas été exécuté dans l'autre espace.
+> **Étape rapportée exécutée : ne pas recopier ni relancer ce message.** Les cinq fixtures sont désormais indiquées comme présentes ; 21 tests purs auraient réussi, sans nouveau passage Django. Le [rapport actualisé](RAPPORT_INJS_TESTS_LOCAUX.md) précise les limites et la revue indépendante encore nécessaire. Ces résultats n'ont pas été reproduits ici.
 
-## Message à copier dans l'espace INJS-LMD
+Le dépôt SYGET est privé ; le `gh` de l'espace INJS avait rapporté une erreur d'autorisation 403. Le message historique ci-dessous transmettait seulement des **données fictives** par la conversation, sans clé d'accès, sans appel à GitHub ni au service INJS. Le [script SYGET correspondant](../../scripts/transferer_vecteurs_cycle_hors_ligne.py) et ses tests ont été vérifiés sur un faux clone ; le transfert dans l'autre espace est celui rapporté par l'utilisateur.
+
+## Message historique envoyé dans l'espace INJS-LMD
 
 ```text
 Merci pour le rapport et pour l'arrêt sur 403. Ne réessaie pas gh dans cette étape et ne demande ni ne partage de jeton. Continue sur ta branche courante, sans réinitialiser le travail. Le patch existant doit rester intact pour la revue indépendante.
