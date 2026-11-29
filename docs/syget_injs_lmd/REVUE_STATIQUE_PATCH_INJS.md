@@ -1,6 +1,6 @@
 # Revue statique du diff INJS transmis par la conversation
 
-> Cette revue concerne le patch antérieur reconstitué au SHA `f42d2609…`. Une [nouvelle revue statique séparée](REVUE_STATIQUE_PATCH_INJS_CORRECTIONS.md) examine la reconstitution des corrections au SHA `aa4b4376…` ; les constats ci-dessous décrivent uniquement l'ancien code. Les tests INJS restent rapportés, non reproduits ici.
+> Cette revue concerne le patch antérieur reconstitué au SHA `f42d2609…`. Une [revue statique séparée](REVUE_STATIQUE_PATCH_INJS_CORRECTIONS.md) examine la reconstitution `aa4b4376…` ; les constats ci-dessous décrivent uniquement l'ancien code. Depuis, les tests purs d'un patch ultérieur et d'une [nouvelle simulation](SIMULATIONS_HORS_LIGNE_INJS.md) ont été exécutés dans une copie synthétique, distincte de l'arbre INJS rapporté.
 
 ## Périmètre et provenance
 
@@ -8,7 +8,7 @@ L'utilisateur a collé un diff puis joint `syget-offline-complet copie.patch.txt
 
 La pièce jointe est une **transcription Markdown**, pas le fichier brut d'origine. Après extraction et correction ciblée de deux différences, une **reconstitution distincte** correspond au SHA-256 rapporté du patch complet, `f42d260906deba658ecdff253efcea347cab2abff1593f1a57a3cc02efa76dd7`. Cela vérifie la correspondance de cette reconstitution à l'empreinte communiquée, pas l'état réel de l'arbre INJS testé. Le patch antérieur `syget-offline-review.patch` n'a pas été fourni et son empreinte reste non vérifiée ici.
 
-Cette revue porte sur l'ancien texte collé, non sur l'arbre effectivement testé dans l'autre espace. Aucun patch n'a été appliqué au dépôt et aucun code ni test INJS du patch n'a été exécuté ici. De petits contrôles indépendants de la bibliothèque standard Python ont confirmé le comportement de `json.loads` et de `UUID` mentionné ci-dessous. Les **106 tests Django**, puis les passages de **21, 24 et 25 tests purs**, restent des résultats rapportés, pas des résultats reproduits ; le patch `aa4b…` est traité dans la revue séparée, et celui des 25 tests a été [reçu et revu statiquement](REVUE_STATIQUE_PATCH_INJS_HELPER.md). Pas de récepteur, d'activation QR ou d'E2E établi.
+Cette revue porte sur l'ancien texte collé, non sur l'arbre effectivement testé dans l'autre espace. Lors de sa rédaction, aucun patch n'avait été appliqué au dépôt et aucun code ni test INJS du patch n'avait été exécuté ici. De petits contrôles indépendants de la bibliothèque standard Python ont confirmé le comportement de `json.loads` et de `UUID` mentionné ci-dessous. Les **106 tests Django** et les conditions des passages de l'autre espace restent rapportés ; depuis, les tests extraits d'un patch ultérieur et les [simulations séparées](SIMULATIONS_HORS_LIGNE_INJS.md) ont réussi sur copies synthétiques confinées. Pas de récepteur, d'activation QR ou d'E2E établi.
 
 ### Vérification de la pièce jointe et de la reconstitution
 

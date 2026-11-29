@@ -1,6 +1,6 @@
 # Revue statique du patch INJS de corrections
 
-> Cette revue historique porte sur la reconstitution `aa4b4376…`. Le patch ultérieur `2676e48f…` a depuis été décodé et [revu statiquement](REVUE_STATIQUE_PATCH_INJS_HELPER.md) : il bloque la troisième v2 dans le helper de boîte, mais le helper distinct d'origine demeure inchangé. Les **25 tests purs** restent rapportés, non reproduits ici. Les constats ci-dessous décrivent l'ancien code.
+> Cette revue historique porte sur la reconstitution `aa4b4376…`. Le patch ultérieur `2676e48f…` a été [revu statiquement](REVUE_STATIQUE_PATCH_INJS_HELPER.md), puis ses **25 tests purs extraits** ont réussi dans une copie synthétique distincte. Un [nouveau patch de simulation](SIMULATIONS_HORS_LIGNE_INJS.md) y réussit **38 tests purs**. Les constats ci-dessous décrivent uniquement l'ancien code et pas l'arbre INJS réel.
 
 ## Provenance et contrôles
 
@@ -22,7 +22,7 @@ Ces points sont des différences de transcription observées, pas la preuve que 
 
 - Les **12 sections** sont lisibles par `git apply --numstat`, ce qui ne constitue ni une application ni un `git apply --check --cached`. La section Présences est identique à celle de la reconstitution antérieure.
 - Les **11 préfixes de blobs** des nouveaux fichiers concordent, dont `37d1672` pour le parseur et `28c5129` pour les tests. Les neuf fixtures reconstituées sont identiques aux copies SYGET ; les sept SHA-256 et HMAC fictifs des manifestes concordent.
-- L'analyse syntaxique AST distingue **24 fonctions de test** dans le fichier reconstitué. Ce décompte ne démontre pas leur exécution ou leur réussite. Les 24 tests purs et le `git apply --check --cached` réussis restent **rapportés depuis INJS**, pas reproduits ici. Aucun code ni test INJS n'a été exécuté, aucun patch appliqué et aucun service ou QR réel contacté.
+- L'analyse syntaxique AST distingue **24 fonctions de test** dans le fichier reconstitué. Ce décompte ne démontre pas leur exécution ou leur réussite. Les 24 tests purs et le `git apply --check --cached` de cette version restent **rapportés depuis INJS**, pas reproduits ici. Lors de cette revue, aucun code ni test INJS n'avait été exécuté, aucun patch appliqué et aucun service ou QR réel contacté ; les essais ultérieurs concernent des copies synthétiques séparées.
 
 ## Corrections visibles dans le parseur et les simulations
 
@@ -54,4 +54,4 @@ Si un futur destinataire refuse une charge trop grande, il faudra décider du st
 
 ## Suite
 
-Conserver les copies séparées. Le patch ultérieur `syget-offline-review-helper.patch` a été décodé et sa [revue statique](REVUE_STATIQUE_PATCH_INJS_HELPER.md) précise les points corrigés et les limites qui subsistent ; ses 25 tests restent rapportés, non reproduits ici. Convenir des limites et garder tout essai sur données fictives dans un environnement INJS isolé. Aucune connexion, suppression de garde QR, exécution en production ou validation E2E n'est autorisée ou démontrée par ces diffs.
+Conserver les copies séparées. Le patch ultérieur `syget-offline-review-helper.patch` a été décodé et sa [revue statique](REVUE_STATIQUE_PATCH_INJS_HELPER.md) précise les points corrigés à cette étape. Ses 25 tests extraits puis les 38 tests d'un [nouveau patch distinct](SIMULATIONS_HORS_LIGNE_INJS.md) ont depuis réussi sur copies synthétiques confinées ; aucun arbre INJS n'a été modifié ici. Convenir des limites et garder tout essai sur données fictives dans un environnement isolé. Aucune connexion, suppression de garde QR, exécution en production ou validation E2E n'est autorisée ou démontrée par ces diffs.
