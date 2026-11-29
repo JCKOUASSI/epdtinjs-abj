@@ -1,0 +1,270 @@
+#!/usr/bin/python3
+"""Sonde locale de sécurité, sans import ni exécution des tests du projet.
+
+L'exécution de cette sonde seule n'autorise pas à exécuter une autre suite.
+Le lanceur de cette suite devrait appliquer les protections au même processus
+avant l'import des tests, et faire l'objet d'une revue séparée.
+"""
+import hashlib
+import json
+import os
+import platform
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+INNER_SOURCE = r'''#!/usr/bin/python3
+"""Sonde locale de mécanismes noyau ; n'importe aucun test de projet."""
+import ctypes
+import errno
+import os
+import platform
+import resource
+import stat
+import sys
+
+
+def fail(message):
+    print("ECHEC :", message, flush=True)
+    raise SystemExit(90)
+
+
+if len(sys.argv) != 2 or platform.machine() != "x86_64":
+    fail("plateforme ou paramètres inattendus")
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
+    fail("Python doit être lancé avec -I -B -S")
+if os.getpid() != 1:
+    fail("processus non isolé dans un namespace PID dédié")
+if resource.getrlimit(resource.RLIMIT_NOFILE) != (64, 64):
+    fail("limite des descripteurs inattendue")
+for fd in (1, 2):
+    if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+        fail(f"sortie {fd} différente d'un tube")
+stdin_stat = os.fstat(0)
+if not stat.S_ISCHR(stdin_stat.st_mode) or stdin_stat.st_rdev != os.makedev(1, 3):
+    fail("entrée standard différente de /dev/null")
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+# Les descripteurs déjà ouverts peuvent dépasser RLIMIT_NOFILE ; les fermer
+# tous, pas seulement ceux situés sous la limite actuelle, avant la sonde.
+if libc.syscall(436, ctypes.c_uint(3), ctypes.c_uint(0xFFFFFFFF), ctypes.c_uint(0)) != 0:
+    fail(f"close_range impossible : errno {ctypes.get_errno()}")
+for fd in range(3, 64):
+    try:
+        os.fstat(fd)
+    except OSError as exc:
+        if exc.errno != errno.EBADF:
+            fail(f"vérification du descripteur {fd} : {exc}")
+    else:
+        fail(f"descripteur supplémentaire hérité : {fd}")
+
+external = sys.argv[1]
+if os.path.exists(external):
+    fail("canari extérieur visible dans la racine isolée")
+try:
+    fd = os.open("/input/canari.txt", os.O_WRONLY | os.O_TRUNC)
+except OSError as exc:
+    if exc.errno != errno.EROFS:
+        fail(f"lecture seule attendue (open) : {exc}")
+else:
+    os.close(fd)
+    fail("écriture de contenu autorisée dans la racine isolée")
+try:
+    os.chmod("/input/canari.txt", 0o400)
+except OSError as exc:
+    if exc.errno != errno.EROFS:
+        fail(f"lecture seule attendue (chmod) : {exc}")
+else:
+    fail("écriture de métadonnées autorisée dans la racine isolée")
+
+libc.prctl.restype = ctypes.c_int
+libc._exit.argtypes = [ctypes.c_int]
+libseccomp = ctypes.CDLL("libseccomp.so.2", use_errno=True)
+libseccomp.seccomp_init.argtypes = [ctypes.c_uint32]
+libseccomp.seccomp_init.restype = ctypes.c_void_p
+libseccomp.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
+libseccomp.seccomp_syscall_resolve_name.restype = ctypes.c_int
+libseccomp.seccomp_rule_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint]
+libseccomp.seccomp_rule_add.restype = ctypes.c_int
+libseccomp.seccomp_load.argtypes = [ctypes.c_void_p]
+libseccomp.seccomp_load.restype = ctypes.c_int
+libseccomp.seccomp_release.argtypes = [ctypes.c_void_p]
+
+if libc.prctl(38, 1, 0, 0, 0) != 0 or libc.prctl(39, 0, 0, 0, 0) != 1:
+    fail("PR_SET_NO_NEW_PRIVS non établi")
+
+# Liste fermée : tout appel système non nommé ici est refusé avec EPERM.
+allowed = (
+    "read", "write", "readv", "writev", "pread64", "close", "lseek",
+    "fstat", "newfstatat", "statx", "openat", "getdents64", "access",
+    "faccessat", "faccessat2", "readlink", "readlinkat", "getcwd", "chdir",
+    "mmap", "mprotect", "munmap", "mremap", "madvise", "brk", "futex",
+    "rt_sigaction", "rt_sigprocmask", "rt_sigreturn", "sigaltstack",
+    "clock_gettime", "clock_nanosleep", "nanosleep", "gettimeofday", "time",
+    "getrandom", "getpid", "gettid", "getuid", "geteuid", "getgid", "getegid",
+    "uname", "getrusage", "sysinfo", "sched_yield", "times", "prlimit64",
+    "exit", "exit_group",
+)
+ctx = libseccomp.seccomp_init(0x00050000 | errno.EPERM)
+if not ctx:
+    fail("seccomp_init impossible")
+missing = []
+try:
+    for name in allowed:
+        number = libseccomp.seccomp_syscall_resolve_name(name.encode("ascii"))
+        if number < 0:
+            missing.append(name)
+            continue  # non autorisé, donc refusé par défaut
+        rc = libseccomp.seccomp_rule_add(ctx, 0x7FFF0000, number, 0)
+        if rc != 0:
+            fail(f"règle seccomp {name} impossible : {rc}")
+    rc = libseccomp.seccomp_load(ctx)
+    if rc != 0:
+        fail(f"activation seccomp impossible : {rc}")
+finally:
+    libseccomp.seccomp_release(ctx)
+
+
+def deny(name, number, *args):
+    ctypes.set_errno(0)
+    result = libc.syscall(number, *args)
+    error = ctypes.get_errno()
+    if name in ("fork", "clone") and result == 0:
+        libc._exit(95)
+    if name == "socket" and result >= 0:
+        os.close(result)
+    if result != -1 or error != errno.EPERM:
+        fail(f"appel natif {name} non refusé par seccomp : résultat {result}, errno {error}")
+
+
+deny("socket", 41, 2, 1, 0)
+deny("socketpair", 53, 1, 1, 0, 0)
+deny("connect", 42, -1, 0, 0)
+deny("fork", 57)
+deny("clone", 56, 0, 0, 0, 0, 0)
+deny("clone3", 435, 0, 0)
+deny("execve", 59, 0, 0, 0)
+deny("execveat", 322, -100, 0, 0, 0, 0)
+deny("chmod", 90, ctypes.c_char_p(b"/input/canari.txt"), 0o400)
+deny("fchmod", 91, -1, 0o400)
+deny("utimensat", 280, -100, 0, 0, 0)
+deny("setxattr", 188, 0, 0, 0, 0, 0)
+deny("unshare", 272, 0x40000000)
+print("SONDE_OK : PID dédié, racine isolée en lecture seule et appels natifs sondés refusés.", flush=True)
+print("Autorisations facultatives non résolues :", ", ".join(missing) if missing else "aucune", flush=True)
+'''
+EXPECTED_INNER_SHA = "8bc58be3f3625a6d68231a02e246e7beb72f791b37bacffe68710744383a86ea"
+
+if len(sys.argv) != 1:
+    raise SystemExit("Aucun paramètre attendu : arrêt, aucun test de projet exécuté.")
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode):
+    raise SystemExit("Lancer uniquement avec Python système et -I -B -S : arrêt.")
+if platform.system() != "Linux" or platform.machine() != "x86_64" or sys.version_info[:2] != (3, 11):
+    raise SystemExit("Cette sonde requiert Python 3.11 sur Linux x86_64 : arrêt.")
+if Path(sys.executable).resolve() != Path("/usr/bin/python3.11").resolve():
+    raise SystemExit("Interpréteur système inattendu : arrêt.")
+if os.getuid() == 0 or os.geteuid() == 0:
+    raise SystemExit("Ne pas exécuter cette sonde en root ou avec sudo : arrêt.")
+required = (
+    "/usr/bin/unshare", "/usr/bin/python3.11", "/usr/bin/mount", "/usr/bin/awk",
+    "/usr/bin/cp", "/usr/bin/readlink", "/usr/sbin/chroot", "/usr/lib/python3.11",
+    "/usr/lib/x86_64-linux-gnu", "/lib64/ld-linux-x86-64.so.2",
+)
+for name in required:
+    if not Path(name).exists():
+        raise SystemExit(f"Prérequis absent : {name}. Aucun test de projet exécuté.")
+for name in ("/usr/bin/python3.11", "/usr/lib/python3.11", "/usr/lib/x86_64-linux-gnu"):
+    if Path(name).resolve() != Path(name):
+        raise SystemExit(f"Chemin runtime indirect : {name}. Aucun test de projet exécuté.")
+if Path("/tmp").resolve() != Path("/tmp"):
+    raise SystemExit("/tmp n'est pas un répertoire direct : arrêt.")
+inner = INNER_SOURCE.encode("utf-8")
+if hashlib.sha256(inner).hexdigest() != EXPECTED_INNER_SHA:
+    raise SystemExit("Sonde interne altérée : arrêt, aucun test de projet exécuté.")
+base = Path(tempfile.mkdtemp(prefix="injs-sonde-isolation-", dir="/tmp"))
+rootfs = base / "racine"
+rootfs.mkdir()
+script = base / "sonde_interne.py"
+with script.open("xb") as f:
+    f.write(inner)
+exterior = Path(tempfile.mkdtemp(prefix="injs-sonde-canari-", dir="/tmp"))
+canary = exterior / "canari.txt"
+with canary.open("xb") as f:
+    f.write(b"canari exterieur fictif\n")
+os.chmod(canary, 0o600)
+network_before = os.readlink("/proc/self/ns/net")
+mount_before = os.readlink("/proc/self/ns/mnt")
+
+shell = r'''set -eu
+root="$1"
+probe="$2"
+external="$3"
+oldnet="$4"
+oldmount="$5"
+newnet="$(readlink /proc/self/ns/net)"
+newmount="$(readlink /proc/self/ns/mnt)"
+[ "$newnet" != "$oldnet" ] || { echo "namespace réseau inchangé" >&2; exit 91; }
+[ "$newmount" != "$oldmount" ] || { echo "namespace montage inchangé" >&2; exit 95; }
+[ -r /proc/net/route ] || { echo "routes IPv4 indisponibles" >&2; exit 92; }
+# Une table IPv4 vide est normale dans un namespace neuf sans interface active.
+awk 'NR==1 && ($1!="Iface" || $2!="Destination") {bad=1} NR>1 && $2=="00000000" {bad=1} END {if (bad) exit 1}' /proc/net/route || { echo "routes IPv4 illisibles ou route par défaut présente" >&2; exit 92; }
+[ -r /proc/self/mountinfo ] || { echo "montages illisibles" >&2; exit 93; }
+awk '$5 ~ /^\/usr\/lib\/python3\.11\// || $5 ~ /^\/usr\/lib\/x86_64-linux-gnu\// {bad=1} END {if (NR==0 || bad) exit 1}' /proc/self/mountinfo || { echo "sous-montage runtime inattendu ou montages illisibles" >&2; exit 93; }
+mount --make-rprivate /
+mount -t tmpfs -o size=33554432,mode=0700,nosuid,nodev tmpfs "$root"
+mkdir -p "$root/usr/bin" "$root/usr/lib/python3.11" "$root/usr/lib/x86_64-linux-gnu" "$root/usr/lib64" "$root/input"
+: > "$root/usr/bin/python3.11"
+ln -s usr/lib "$root/lib"
+ln -s usr/lib64 "$root/lib64"
+ln -s /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 "$root/usr/lib64/ld-linux-x86-64.so.2"
+cp -- "$probe" "$root/sonde.py"
+printf 'canari intérieur fictif\n' > "$root/input/canari.txt"
+mount --bind /usr/bin/python3.11 "$root/usr/bin/python3.11"
+mount -o remount,bind,ro,nosuid,nodev "$root/usr/bin/python3.11"
+mount --bind /usr/lib/python3.11 "$root/usr/lib/python3.11"
+mount -o remount,bind,ro,nosuid,nodev "$root/usr/lib/python3.11"
+mount --bind /usr/lib/x86_64-linux-gnu "$root/usr/lib/x86_64-linux-gnu"
+mount -o remount,bind,ro,nosuid,nodev "$root/usr/lib/x86_64-linux-gnu"
+mount -t tmpfs -o remount,ro,nosuid,nodev tmpfs "$root"
+for path in "$root" "$root/usr/bin/python3.11" "$root/usr/lib/python3.11" "$root/usr/lib/x86_64-linux-gnu"; do
+  awk -v p="$path" '$5 == p {found++; ro=0; n=split($6, flags, ","); for (i=1;i<=n;i++) if (flags[i]=="ro") ro=1; if (!ro) bad=1} END {exit !(found==1 && !bad)}' /proc/self/mountinfo || { echo "montage non lecture seule ou non unique : $path" >&2; exit 94; }
+done
+printf 'Namespace réseau privé : %s\n' "$newnet"
+ulimit -f 0
+ulimit -n 64
+ulimit -t 10
+exec /usr/sbin/chroot "$root" /usr/bin/python3.11 -I -B -S /sonde.py "$external"
+'''
+cmd = [
+    "/usr/bin/unshare", "--user", "--map-root-user", "--mount", "--net", "--ipc",
+    "--uts", "--pid", "--fork", "--kill-child=KILL", "--", "/bin/sh", "-c", shell,
+    "sonde", str(rootfs), str(script), str(canary), network_before, mount_before,
+]
+try:
+    p = subprocess.run(
+        cmd, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"},
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, timeout=40, close_fds=True,
+    )
+except subprocess.TimeoutExpired:
+    raise SystemExit("Sonde expirée : arrêt, aucun test de projet autorisé.")
+result = {
+    "code_sonde": p.returncode,
+    "observations": p.stdout,
+    "erreurs": p.stderr,
+    "canari_exterieur_mode": oct(stat.S_IMODE(canary.stat().st_mode)),
+    "canari_exterieur_contenu_inchange": canary.read_bytes() == b"canari exterieur fictif\n",
+    "racine_vide_apres_namespace": list(rootfs.iterdir()) == [],
+    "tests_du_projet_executes": False,
+    "autorisation_tests_du_projet": False,
+}
+print(json.dumps(result, ensure_ascii=False, indent=2))
+if (
+    p.returncode != 0 or "SONDE_OK" not in p.stdout
+    or result["canari_exterieur_mode"] != "0o600"
+    or not result["canari_exterieur_contenu_inchange"]
+    or not result["racine_vide_apres_namespace"]
+):
+    raise SystemExit("Sonde non concluante : aucun test de projet ne doit être lancé.")

@@ -48,7 +48,7 @@ De même, les reprogrammations en attente sont ajoutées à une liste sans dédu
 
 ## Scénarios proposés puis examinés, sans décision métier
 
-Les scénarios suivants, proposés lors de la revue, ont depuis été exécutés dans un environnement synthétique et isolé ; voir le [rapport des résultats et du correctif distinct](SIMULATIONS_CONFLITS_ORIGINE_INJS.md) :
+Les scénarios suivants, proposés lors de la revue, ont depuis été exécutés dans un environnement synthétique aux [protections incomplètes](AUDIT_CONFINEMENT_TESTS_SYNTHETIQUES.md) ; voir le [rapport des résultats et du correctif distinct](SIMULATIONS_CONFLITS_ORIGINE_INJS.md) :
 
 1. Recevoir reprogrammation → annulation v2 A → annulation v2 B de même clé et d'octets différents, toutes deux correctement signées → publication v1. Vérifier qu'aucune v2 n'est choisie, que les deux empreintes et le premier événement restent en attente, que l'origine et la reprogrammation restent bloquées, et que le rejeu exact de chacun ne résout rien.
 2. Rejouer une reprogrammation en attente, puis essayer deux corps de même clé et d'octets différents ; vérifier l'absence de doublon et le maintien du conflit même après résolution de l'origine.
