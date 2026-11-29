@@ -30,7 +30,7 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Dépendances
-        run: pip install -r requirements.txt
+        run: bash scripts/install_ci_dependencies.sh
 
       - name: Ruff
         run: ruff check .
@@ -60,7 +60,7 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Dépendances
-        run: pip install -r requirements.txt
+        run: bash scripts/install_ci_dependencies.sh
 
       - name: Suite de tests PostgreSQL privée
         env:
@@ -85,7 +85,7 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Dépendances
-        run: pip install -r requirements.txt
+        run: bash scripts/install_ci_dependencies.sh
 
       - name: Check --deploy (DJANGO_PRODUCTION)
         env:
