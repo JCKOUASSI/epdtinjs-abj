@@ -28,13 +28,19 @@ La vérification de route porte sur IPv4, pas sur toutes les routes IPv6 ; le te
 
 **Une sonde favorable ne constitue pas une autorisation d'exécuter les tests de projet.** Elle termine sans les charger. Un lanceur effectif devrait appliquer et vérifier les protections **dans le même processus avant tout import des tests**, vérifier les fichiers synthétiques et leurs empreintes, et être revu séparément. La sonde ne prouve pas que le code de tests a tourné sous ces protections, ni qu'elles sont disponibles dans l'espace INJS.
 
-## Revue facultative dans l'espace INJS
+## Revue statique de la sonde rapportée depuis l'espace INJS
 
-Le complément v1–v4 a été revu statiquement dans l'autre espace, mais aucun confinement d'exécution n'y est démontré. Si l'utilisateur souhaite relayer cette sonde, demander d'abord une **revue de son code**, de son empreinte et des prérequis ; ne pas l'exécuter automatiquement et ne pas toucher à l'arbre INJS ou aux anciens patchs. Une empreinte confirme les octets, pas leur provenance.
+L'utilisateur rapporte une **revue statique sans exécution** de la sonde et sans test de projet. Le fichier reçu mesurerait **12 041 octets**, avec le SHA-256 `736906281fdf2ba09c74788e1b155585b719956ae93751a781e4cf8b43d057ac` ; l'empreinte de son code interne correspondrait également à celle inscrite dans le fichier. La copie SYGET a été vérifiée séparément : son code interne a le SHA-256 `8bc58be3f3625a6d68231a02e246e7beb72f791b37bacffe68710744383a86ea`. Ces concordances comparent les octets, sans établir une provenance indépendante.
+
+La revue rapporte les limites IPv6, le runtime non minimal, la confiance requise dans le noyau et les exécutables système et les deux répertoires temporaires non supprimés automatiquement. Elle indique que l'arbre INJS, les patchs, la branche et le HEAD sont inchangés ; aucune nouvelle valeur du HEAD n'est fournie dans ce retour et ces déclarations ne sont pas directement vérifiées ici. **La sonde n'ayant pas été exécutée dans INJS, aucun résultat de sonde ni code de sortie ne peut être attribué à cet espace.** La revue ne démontre pas son confinement.
+
+## Exécution éventuelle de la sonde seule
+
+Une exécution de la sonde seule doit être **demandée explicitement**, après la revue et les vérifications préalables, sans toucher à l'arbre INJS ou aux anciens patchs. Elle ne lance ni n'autorise les suites de tests. Ne pas déduire une autorisation d'exécution des suites d'un résultat favorable de la sonde.
 
 La sonde est limitée à Linux x86_64, Python système 3.11 et aux chemins de bibliothèques indiqués dans son code. Elle demande `unshare`, `mount`, `chroot`, les namespaces utilisateur/réseau/montage/PID, `close_range` et `libseccomp.so.2` déjà disponibles. Elle refuse explicitement l'exécution en root ; ne pas employer `sudo` ou installer de dépendance pour la faire passer. Elle crée ses propres répertoires `/tmp` et des montages dans un namespace privé éphémère, sans contacter de service ou de base ni écrire dans le dépôt. Les répertoires temporaires ne sont pas supprimés automatiquement. Le lancement ci-dessous désactive également le chargement automatique de `site` ; l'environnement et les exécutables système doivent rester de confiance.
 
-Après revue, une éventuelle exécution de **la sonde seule**, depuis une copie placée sans écrasement dans un répertoire temporaire neuf hors dépôt, peut utiliser l'interpréteur système en mode isolé :
+Après revue, une éventuelle exécution de **la sonde seule**, dans l'espace de travail autorisé et hors production, part d'une copie placée sans écrasement dans un répertoire temporaire neuf hors dépôt. Vérifier l'absence de redirection par lien ainsi que la taille et le SHA-256 de cette copie avant de lancer l'interpréteur système en mode isolé :
 
 ```text
 /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3.11 -I -B -S sonde_confinement_locale.py.txt
