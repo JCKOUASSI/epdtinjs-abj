@@ -1,6 +1,6 @@
 # Revue statique du patch INJS de corrections
 
-> Cette revue porte sur la reconstitution `aa4b4376…`, pas sur le patch ultérieur `2676e48f…`. L'utilisateur rapporte que ce dernier corrige le helper et que **25 tests purs** ont réussi, mais le nouveau patch et ses tests n'ont pas été revus ni reproduits ici. Les constats de simulation ci-dessous décrivent donc l'ancien code.
+> Cette revue historique porte sur la reconstitution `aa4b4376…`. Le patch ultérieur `2676e48f…` a depuis été décodé et [revu statiquement](REVUE_STATIQUE_PATCH_INJS_HELPER.md) : il bloque la troisième v2 dans le helper de boîte, mais le helper distinct d'origine demeure inchangé. Les **25 tests purs** restent rapportés, non reproduits ici. Les constats ci-dessous décrivent l'ancien code.
 
 ## Provenance et contrôles
 
@@ -54,4 +54,4 @@ Si un futur destinataire refuse une charge trop grande, il faudra décider du st
 
 ## Suite
 
-Conserver les anciennes copies et la reconstitution séparées. Obtenir le nouveau patch `syget-offline-review-helper.patch` pour revue et confirmation de son périmètre ; sa correction du helper et ses 25 tests restent rapportés. Convenir des limites et garder tout essai sur données fictives dans un environnement INJS isolé. Aucune connexion, suppression de garde QR, exécution en production ou validation E2E n'est autorisée ou démontrée par ces diffs.
+Conserver les copies séparées. Le patch ultérieur `syget-offline-review-helper.patch` a été décodé et sa [revue statique](REVUE_STATIQUE_PATCH_INJS_HELPER.md) précise les points corrigés et les limites qui subsistent ; ses 25 tests restent rapportés, non reproduits ici. Convenir des limites et garder tout essai sur données fictives dans un environnement INJS isolé. Aucune connexion, suppression de garde QR, exécution en production ou validation E2E n'est autorisée ou démontrée par ces diffs.
