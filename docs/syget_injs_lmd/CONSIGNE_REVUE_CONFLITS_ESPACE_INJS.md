@@ -1,10 +1,8 @@
 # Consigne INJS : revue hors ligne des conflits d'origine
 
-> **Note ajoutée après réception du retour :** une [revue statique des fichiers séparés](RETOUR_REVUE_INJS_CONFLITS_ORIGINE.md) est désormais rapportée ; aucun test n'y a été exécuté. L'exemplaire original présent dans l'archive est inchangé, SHA-256 `2579a766133743b46f27bd606e92755b054150c7d868a3dcbdd145ee7421e3f2` ; cette version annotée du document ne correspond donc plus à ce SHA.
-
 ## Objet et statut
 
-Cette consigne accompagnait une **proposition expérimentale de tests**, pas une correction appliquée à INJS ni une autorisation de connexion. Au moment de sa préparation, l'envoi et la revue n'étaient pas encore constatés. Continuer sur la branche INJS courante, sans la changer et sans réinitialiser, écraser ou publier le travail existant.
+Cette consigne accompagne une **proposition expérimentale de tests**, pas une correction appliquée à INJS ni une autorisation de connexion. Elle est destinée à une revue dans l'autre espace ; l'envoi et la revue ne sont pas encore constatés ici. Continuer sur la branche INJS courante, sans la changer et sans réinitialiser, écraser ou publier le travail existant.
 
 Le paquet contient exactement trois fichiers ordinaires : `CONSIGNE_REVUE_CONFLITS_ESPACE_INJS.md`, `MANIFESTE.json` et `syget-offline-review-conflits-origine-v2.patch`. Il ne contient pas de journaux ni de base de données. Le patch comprend du **code Python de parseur et de test** ainsi que des fixtures fictives ; il ne doit pas être exécuté automatiquement. La clé HMAC des fixtures est publique, fictive et ne doit jamais être configurée dans un service.
 
