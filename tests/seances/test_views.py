@@ -493,6 +493,42 @@ class TestSeancesViews:
         assert SyncOutboxEvent.objects.filter(registre=registre).count() == 1
         assert not PlanningAuditLog.objects.filter(seance=seance, action=PlanningAuditLog.Action.UPDATE).exists()
 
+    @pytest.mark.parametrize("operation", ["update", "delete"])
+    def test_seance_ui_refuse_photo_orpheline_sans_modification(self, logged_client, groupe_avec_module, operation):
+        from apps.injs_lmd.models import InstantaneAttendusSeance
+        from apps.injs_lmd.services.sync_presences import publier_seance
+
+        groupe, module = groupe_avec_module
+        seance = Seance.objects.create(
+            groupe=groupe,
+            module=module,
+            date=datetime.date(2099, 1, 6),
+            heure_debut=datetime.time(8),
+            heure_fin=datetime.time(10),
+            duree_minutes=120,
+            salle_nom="SALLE-A",
+        )
+        registre, _ = publier_seance(seance)
+        InstantaneAttendusSeance.objects.create(
+            registre=registre, version_seance=registre.version, motif="DEBUT_POINTAGE", attendus_json=[], effectif=0
+        )
+        donnees = {
+            "module": module.pk,
+            "date": "2099-01-06",
+            "heure_debut": "08:00",
+            "heure_fin": "11:00",
+            "salle_nom": "SALLE-A",
+        }
+        response = logged_client.post(reverse(f"seances:{operation}", kwargs={"pk": seance.pk}), donnees)
+        assert response.status_code == 302
+        assert any("historique des attendus" in str(message).lower() for message in response.wsgi_request._messages)
+        seance.refresh_from_db()
+        registre.refresh_from_db()
+        assert seance.heure_fin == datetime.time(10)
+        assert registre.seance_id == seance.pk and registre.version == 1 and registre.statut == "PUBLIEE"
+        assert registre.evenements_sync.count() == 1
+        assert not PlanningAuditLog.objects.filter(seance=seance).exists()
+
     def test_delete_seance_manuel(self, logged_client, groupe_avec_module):
         groupe, module = groupe_avec_module
         seance = Seance.objects.create(

@@ -29,13 +29,15 @@ from django.db.models.deletion import ProtectedError
 from django.test import Client
 from django.urls import reverse
 
+from apps.auditeurs.models import Auditeur
 from apps.formations import views as formation_views
 from apps.formations.models import AffectationFormateurGroupe, Formateur, Formation, FormationModule
 from apps.formations.repositories import FormationRepository
 from apps.formations.views import _appliquer_formateur_aux_seances
-from apps.groupes.models import Groupe
+from apps.groupes.models import Groupe, GroupeAuditeur
 from apps.groupes.repositories import ConfigGroupeRepository, GroupeRepository, JourCoursRepository
 from apps.groupes.services import GroupeService
+from apps.injs_lmd import api_views as interop_api
 from apps.injs_lmd import signals as interop_signals
 from apps.injs_lmd.models import InstantaneAttendusSeance, SeancePublicationRegistry, SyncOutboxEvent
 from apps.injs_lmd.services import sync_presences
@@ -2305,3 +2307,344 @@ def test_affectation_rup_commise_puis_suppression_recontrole_la_reference(seance
 
         _seul_fil(nettoyer)
         _nettoyer_administrateur_temporaire(user_id, cle_session)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["detail", "liste", "attendus"])
+@pytest.mark.parametrize("moment", ["avant_construction", "pendant_construction"])
+def test_lecture_interop_et_cloture_concurrentes_reprennent_le_payload_de_cloture(
+    seance_publiee_commise, settings, monkeypatch, route, moment
+):
+    """La clôture est commise après la sélection HTTP mais avant sa réponse."""
+    seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    groupe_id = Seance.objects.get(pk=seance_id).groupe_id
+    settings.SYGET_INTEROP_API_TOKEN = "jeton-concurrence-fictif"
+    lecture_suspendue = threading.Event()
+    liberer_lecture = threading.Event()
+    identifiant_fil = {}
+
+    def suspendre():
+        lecture_suspendue.set()
+        if not liberer_lecture.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas libéré la lecture interop.")
+
+    if moment == "avant_construction":
+        nom_fonction = "lire_attendus_interop" if route == "attendus" else "construire_payload_synchronisation"
+        original = getattr(interop_api, nom_fonction)
+
+        def intercepter(*args, **kwargs):
+            suspendre()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(interop_api, nom_fonction, intercepter)
+    else:
+        original_resoudre = sync_presences.resoudre_auditeurs_attendus
+
+        def intercepter_resolveur(registre):
+            if threading.get_ident() == identifiant_fil.get("lecture"):
+                suspendre()
+            return original_resoudre(registre)
+
+        monkeypatch.setattr(sync_presences, "resoudre_auditeurs_attendus", intercepter_resolveur)
+
+    def lire():
+        def requete():
+            identifiant_fil["lecture"] = threading.get_ident()
+            base = f"/api/interop/seances/{identifiant}/"
+            url = {"detail": base, "liste": "/api/interop/seances/", "attendus": base + "etudiants-attendus/"}[route]
+            reponse = Client().get(url, HTTP_AUTHORIZATION="Bearer jeton-concurrence-fictif")
+            return reponse.status_code, reponse.json()
+
+        return _dans_fil(requete)
+
+    def cloturer_puis_modifier_reference():
+        notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE", nb_pointages=1)
+        payload = SyncOutboxEvent.objects.get(registre_id=registre_id, event_type="SEANCE_CLOTUREE").payload
+        Groupe.objects.filter(pk=groupe_id).update(nom="NOM-APRES-CLOTURE-FICTIF")
+        return payload
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(lire)
+        try:
+            assert lecture_suspendue.wait(timeout=8)
+            payload_cloture = _seul_fil(cloturer_puis_modifier_reference)
+        finally:
+            liberer_lecture.set()
+        statut, reponse = avenir.result(timeout=30)
+
+    attendu = dict(payload_cloture)
+    attendu["event_type"] = "SNAPSHOT"
+    attendu["idempotency_key"] = f"syget:{identifiant}:v{payload_cloture['version']}:SNAPSHOT"
+    assert statut == 200 and attendu["groupes"][0]["nom"] != "NOM-APRES-CLOTURE-FICTIF"
+    if route == "liste":
+        assert reponse == {"count": 1, "seances": [attendu]}
+    elif route == "detail":
+        assert reponse == attendu
+    else:
+        assert reponse == {
+            "seance_uuid": identifiant,
+            "statut": "CLOTUREE",
+            "version": 2,
+            "effectif": payload_cloture["attendus"]["effectif"],
+            "etudiants_attendus": payload_cloture["attendus"]["liste"],
+        }
+
+
+@pytest.mark.django_db
+def test_premiers_callbacks_concurrents_creent_une_seule_photo(seance_publiee_commise, monkeypatch):
+    """Les callbacks participants se sérialisent sur le registre, pas sur les inscriptions."""
+    seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    groupe_id = Seance.objects.get(pk=seance_id).groupe_id
+    jeton = uuid.uuid4().hex[:18]
+
+    def creer_auditeurs():
+        premier = Auditeur.objects.create(matricule="AV" + jeton, nom="Premier", prenom="Fictif")
+        second = Auditeur.objects.create(matricule="AP" + jeton, nom="Second", prenom="Fictif")
+        GroupeAuditeur.objects.create(groupe_id=groupe_id, auditeur=premier)
+        return premier.pk, second.pk
+
+    premier_id, second_id = _seul_fil(creer_auditeurs)
+    photo_ecrite = threading.Event()
+    liberer_premier = threading.Event()
+    pid_premier = queue.Queue(maxsize=1)
+    pid_second = queue.Queue(maxsize=1)
+    creer_original = InstantaneAttendusSeance.objects.create
+
+    def creer_et_suspendre(**kwargs):
+        photo = creer_original(**kwargs)
+        if kwargs.get("motif") == "DEBUT_POINTAGE" and not photo_ecrite.is_set():
+            photo_ecrite.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré le premier callback.")
+        return photo
+
+    monkeypatch.setattr(InstantaneAttendusSeance.objects, "create", creer_et_suspendre)
+
+    def premier_callback():
+        def operation():
+            pid_premier.put(connection.connection.get_backend_pid())
+            return notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="OUVERTE_EN_COURS")
+
+        return _dans_fil(operation)
+
+    def second_callback():
+        def operation():
+            pid_second.put(connection.connection.get_backend_pid())
+            return notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="DEJA_POINTEE", nb_pointages=2)
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            premier = executeur.submit(premier_callback)
+            try:
+                assert photo_ecrite.wait(timeout=8)
+                bloqueur = pid_premier.get(timeout=8)
+
+                # Les appartenances ne prennent pas le verrou du registre. Leur
+                # modification après la photo est autorisée pour les autres séances.
+                def changer_membres():
+                    GroupeAuditeur.objects.filter(groupe_id=groupe_id, auditeur_id=premier_id).delete()
+                    GroupeAuditeur.objects.create(groupe_id=groupe_id, auditeur_id=second_id)
+
+                _seul_fil(changer_membres)
+                second = executeur.submit(second_callback)
+                bloque = pid_second.get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "Le second callback n'attend pas le registre."
+            finally:
+                liberer_premier.set()
+            premier.result(timeout=30)
+            second.result(timeout=30)
+
+        registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+        photos = list(registre.instantanes_attendus.filter(motif="DEBUT_POINTAGE"))
+        assert len(photos) == 1 and photos[0].version_seance == 1
+        assert [item["syget_auditeur_id"] for item in photos[0].attendus_json] == [premier_id]
+        assert (registre.etat_pointage, registre.nb_pointages_signales) == ("DEJA_POINTEE", 2)
+        _seul_fil(
+            lambda: notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE", nb_pointages=2)
+        )
+        evenement = registre.evenements_sync.get(event_type="SEANCE_CLOTUREE")
+        assert evenement.payload["attendus"]["liste"] == photos[0].attendus_json
+    finally:
+        _seul_fil(lambda: Auditeur.objects.filter(pk__in=[premier_id, second_id]).delete())
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["detail", "liste", "attendus"])
+@pytest.mark.parametrize("moment", ["avant_construction", "apres_resolution"])
+@pytest.mark.parametrize("etat,nombre", [("OUVERTE_EN_COURS", 0), ("AUCUN", 1)])
+def test_lecture_concurrente_avec_premier_signal_ne_sert_pas_les_attendus_apres_coup(
+    seance_publiee_commise, settings, monkeypatch, route, moment, etat, nombre
+):
+    seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    groupe_id = Seance.objects.get(pk=seance_id).groupe_id
+    settings.SYGET_INTEROP_API_TOKEN = "jeton-pointage-concurrent-fictif"
+    lecture_suspendue = threading.Event()
+    liberer_lecture = threading.Event()
+    identifiant_fil = {}
+    auditeur_id = None
+
+    def suspendre():
+        lecture_suspendue.set()
+        if not liberer_lecture.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas libéré la lecture.")
+
+    if moment == "avant_construction":
+        nom_fonction = "lire_attendus_interop" if route == "attendus" else "construire_payload_synchronisation"
+        original = getattr(interop_api, nom_fonction)
+
+        def intercepter(*args, **kwargs):
+            suspendre()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(interop_api, nom_fonction, intercepter)
+    else:
+        original_resoudre = sync_presences.resoudre_auditeurs_attendus
+
+        def intercepter_resolveur(registre):
+            resultat = original_resoudre(registre)
+            if threading.get_ident() == identifiant_fil.get("lecture"):
+                suspendre()
+            return resultat
+
+        monkeypatch.setattr(sync_presences, "resoudre_auditeurs_attendus", intercepter_resolveur)
+
+    def lire():
+        def requete():
+            identifiant_fil["lecture"] = threading.get_ident()
+            base = f"/api/interop/seances/{identifiant}/"
+            url = {"detail": base, "liste": "/api/interop/seances/", "attendus": base + "etudiants-attendus/"}[route]
+            reponse = Client().get(url, HTTP_AUTHORIZATION="Bearer jeton-pointage-concurrent-fictif")
+            return reponse.status_code, reponse.json()
+
+        return _dans_fil(requete)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executeur:
+            avenir = executeur.submit(lire)
+            try:
+                assert lecture_suspendue.wait(timeout=8)
+                _seul_fil(
+                    lambda: notifier_etat_pointage_depuis_presences_qr(
+                        identifiant, etat_pointage=etat, nb_pointages=nombre
+                    )
+                )
+
+                def ajouter_apres_photo():
+                    auditeur = Auditeur.objects.create(
+                        matricule="PG" + uuid.uuid4().hex[:18], nom="Apres", prenom="Fictif"
+                    )
+                    GroupeAuditeur.objects.create(groupe_id=groupe_id, auditeur=auditeur)
+                    return auditeur.pk
+
+                auditeur_id = _seul_fil(ajouter_apres_photo)
+            finally:
+                liberer_lecture.set()
+            statut, reponse = avenir.result(timeout=30)
+
+        photo = InstantaneAttendusSeance.objects.get(registre_id=registre_id, motif="DEBUT_POINTAGE")
+        assert photo.attendus_json == []
+        if moment == "avant_construction":
+            assert statut == 200
+            if route == "liste":
+                assert reponse["seances"][0]["attendus"]["liste"] == []
+            elif route == "detail":
+                assert reponse["attendus"]["liste"] == []
+            else:
+                assert reponse["etudiants_attendus"] == []
+        else:
+            # Un état AUCUN avec compteur désormais positif est lui aussi détecté.
+            assert statut == 409 and reponse["seance_uuid"] == identifiant
+            assert "recommencez" in reponse["detail"].lower()
+    finally:
+        if auditeur_id is not None:
+            _seul_fil(lambda: Auditeur.objects.filter(pk=auditeur_id).delete())
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ouverture_en_premier", [True, False])
+@pytest.mark.parametrize("inverse", [True, False])
+def test_ouverture_et_mutualisation_m2m_se_serialisent_sur_le_registre(
+    seance_publiee_commise, monkeypatch, ouverture_en_premier, inverse
+):
+    _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    formation_id = SeancePublicationRegistry.objects.get(pk=registre_id).formation_id
+
+    def creer_groupe():
+        token = uuid.uuid4().hex[:18]
+        groupe = Groupe.objects.create(formation_id=formation_id, nom="MUTUALISE-PG-" + token)
+        auditeur = Auditeur.objects.create(matricule="MT" + token, nom="Fictif", prenom="Mutualise")
+        GroupeAuditeur.objects.create(groupe=groupe, auditeur=auditeur)
+        return groupe.pk, auditeur.pk
+
+    groupe_id, auditeur_id = _seul_fil(creer_groupe)
+    premier_tient_verrou = threading.Event()
+    liberer_premier = threading.Event()
+    pid_premier = queue.Queue(maxsize=1)
+    pid_second = queue.Queue(maxsize=1)
+    creer_original = InstantaneAttendusSeance.objects.create
+
+    if ouverture_en_premier:
+
+        def suspendre_ouverture(**kwargs):
+            photo = creer_original(**kwargs)
+            if kwargs.get("motif") == "DEBUT_POINTAGE":
+                premier_tient_verrou.set()
+                if not liberer_premier.wait(timeout=8):
+                    raise TimeoutError("Le test n'a pas libéré l'ouverture.")
+            return photo
+
+        monkeypatch.setattr(InstantaneAttendusSeance.objects, "create", suspendre_ouverture)
+
+    def ouverture(premiere):
+        def operation():
+            (pid_premier if premiere else pid_second).put(connection.connection.get_backend_pid())
+            notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="OUVERTE_EN_COURS")
+            return "ouverte"
+
+        return _dans_fil(operation)
+
+    def mutualisation(premiere):
+        def operation():
+            (pid_premier if premiere else pid_second).put(connection.connection.get_backend_pid())
+            try:
+                with transaction.atomic():
+                    registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+                    groupe = Groupe.objects.get(pk=groupe_id)
+                    if inverse:
+                        groupe.registres_seances_mutualisees.add(registre)
+                    else:
+                        registre.groupes_mutualises.add(groupe)
+                    if premiere:
+                        premier_tient_verrou.set()
+                        if not liberer_premier.wait(timeout=8):
+                            raise TimeoutError("Le test n'a pas libéré la mutualisation.")
+            except ValidationError:
+                return "refusee"
+            return "modifiee"
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            premier = executeur.submit(ouverture if ouverture_en_premier else mutualisation, True)
+            try:
+                assert premier_tient_verrou.wait(timeout=8)
+                bloqueur = pid_premier.get(timeout=8)
+                second = executeur.submit(mutualisation if ouverture_en_premier else ouverture, False)
+                bloque = pid_second.get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le registre."
+            finally:
+                liberer_premier.set()
+            assert premier.result(timeout=30) == ("ouverte" if ouverture_en_premier else "modifiee")
+            assert second.result(timeout=30) == ("refusee" if ouverture_en_premier else "ouverte")
+
+        registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+        photo = registre.instantanes_attendus.get(motif="DEBUT_POINTAGE")
+        assert registre.groupes_mutualises.filter(pk=groupe_id).exists() is (not ouverture_en_premier)
+        assert [item["syget_auditeur_id"] for item in photo.attendus_json] == (
+            [] if ouverture_en_premier else [auditeur_id]
+        )
+    finally:
+        _seul_fil(lambda: Auditeur.objects.filter(pk=auditeur_id).delete())

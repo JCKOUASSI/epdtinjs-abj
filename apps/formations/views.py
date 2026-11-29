@@ -939,6 +939,8 @@ class RupAffectationFormateurView(RoleProtectedMixin, View):
         return _utilisateur_peut_affecter_formateur(self.request.user)
 
     def post(self, request, formation_pk: int, groupe_pk: int, module_pk: int):
+        from apps.injs_lmd.services.sync_presences import LectureInteropConflit
+
         if not utilisateur_peut_gerer_module_up(request.user, module_pk):
             raise PermissionDenied
         formation = get_formation_pour_utilisateur(request.user, formation_pk)
@@ -985,6 +987,9 @@ class RupAffectationFormateurView(RoleProtectedMixin, View):
                     msg += f" {nb} séance(s) mise(s) à jour."
         except ValidationError as exc:
             messages.error(request, "Affectation refusée : " + " ".join(exc.messages))
+            return _redirect_apres_affectation_rup(request, formation_pk)
+        except LectureInteropConflit as exc:
+            messages.error(request, f"Affectation refusée : {exc}")
             return _redirect_apres_affectation_rup(request, formation_pk)
 
         if msg:

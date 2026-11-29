@@ -18,7 +18,7 @@ Couvre les 19 scénarios obligatoires (S01 à S19) :
 - S13 : Protection d'une séance déjà pointée (`DEJA_POINTEE`) contre suppression / régénération
 - S14 : Séance mutualisée multi-groupes (union dédoublonnée des auditeurs attendus)
 - S15 : Séance de sous-groupe TD/TP (attendus strictement limités au sous-groupe)
-- S16 : Changement effectif de lignes de groupe (attendus courants recalculés, instantané de clôture préservé)
+- S16 : Changements de groupe visibles avant pointage ; attendus figés dès le premier signal protecteur
 - S17 : Garde-fou pour séance proche du début (fenêtre d'ouverture anticipée <= 10 min)
 - S18 : Blocage strict d'une séance en cours (`OUVERTE_EN_COURS`)
 - S19 : Protection locale d'une séance clôturée (`CLOTUREE`)
@@ -26,6 +26,7 @@ Couvre les 19 scénarios obligatoires (S01 à S19) :
 
 from __future__ import annotations
 
+import copy
 import datetime
 import hashlib
 import hmac
@@ -68,6 +69,45 @@ FENETRE_TOLERANCE_CLOTURE_MINUTES = 15
 
 class SeanceVerrouilleeError(ValidationError):
     """Levée lorsqu'une opération tente d'altérer une séance proche, en cours, pointée ou clôturée."""
+
+
+class LectureInteropConflit(Exception):
+    """L'interop ne peut pas utiliser une photographie cohérente."""
+
+    def __init__(self, seance_uuid, message):
+        self.seance_uuid = str(seance_uuid)
+        super().__init__(message)
+
+
+class InstantaneClotureIndisponible(LectureInteropConflit):
+    """Une clôture ne dispose pas d'un événement cohérent pour la lecture interop."""
+
+    def __init__(self, seance_uuid):
+        super().__init__(seance_uuid, "Historique de clôture indisponible ou incohérent ; vérification nécessaire.")
+
+
+class InstantaneAttendusIndisponible(LectureInteropConflit):
+    """Une séance protégée ne possède pas de photographie d'attendus exploitable."""
+
+    def __init__(self, seance_uuid):
+        super().__init__(seance_uuid, "Historique des attendus indisponible ou incohérent ; vérification nécessaire.")
+
+
+class LectureInteropConcurrente(LectureInteropConflit):
+    """L'état de la séance a changé pendant la construction d'une lecture."""
+
+    def __init__(self, seance_uuid):
+        super().__init__(seance_uuid, "La séance a changé pendant la lecture ; recommencez.")
+
+
+class HistoriqueBrouillonIncoherent(LectureInteropConflit):
+    """Un registre déclaré jamais publié porte des traces ou un état contradictoire."""
+
+    def __init__(self, seance_uuid):
+        super().__init__(
+            seance_uuid,
+            "Opération sur le brouillon refusée : un historique ou un état contradictoire exige une vérification.",
+        )
 
 
 def _construire_cle_logique(formation_id: int, groupe_id: int | None, module_id: int | None, rang: int) -> str:
@@ -194,27 +234,81 @@ def _identifiants_partages_entre_auditeurs(valeurs, *, champ_profil: str, champ_
     return {valeur for valeur, personnes in proprietaires.items() if len(personnes) > 1}
 
 
+_CHAMPS_ATTENDU = {
+    "syget_auditeur_id",
+    "matricule",
+    "nom",
+    "prenom",
+    "grade",
+    "groupe_syget_id",
+    "groupe_nom",
+    "niveau_lmd",
+    "filiere_code",
+    "statut_etudiant",
+    "injs_participant_id",
+    "dossier_etudiant_uuid",
+}
+
+
+def _liste_attendus_coherente(attendus: Any) -> bool:
+    """Contrôles de structure minimaux ; ils n'attestent pas les identités."""
+    if not isinstance(attendus, list):
+        return False
+    ids = set()
+    for attendu in attendus:
+        if not isinstance(attendu, dict) or not _CHAMPS_ATTENDU.issubset(attendu):
+            return False
+        identifiant = attendu["syget_auditeur_id"]
+        if type(identifiant) is not int or identifiant <= 0 or identifiant in ids:
+            return False
+        ids.add(identifiant)
+    return True
+
+
 def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dict[str, Any]]:
     """
     Résout de manière exacte et dédoublonnée la liste des auditeurs attendus d'une séance (S14, S15, S16).
 
-    - Si la séance est clôturée et dispose d'un instantané figé (`InstantaneAttendusSeance`),
-      retourne cet instantané historique immuable (S16 / S19).
-    - Sinon, calcule l'union dédoublonnée des lignes `GroupeAuditeur` du `groupe_principal`
-      et des `groupes_mutualises` (pas toute la formation si seul un sous-groupe est ciblé).
-      Ces lignes n'ont ni statut actif ni dates : les inscriptions ne sont pas filtrées ici.
+    - Dès réception d'une ouverture ou d'un premier pointage, retourne la
+      photographie de début de pointage ; après clôture, celle de clôture.
+      Si elle manque ou est incohérente, refuse au lieu d'inventer l'historique.
+    - Avant ce verrouillage, calcule l'union dédoublonnée des lignes `GroupeAuditeur`
+      du `groupe_principal` et des `groupes_mutualises` (pas toute la formation si
+      seul un sous-groupe est ciblé). Ces lignes n'ont ni statut actif ni dates :
+      les inscriptions ne sont pas filtrées ici.
     - Le repli ne consulte que la source INJS_LMD. Une contradiction profil/mapping
       ou une valeur exacte partagée par plusieurs auditeurs masque les deux identifiants,
       sans modifier les données historiques. Cette lecture ne garantit pas l'unicité
       sous concurrence ; une valeur présente ne constitue pas une attestation QR.
+
+    L'appelant fournit un registre à jour, idéalement verrouillé pour une écriture ;
+    les lectures HTTP utilisent `lire_attendus_interop` avec contrôle optimiste.
     """
-    if (
+    cloture = (
         registre.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
         or registre.etat_pointage == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
-    ):
-        snap_cloture = registre.instantanes_attendus.filter(motif="CLOTURE").first()
-        if snap_cloture is not None:
-            return list(snap_cloture.attendus_json)
+    )
+    if cloture or registre.est_verrouillee_par_pointage:
+        motif = "CLOTURE" if cloture else "DEBUT_POINTAGE"
+        if registre.pk is None:
+            raise InstantaneAttendusIndisponible(registre.seance_uuid)
+        photos = list(registre.instantanes_attendus.filter(motif=motif).order_by("pk")[:2])
+        if len(photos) != 1:
+            raise InstantaneAttendusIndisponible(registre.seance_uuid)
+        photo = photos[0]
+        attendus = photo.attendus_json
+        if (
+            photo.version_seance != registre.version
+            or not _liste_attendus_coherente(attendus)
+            or photo.effectif != len(attendus)
+        ):
+            raise InstantaneAttendusIndisponible(registre.seance_uuid)
+        return copy.deepcopy(attendus)
+
+    # Une photographie de début sans état protégé est contradictoire. Ne pas
+    # l'ignorer ni la remplacer par la composition courante du groupe.
+    if registre.pk and registre.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
+        raise InstantaneAttendusIndisponible(registre.seance_uuid)
 
     groupe_ids: list[int] = []
     gid_principal = (
@@ -397,11 +491,16 @@ def synchroniser_snapshot_registre(
             if not Seance.objects.select_for_update().filter(pk=seance.pk).exists():
                 raise ValidationError("La séance n'existe plus ; recommencez l'opération.")
             reg = registres.filter(seance_id=seance.pk).first()
-    if reg and (
-        reg.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
-        or reg.etat_pointage == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
-    ):
-        raise SeanceVerrouilleeError("Séance déjà clôturée : mise à jour du registre interdite.")
+    if reg and reg.est_verrouillee_par_pointage:
+        raise SeanceVerrouilleeError("Séance ouverte, pointée ou clôturée : mise à jour du registre interdite.")
+    # Ne pas réécrire ni publier un registre prétendument neuf qui possède
+    # déjà des traces. Le contrôle est effectué après sa relecture sous verrou.
+    if reg and not reg.est_publiee_au_moins_une_fois:
+        _verifier_brouillon_sans_historique(reg)
+    # Même un rejeu de publication ne doit pas synchroniser un registre dont
+    # la photo de début contredit l'état non protégé ; l'historique est suspect.
+    if reg and reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
+        raise InstantaneAttendusIndisponible(reg.seance_uuid)
     # Relire après l'éventuelle attente du verrou, et non depuis l'instance
     # passée par l'appelant qui peut être périmée.
     seance_full = Seance.objects.select_related("groupe__formation", "module", "salle", "formateur_referentiel").get(
@@ -443,12 +542,98 @@ def synchroniser_snapshot_registre(
     return reg
 
 
-def construire_payload_synchronisation(
+def _snapshot_depuis_evenement_cloture(registre: SeancePublicationRegistry) -> dict[str, Any]:
+    """Lire la photographie émise, sans reconstruire l'histoire depuis les référentiels.
+
+    Un registre historique sans événement de clôture exploitable est refusé :
+    les champs actuels ou un ancien dernier_payload ne prouvent pas les valeurs
+    à la clôture. L'événement et sa copie JSON ne sont jamais modifiés ici.
+    """
+    erreur = InstantaneClotureIndisponible(registre.seance_uuid)
+    if registre.pk is None:
+        raise erreur
+    evenements = list(
+        registre.evenements_sync.filter(event_type=SyncOutboxEvent.EventType.SEANCE_CLOTUREE).order_by("pk")[:2]
+    )
+    if len(evenements) != 1:
+        raise erreur
+    evenement = evenements[0]
+    payload = evenement.payload
+    if not isinstance(payload, dict):
+        raise erreur
+    attendus = payload.get("attendus")
+    if not isinstance(attendus, dict):
+        raise erreur
+    liste = attendus.get("liste")
+    cle_cloture = f"syget:{registre.seance_uuid}:v{registre.version}:SEANCE_CLOTUREE"
+    champs_objets = {
+        "contexte_academique": {
+            "est_cursus_lmd",
+            "annee_academique",
+            "filiere",
+            "parcours",
+            "formation",
+            "niveau",
+            "semestre",
+            "ue",
+            "ecue",
+            "module",
+        },
+        "programmation": {"date", "heure_debut", "heure_fin", "duree_minutes", "type_seance"},
+        "enseignant": {"syget_formateur_id", "numero_badge", "injs_formateur_id", "nom", "prenom", "email"},
+        "salle": {
+            "syget_salle_id",
+            "injs_salle_id",
+            "site_nom",
+            "batiment_nom",
+            "salle_nom",
+            "type_lieu",
+            "geolocalisation",
+        },
+        "annulation": {"annulee", "motif", "seance_origine_uuid"},
+    }
+    if (
+        evenement.seance_version != registre.version
+        or evenement.idempotency_key != cle_cloture
+        or payload.get("idempotency_key") != cle_cloture
+        or payload.get("source") != "SYGET-INJS"
+        or payload.get("event_type") != "SEANCE_CLOTUREE"
+        or payload.get("seance_uuid") != str(registre.seance_uuid)
+        or type(payload.get("version")) is not int
+        or payload.get("version") != registre.version
+        or payload.get("statut") != "CLOTUREE"
+        or payload.get("etat_pointage") != "CLOTUREE"
+        or "seance_syget_id" not in payload
+        or not all(
+            isinstance(payload.get(champ), dict) and requis.issubset(payload[champ])
+            for champ, requis in champs_objets.items()
+        )
+        or not isinstance(payload.get("groupes"), list)
+        or not all(
+            isinstance(groupe, dict)
+            and {"syget_groupe_id", "injs_groupe_id", "nom", "type_groupe", "groupe_parent_id"}.issubset(groupe)
+            for groupe in payload["groupes"]
+        )
+        or not isinstance(payload.get("est_mutualisee"), bool)
+        or payload["est_mutualisee"] != (len(payload["groupes"]) > 1)
+        or not _liste_attendus_coherente(liste)
+        or type(attendus.get("effectif")) is not int
+        or attendus.get("effectif") != len(liste)
+        or attendus.get("endpoint") != f"/api/interop/seances/{registre.seance_uuid}/etudiants-attendus/"
+    ):
+        raise erreur
+    snapshot = copy.deepcopy(payload)
+    snapshot["event_type"] = "SNAPSHOT"
+    snapshot["idempotency_key"] = f"syget:{registre.seance_uuid}:v{registre.version}:SNAPSHOT"
+    return snapshot
+
+
+def _construire_payload_dynamique(
     registre: SeancePublicationRegistry,
     *,
     event_type: str,
 ) -> dict[str, Any]:
-    """Construit le payload JSON contractuel complet destiné à Présences QR et INJS-LMD."""
+    """Construire un payload depuis les données visibles à cet instant."""
     seance = registre.seance
     formation = registre.formation
     f_prof = (
@@ -651,6 +836,111 @@ def construire_payload_synchronisation(
     }
 
 
+def _est_cloture(registre: SeancePublicationRegistry) -> bool:
+    return (
+        registre.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
+        or registre.etat_pointage == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
+    )
+
+
+def _etat_pour_lecture(registre: SeancePublicationRegistry):
+    if registre.pk is None:
+        return None
+    return (
+        SeancePublicationRegistry.objects.using(registre._state.db or "default")
+        .filter(pk=registre.pk)
+        .values_list("statut", "etat_pointage", "version", "nb_pointages_signales")
+        .first()
+    )
+
+
+def _lecture_interop_coherente(registre, lire_courant, lire_cloture):
+    """Éviter de servir un registre périmé si sa clôture se produit pendant la lecture.
+
+    Ce contrôle optimiste couvre les changements d'état ou de version du registre
+    visibles avant/après la lecture sous READ COMMITTED. Il ne sérialise pas les
+    mutations des référentiels ou appartenances qui ne changent pas ces champs.
+    """
+
+    def etat_instance():
+        return registre.statut, registre.etat_pointage, registre.version, registre.nb_pointages_signales
+
+    def rafraichir():
+        try:
+            registre.refresh_from_db()
+        except SeancePublicationRegistry.DoesNotExist:
+            raise LectureInteropConcurrente(registre.seance_uuid) from None
+
+    etat = _etat_pour_lecture(registre)
+    if etat is None:
+        raise LectureInteropConcurrente(registre.seance_uuid)
+    if etat != etat_instance():
+        rafraichir()
+    if registre.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
+        raise LectureInteropConcurrente(registre.seance_uuid)
+    if _est_cloture(registre):
+        return lire_cloture(registre)
+
+    avant = etat_instance()
+
+    def gerer_changement(apres):
+        if apres and (
+            apres[0] == SeancePublicationRegistry.StatutPublication.CLOTUREE
+            or apres[1] == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
+        ):
+            rafraichir()
+            if _est_cloture(registre):
+                return lire_cloture(registre)
+        raise LectureInteropConcurrente(registre.seance_uuid)
+
+    try:
+        resultat = lire_courant(registre)
+    except InstantaneAttendusIndisponible:
+        # Une ouverture peut avoir commité sa photographie après la lecture du
+        # registre : ce n'est pas nécessairement une incohérence historique.
+        apres = _etat_pour_lecture(registre)
+        if apres != avant:
+            return gerer_changement(apres)
+        raise
+    apres = _etat_pour_lecture(registre)
+    if apres != avant:
+        return gerer_changement(apres)
+    return resultat
+
+
+def construire_payload_synchronisation(
+    registre: SeancePublicationRegistry,
+    *,
+    event_type: str,
+) -> dict[str, Any]:
+    """Construire un événement ou consulter la photographie émise à la clôture.
+
+    Un SNAPSHOT clôturé reprend l'événement de clôture existant ou refuse un
+    historique manquant/incohérent. Les autres événements sont construits depuis
+    les données visibles au moment de leur émission.
+    """
+    if event_type != "SNAPSHOT":
+        return _construire_payload_dynamique(registre, event_type=event_type)
+    return _lecture_interop_coherente(
+        registre,
+        lambda reg: _construire_payload_dynamique(reg, event_type="SNAPSHOT"),
+        _snapshot_depuis_evenement_cloture,
+    )
+
+
+def lire_attendus_interop(registre: SeancePublicationRegistry):
+    """Lire les attendus courants ou ceux de l'événement de clôture."""
+
+    def courant(reg):
+        return reg.statut, reg.version, resoudre_auditeurs_attendus(reg)
+
+    def cloture(reg):
+        payload = _snapshot_depuis_evenement_cloture(reg)
+        return payload["statut"], payload["version"], payload["attendus"]["liste"]
+
+    return _lecture_interop_coherente(registre, courant, cloture)
+
+
 def _emettre_evenement_outbox(
     registre: SeancePublicationRegistry,
     event_type: str,
@@ -690,13 +980,33 @@ def publier_seance(
     # Le callback et la publication doivent lire le même état sous le même
     # verrou avant de modifier le snapshot ou de décider d'une republication.
     existant = SeancePublicationRegistry.objects.select_for_update().filter(seance_id=seance.pk).first()
-    if existant and (
-        existant.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
-        or existant.etat_pointage == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
-    ):
-        raise SeanceVerrouilleeError("Séance déjà clôturée : republication interdite.")
+    if existant and existant.est_verrouillee_par_pointage:
+        if _est_cloture(existant):
+            raise SeanceVerrouilleeError("Séance déjà clôturée : republication interdite.")
+        # Un rejeu sur une publication active peut retourner l'événement déjà
+        # émis, mais il ne doit pas resynchroniser ni réécrire son registre.
+        resoudre_auditeurs_attendus(existant)
+        if existant.statut in {
+            SeancePublicationRegistry.StatutPublication.PUBLIEE,
+            SeancePublicationRegistry.StatutPublication.MODIFIEE,
+        }:
+            evt = existant.evenements_sync.filter(seance_version=existant.version).order_by("-id").first()
+            if evt is not None:
+                return existant, evt
+        raise SeanceVerrouilleeError("Séance ouverte ou pointée : republication interdite.")
     reg = synchroniser_snapshot_registre(seance, rang=rang, registre_existant=existant)
+    return _publier_registre_synchronise(reg, actor=actor)
 
+
+def _publier_registre_synchronise(
+    reg: SeancePublicationRegistry, *, actor=None
+) -> tuple[SeancePublicationRegistry, SyncOutboxEvent]:
+    """Achever la publication après synchronisation et verrouillage dans la même transaction.
+
+    Réservé aux services transactionnels ci-dessus et de reprogrammation. La
+    reprogrammation ne rattache l'origine qu'après vérification de la cible et
+    ne doit pas la commettre séparément de sa publication et de l'événement.
+    """
     now = timezone.now()
     if reg.statut in {
         SeancePublicationRegistry.StatutPublication.PUBLIEE,
@@ -843,6 +1153,35 @@ def depublier_seance(
     return _emettre_evenement_outbox(reg, SyncOutboxEvent.EventType.SEANCE_DEPUBLIEE)
 
 
+def _brouillon_sans_historique(registre: SeancePublicationRegistry) -> bool:
+    """Vérifier prudemment les indices qu'un brouillon peut porter une histoire."""
+    return not (
+        registre.est_publiee_au_moins_une_fois
+        or registre.statut != SeancePublicationRegistry.StatutPublication.BROUILLON
+        or registre.etat_pointage != SeancePublicationRegistry.EtatPointageExterne.AUCUN
+        or registre.nb_pointages_signales != 0
+        or registre.version != 1
+        or registre.dernier_payload != {}
+        or registre.published_at is not None
+        or registre.published_by_id is not None
+        or registre.motif_annulation
+        or registre.seance_origine_id is not None
+        or registre.reprogrammations.exists()
+        or registre.instantanes_attendus.exists()
+        or registre.evenements_sync.exists()
+    )
+
+
+def _verifier_brouillon_sans_historique(registre: SeancePublicationRegistry) -> None:
+    """Refuser une mutation de brouillon suspect sous le verrou du registre.
+
+    Cette vérification ne répare rien et ne protège pas les écritures directes
+    hors de ces services. Le verrou doit rester actif jusqu'à la fin de l'opération.
+    """
+    if not _brouillon_sans_historique(registre):
+        raise HistoriqueBrouillonIncoherent(registre.seance_uuid)
+
+
 @transaction.atomic
 def annuler_ou_supprimer_seance(
     seance: Seance,
@@ -866,6 +1205,7 @@ def annuler_ou_supprimer_seance(
     )
     if reg is None or not reg.est_publiee_au_moins_une_fois:
         if reg is not None:
+            _verifier_brouillon_sans_historique(reg)
             reg.delete()
         seance.delete()
         return "SUPPRIMEE_BROUILLON", None
@@ -922,9 +1262,11 @@ def reprogrammer_seance_annulee(
     # Si une cible est apparue depuis la première lecture, vérifier aussi l'état
     # que le synchroniseur vient de relire sous verrou avant d'écrire l'origine.
     verifier_nouvelle_cible(nouveau_reg)
+    # L'origine est ajoutée après le contrôle du brouillon et enregistrée avec
+    # sa publication, dans cette même transaction. Un brouillon préexistant
+    # portant déjà cette trace reste suspect et est refusé par le synchroniseur.
     nouveau_reg.seance_origine = origine
-    nouveau_reg.save(update_fields=["seance_origine", "updated_at"])
-    return publier_seance(nouvelle_seance, actor=actor)
+    return _publier_registre_synchronise(nouveau_reg, actor=actor)
 
 
 @transaction.atomic
@@ -962,13 +1304,35 @@ def notifier_etat_pointage_depuis_presences_qr(
     if reg.etat_pointage not in ordre:
         raise ValidationError("État de pointage enregistré invalide ; vérification administrative nécessaire.")
 
-    deja_cloturee = (
-        reg.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE or reg.etat_pointage == etats.CLOTUREE
-    )
+    deja_cloturee = _est_cloture(reg)
     premiere_cloture = etat_pointage == etats.CLOTUREE and not deja_cloturee
+    deja_protegee = reg.est_verrouillee_par_pointage
+    debut_pointage = (
+        not deja_protegee
+        and not premiere_cloture
+        and (etat_pointage in {etats.OUVERTE_EN_COURS, etats.DEJA_POINTEE} or nb_pointages > 0)
+    )
 
-    # La photographie doit être calculée AVANT que le registre ne soit clôturé.
-    attendus_courants = resoudre_auditeurs_attendus(reg) if premiere_cloture else None
+    # Avec une séance déjà protégée, ne jamais reconstituer un début de
+    # pointage à partir des groupes actuels : l'historique peut avoir changé.
+    # La clôture directe photographie les attendus visibles à sa réception.
+    attendus = None
+    if deja_protegee and not deja_cloturee:
+        attendus = resoudre_auditeurs_attendus(reg)
+    elif debut_pointage or premiere_cloture:
+        if reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
+            raise InstantaneAttendusIndisponible(reg.seance_uuid)
+        attendus = resoudre_auditeurs_attendus(reg)
+
+    if debut_pointage:
+        InstantaneAttendusSeance.objects.create(
+            registre=reg,
+            version_seance=reg.version,
+            motif="DEBUT_POINTAGE",
+            effectif=len(attendus),
+            attendus_json=attendus,
+        )
+
     etat_cible = etats.CLOTUREE if deja_cloturee else max((reg.etat_pointage, etat_pointage), key=ordre.get)
     nb_cible = max(reg.nb_pointages_signales, nb_pointages)
 
@@ -995,8 +1359,8 @@ def notifier_etat_pointage_depuis_presences_qr(
             registre=reg,
             version_seance=reg.version,
             motif="CLOTURE",
-            effectif=len(attendus_courants),
-            attendus_json=attendus_courants,
+            effectif=len(attendus),
+            attendus_json=attendus,
         )
         _emettre_evenement_outbox(reg, SyncOutboxEvent.EventType.SEANCE_CLOTUREE)
     return reg
@@ -1076,6 +1440,12 @@ def preparer_regeneration_groupe(groupe_id: int) -> tuple[list[Seance], _Registr
             preparation.cles_reservees.add(cle)
             continue
         if reg is not None:
+            # Ne pas détacher un registre non protégé dont l'historique est déjà
+            # suspect, même si aucune séance régénérée ne reprend ensuite sa clé.
+            if not reg.est_publiee_au_moins_une_fois:
+                _verifier_brouillon_sans_historique(reg)
+            if reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
+                raise InstantaneAttendusIndisponible(reg.seance_uuid)
             empreinte = _empreinte_metier_seance(seance, reg)
             reg.cle_logique = cle
             reg.seance = None
@@ -1149,6 +1519,7 @@ def reconcilier_registres_apres_regeneration(
             reg_orphelin.save(update_fields=["version", "statut", "motif_annulation", "updated_at"])
             _emettre_evenement_outbox(reg_orphelin, SyncOutboxEvent.EventType.SEANCE_ANNULEE)
         elif not reg_orphelin.est_publiee_au_moins_une_fois:
+            _verifier_brouillon_sans_historique(reg_orphelin)
             reg_orphelin.delete()
 
 

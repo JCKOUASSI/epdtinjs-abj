@@ -1,7 +1,6 @@
-"""Limites observées des données indirectes relues dans les payloads.
+"""Photographie de clôture et limites des données indirectes avant clôture.
 
-Ces cas sont fictifs. Les xfail stricts signalent des blocages à arbitrer, non
-une preuve que l'interopérabilité ou la clôture sont globalement immuables.
+Ces cas sont fictifs et ne constituent pas une validation inter-systèmes.
 """
 
 import datetime
@@ -22,10 +21,6 @@ from apps.injs_lmd.services.sync_presences import (
 )
 from apps.parametrage.models import Salle
 from apps.seances.models import Seance
-
-
-class DivergenceReferentiel(AssertionError):
-    """Échec attendu réservé à la comparaison finale, pas aux préconditions."""
 
 
 @pytest.fixture
@@ -56,11 +51,6 @@ def super_client(db):
 
 
 @pytest.mark.django_db
-@pytest.mark.xfail(
-    strict=True,
-    raises=DivergenceReferentiel,
-    reason="Blocage : modification du géofencing d'une séance clôturée relue sans version ni événement",
-)
 def test_geofence_cloturee_ne_devrait_pas_diverger_de_l_evenement(seance_synthetique, super_client):
     _seance, registre, _publication, salle = seance_synthetique
     notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=1)
@@ -83,17 +73,10 @@ def test_geofence_cloturee_ne_devrait_pas_diverger_de_l_evenement(seance_synthet
     registre.refresh_from_db()
     assert registre.version == 2 and registre.evenements_sync.count() == 2
     payload_courant = construire_payload_synchronisation(registre, event_type="SNAPSHOT")
-    geo_courante = payload_courant["salle"]["geolocalisation"]
-    if geo_courante != geo_cloture:
-        raise DivergenceReferentiel(f"Géofencing courant {geo_courante!r} différent de la clôture {geo_cloture!r}")
+    assert payload_courant["salle"]["geolocalisation"] == geo_cloture
 
 
 @pytest.mark.django_db
-@pytest.mark.xfail(
-    strict=True,
-    raises=DivergenceReferentiel,
-    reason="Blocage : qualification LMD d'une séance clôturée relue sans version ni événement",
-)
 def test_contexte_cloture_ne_devrait_pas_diverger_de_l_evenement(seance_synthetique, super_client):
     seance, registre, _publication, _salle = seance_synthetique
     notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE", nb_pointages=1)
@@ -108,17 +91,11 @@ def test_contexte_cloture_ne_devrait_pas_diverger_de_l_evenement(seance_syntheti
     registre.refresh_from_db()
     assert registre.version == 2 and registre.evenements_sync.count() == 2
     payload_courant = construire_payload_synchronisation(registre, event_type="SNAPSHOT")
-    contexte_courant = payload_courant["contexte_academique"]
-    contexte_cloture = cloture.payload["contexte_academique"]
-    if contexte_courant != contexte_cloture:
-        raise DivergenceReferentiel(
-            f"Contexte courant {contexte_courant!r} différent de la clôture {contexte_cloture!r}"
-        )
+    assert payload_courant["contexte_academique"] == cloture.payload["contexte_academique"]
 
 
 @pytest.mark.django_db
-def test_constat_membre_ajoute_apres_pointage_est_lu_sans_nouvel_evenement(seance_synthetique, auditeur):
-    """Comportement observé, dont la sémantique distante doit être arbitrée."""
+def test_membre_ajoute_apres_pointage_ne_change_pas_les_attendus_de_cette_seance(seance_synthetique, auditeur):
     seance, registre, publication, _salle = seance_synthetique
     notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="DEJA_POINTEE", nb_pointages=1)
     service = GroupeService(GroupeRepository(), ConfigGroupeRepository(), JourCoursRepository())
@@ -126,5 +103,16 @@ def test_constat_membre_ajoute_apres_pointage_est_lu_sans_nouvel_evenement(seanc
     registre.refresh_from_db()
     payload_courant = construire_payload_synchronisation(registre, event_type="SNAPSHOT")
     assert publication.payload["attendus"]["effectif"] == 0
-    assert payload_courant["attendus"]["effectif"] == 1
+    assert payload_courant["attendus"]["effectif"] == 0
     assert registre.version == 1 and registre.evenements_sync.count() == 1
+
+    future = Seance.objects.create(
+        groupe=seance.groupe,
+        module=seance.module,
+        date=datetime.date(2099, 1, 6),
+        heure_debut=datetime.time(8),
+        heure_fin=datetime.time(10),
+        duree_minutes=120,
+    )
+    _, evenement_futur = publier_seance(future)
+    assert evenement_futur.payload["attendus"]["effectif"] == 1

@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.groupes.models import Groupe
-from apps.injs_lmd.models import SeancePublicationRegistry, SyncOutboxEvent
+from apps.injs_lmd.models import InstantaneAttendusSeance, SeancePublicationRegistry, SyncOutboxEvent
 from apps.injs_lmd.services import sync_presences
 from apps.seances.models import Seance
 
@@ -93,6 +93,24 @@ def test_patch_date_ou_heure_impossible_ne_modifie_rien(admin_client, seance_api
     registre.refresh_from_db()
     assert seance_api.date == datetime.date(2099, 1, 5)
     assert seance_api.heure_fin == datetime.time(10)
+    assert registre.version == 1 and registre.evenements_sync.count() == 1
+
+
+@pytest.mark.django_db
+def test_patch_refuse_photo_debut_orpheline_sans_modification(admin_client, seance_api):
+    registre, _ = sync_presences.publier_seance(seance_api)
+    InstantaneAttendusSeance.objects.create(
+        registre=registre, version_seance=registre.version, motif="DEBUT_POINTAGE", attendus_json=[], effectif=0
+    )
+
+    response = _patch(admin_client, seance_api, {"heure_fin": "11:00"})
+
+    assert response.status_code == 409
+    assert response.json()["seance_uuid"] == str(registre.seance_uuid)
+    seance_api.refresh_from_db()
+    registre.refresh_from_db()
+    assert seance_api.heure_fin == datetime.time(10)
+    assert registre.snapshot_heure_fin == datetime.time(10)
     assert registre.version == 1 and registre.evenements_sync.count() == 1
 
 

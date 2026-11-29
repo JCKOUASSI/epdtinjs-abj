@@ -547,6 +547,7 @@ class SeanceUpdateView(PlanningWriteAccessMixin, View):
         if form.is_valid():
             from apps.injs_lmd.models import SeancePublicationRegistry
             from apps.injs_lmd.services.sync_presences import (
+                LectureInteropConflit,
                 SeanceVerrouilleeError,
                 _empreinte_metier_seance,
                 enregistrer_modification_seance,
@@ -610,7 +611,7 @@ class SeanceUpdateView(PlanningWriteAccessMixin, View):
                             },
                         },
                     )
-            except SeanceVerrouilleeError as exc:
+            except (LectureInteropConflit, SeanceVerrouilleeError) as exc:
                 messages.error(request, str(exc.message if hasattr(exc, "message") else exc))
                 return redirect("seances:preview", groupe_pk=seance.groupe_id)
             messages.success(request, "Séance mise à jour.")
@@ -737,6 +738,7 @@ class SeanceDeleteView(PlanningWriteAccessMixin, View):
         }
         groupe = seance.groupe
         from apps.injs_lmd.services.sync_presences import (
+            LectureInteropConflit,
             SeanceVerrouilleeError,
             annuler_ou_supprimer_seance,
         )
@@ -749,7 +751,7 @@ class SeanceDeleteView(PlanningWriteAccessMixin, View):
                 motif=motif_annul,
                 confirmer_seance_proche=confirmer_proche,
             )
-        except SeanceVerrouilleeError as exc:
+        except (LectureInteropConflit, SeanceVerrouilleeError) as exc:
             messages.error(request, str(exc.message if hasattr(exc, "message") else exc))
             return redirect("seances:preview", groupe_pk=groupe_pk)
 

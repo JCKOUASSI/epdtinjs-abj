@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
-from django.db.models.signals import pre_delete
+from django.db.models.signals import m2m_changed, pre_delete
 from django.dispatch import receiver
 
 from apps.formations.models import Formateur
@@ -22,6 +22,31 @@ from apps.groupes.models import Groupe
 from apps.injs_lmd.models import SeancePublicationRegistry
 from apps.parametrage.models import Salle
 from apps.seances.models import Seance
+
+
+@receiver(m2m_changed, sender=SeancePublicationRegistry.groupes_mutualises.through)
+def empecher_mutualisation_seance_protegee(sender, instance, action, reverse, pk_set, using, **kwargs) -> None:
+    """Protéger la composition de la séance, sans bloquer les membres des groupes.
+
+    Les opérations du gestionnaire M2M sont atomiques : sur PostgreSQL, le
+    verrou relit l'état après une éventuelle attente du callback. Les écritures
+    directes sur la table de liaison contournent ce signal. Un clear inverse ne
+    verrouille pas les relations ajoutées après sa sélection initiale.
+    """
+    if action not in {"pre_add", "pre_remove", "pre_clear"} or (action != "pre_clear" and not pk_set):
+        return
+    registres = SeancePublicationRegistry.objects.using(using)
+    if reverse:
+        ids = (
+            list(registres.filter(groupes_mutualises__pk=instance.pk).values_list("pk", flat=True))
+            if action == "pre_clear"
+            else list(pk_set)
+        )
+    else:
+        ids = [instance.pk]
+    verrouilles = registres.select_for_update().filter(pk__in=ids).order_by("pk")
+    if any(registre.est_verrouillee_par_pointage for registre in verrouilles):
+        raise ValidationError("Modification des groupes mutualisés refusée : une séance est ouverte ou pointée.")
 
 
 def _verifier_groupe_avant_suppression(instance: Groupe, using: str) -> None:

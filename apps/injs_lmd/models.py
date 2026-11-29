@@ -952,7 +952,7 @@ class SeancePublicationRegistry(models.Model):
 
 
 class InstantaneAttendusSeance(models.Model):
-    """Photographie horodatée des auditeurs attendus d'une séance (figée à la publication / clôture)."""
+    """Photographie horodatée à publication, début de pointage ou clôture d'une séance."""
 
     registre = models.ForeignKey(
         SeancePublicationRegistry,

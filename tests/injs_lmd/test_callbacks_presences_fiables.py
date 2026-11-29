@@ -148,17 +148,23 @@ ETATS_ORDONNES = ["AUCUN", "OUVERTE_EN_COURS", "DEJA_POINTEE", "CLOTUREE"]
 @pytest.mark.parametrize("etat_initial", ETATS_ORDONNES)
 @pytest.mark.parametrize("etat_notifie", ETATS_ORDONNES)
 def test_toutes_les_transitions_conservent_l_etat_le_plus_protecteur(registre, etat_initial, etat_notifie):
-    registre.etat_pointage = etat_initial
-    if etat_initial == "CLOTUREE":
-        registre.statut = "CLOTUREE"
-    registre.save(update_fields=["etat_pointage", "statut"])
+    # Construire les états protégés par le chemin normal, qui crée maintenant
+    # leur photographie ; l'écriture directe de l'état sans photo est testée à part.
+    if etat_initial != "AUCUN":
+        notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage=etat_initial)
+    registre.refresh_from_db()
+    version_avant = registre.version
+    photos_cloture_avant = registre.instantanes_attendus.filter(motif="CLOTURE").count()
+    evenements_cloture_avant = registre.evenements_sync.filter(event_type="SEANCE_CLOTUREE").count()
     notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage=etat_notifie, nb_pointages=1)
     registre.refresh_from_db()
     assert registre.etat_pointage == max((etat_initial, etat_notifie), key=ETATS_ORDONNES.index)
     premiere_cloture = etat_notifie == "CLOTUREE" and etat_initial != "CLOTUREE"
-    assert registre.version == 1 + int(premiere_cloture)
-    assert registre.instantanes_attendus.filter(motif="CLOTURE").count() == int(premiere_cloture)
-    assert registre.evenements_sync.filter(event_type="SEANCE_CLOTUREE").count() == int(premiere_cloture)
+    assert registre.version == version_avant + int(premiere_cloture)
+    assert registre.instantanes_attendus.filter(motif="CLOTURE").count() == photos_cloture_avant + int(premiere_cloture)
+    assert registre.evenements_sync.filter(event_type="SEANCE_CLOTUREE").count() == evenements_cloture_avant + int(
+        premiere_cloture
+    )
 
 
 @pytest.mark.django_db

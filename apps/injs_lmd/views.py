@@ -39,6 +39,7 @@ from apps.injs_lmd.models import (
 from apps.injs_lmd.services.importer import importer_referentiel_officiel_injs
 from apps.injs_lmd.services.sync_presences import (
     InteropConfigurationError,
+    LectureInteropConflit,
     SeanceVerrouilleeError,
     depublier_seance,
     diagnostiquer_livraison_presences_qr,
@@ -353,12 +354,16 @@ class PublierPlanningGroupeUIView(RoleProtectedMixin, View):
 
     def post(self, request, groupe_pk: int):
         groupe = get_object_or_404(Groupe, pk=groupe_pk)
-        events = publier_planning_groupe(groupe, actor=request.user)
-        messages.success(
-            request,
-            f"{len(events)} séance(s) du groupe « {groupe.nom} » publiée(s) dans SYGET ; "
-            "événements disponibles dans l'Outbox.",
-        )
+        try:
+            events = publier_planning_groupe(groupe, actor=request.user)
+        except (LectureInteropConflit, SeanceVerrouilleeError) as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(
+                request,
+                f"{len(events)} séance(s) du groupe « {groupe.nom} » publiée(s) dans SYGET ; "
+                "événements disponibles dans l'Outbox.",
+            )
         return redirect("seances:preview", groupe_pk=groupe.pk)
 
 
@@ -372,7 +377,7 @@ class PublierSeanceUIView(RoleProtectedMixin, View):
             messages.success(
                 request, f"Séance publiée dans SYGET ; événement disponible dans l'Outbox (UUID : {reg.seance_uuid})."
             )
-        except SeanceVerrouilleeError as exc:
+        except (LectureInteropConflit, SeanceVerrouilleeError) as exc:
             messages.error(request, str(exc))
         return redirect("seances:preview", groupe_pk=seance.groupe_id)
 
@@ -388,7 +393,7 @@ class DepublierSeanceUIView(RoleProtectedMixin, View):
             messages.info(
                 request, f"Séance {reg.seance_uuid} dépubliée dans SYGET ; événement disponible dans l'Outbox."
             )
-        except (SeanceVerrouilleeError, ValidationError) as exc:
+        except (LectureInteropConflit, SeanceVerrouilleeError, ValidationError) as exc:
             messages.error(request, str(exc))
         if gpk:
             return redirect("seances:preview", groupe_pk=gpk)

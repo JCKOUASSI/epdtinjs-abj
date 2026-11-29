@@ -38,14 +38,15 @@ from apps.injs_lmd.models import (
 )
 from apps.injs_lmd.services.sync_presences import (
     InteropConfigurationError,
+    LectureInteropConflit,
     SeanceVerrouilleeError,
     construire_payload_synchronisation,
     depublier_seance,
+    lire_attendus_interop,
     livrer_evenements_outbox_vers_presences_qr,
     notifier_etat_pointage_depuis_presences_qr,
     publier_planning_groupe,
     publier_seance,
-    resoudre_auditeurs_attendus,
 )
 
 
@@ -57,6 +58,11 @@ def _json_body(request: HttpRequest) -> dict[str, Any]:
     except (ValueError, UnicodeDecodeError):
         return {}
     return body if isinstance(body, dict) else {}
+
+
+def _reponse_lecture_interop_conflictuelle(exc: LectureInteropConflit) -> JsonResponse:
+    """Refuser une lecture périmée ou une opération avec historique incomplet."""
+    return JsonResponse({"detail": str(exc), "seance_uuid": exc.seance_uuid}, status=409)
 
 
 def _verifier_acces_interop(request: HttpRequest, *, write: bool = False) -> JsonResponse | None:
@@ -146,7 +152,12 @@ class InteropSeancesListAPIView(View):
         if formation_id.isdigit():
             qs = qs.filter(formation_id=int(formation_id))
 
-        items = [construire_payload_synchronisation(reg, event_type="SNAPSHOT") for reg in qs[:500]]
+        try:
+            items = [construire_payload_synchronisation(reg, event_type="SNAPSHOT") for reg in qs[:500]]
+        except LectureInteropConflit as exc:
+            # Refuser toute la réponse plutôt que masquer une séance ou fabriquer
+            # un historique. L'UUID permet de localiser le cas à examiner.
+            return _reponse_lecture_interop_conflictuelle(exc)
         return JsonResponse({"count": len(items), "seances": items})
 
 
@@ -167,7 +178,10 @@ class InteropSeanceDetailAPIView(View):
         )
         if reg is None or reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
-        return JsonResponse(construire_payload_synchronisation(reg, event_type="SNAPSHOT"))
+        try:
+            return JsonResponse(construire_payload_synchronisation(reg, event_type="SNAPSHOT"))
+        except LectureInteropConflit as exc:
+            return _reponse_lecture_interop_conflictuelle(exc)
 
 
 class InteropSeanceAttendusAPIView(View):
@@ -180,12 +194,15 @@ class InteropSeanceAttendusAPIView(View):
         reg = SeancePublicationRegistry.objects.filter(seance_uuid=seance_uuid).first()
         if reg is None or reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
-        attendus = resoudre_auditeurs_attendus(reg)
+        try:
+            statut, version, attendus = lire_attendus_interop(reg)
+        except LectureInteropConflit as exc:
+            return _reponse_lecture_interop_conflictuelle(exc)
         return JsonResponse(
             {
                 "seance_uuid": str(reg.seance_uuid),
-                "statut": reg.statut,
-                "version": reg.version,
+                "statut": statut,
+                "version": version,
                 "effectif": len(attendus),
                 "etudiants_attendus": attendus,
             }
@@ -285,6 +302,8 @@ class InteropNotifierPointageAPIView(View):
             )
         except SeancePublicationRegistry.DoesNotExist:
             return JsonResponse({"detail": "Séance introuvable."}, status=404)
+        except LectureInteropConflit as exc:
+            return _reponse_lecture_interop_conflictuelle(exc)
         except ValidationError as exc:
             return JsonResponse({"detail": str(exc)}, status=400)
         return JsonResponse(
@@ -313,6 +332,8 @@ class InteropPublierSeanceAPIView(View):
             return JsonResponse({"detail": "Séance introuvable."}, status=404)
         try:
             reg, evt = publier_seance(seance, actor=request.user)
+        except LectureInteropConflit as exc:
+            return _reponse_lecture_interop_conflictuelle(exc)
         except SeanceVerrouilleeError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
         return JsonResponse(
@@ -339,15 +360,20 @@ class InteropDepublierSeanceAPIView(View):
             return JsonResponse({"detail": "Registre introuvable."}, status=404)
         try:
             evt = depublier_seance(reg)
+        except LectureInteropConflit as exc:
+            return _reponse_lecture_interop_conflictuelle(exc)
         except SeanceVerrouilleeError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
         except ValidationError as exc:
             return JsonResponse({"detail": str(exc)}, status=400)
+        # Le service recharge le registre sous verrou : l'objet `reg` obtenu
+        # avant l'appel est périmé. Répondre avec la transition effectivement
+        # enregistrée, même si une autre transition suit avant cette réponse.
         return JsonResponse(
             {
                 "seance_uuid": str(reg.seance_uuid),
-                "statut": reg.statut,
-                "version": reg.version,
+                "statut": evt.payload["statut"],
+                "version": evt.seance_version,
                 "event_id": evt.pk,
                 "event_type": evt.event_type,
             }
@@ -367,7 +393,12 @@ class InteropPublierGroupeAPIView(View):
         groupe = Groupe.objects.filter(pk=groupe_pk).first()
         if groupe is None:
             return JsonResponse({"detail": "Groupe introuvable."}, status=404)
-        events = publier_planning_groupe(groupe, actor=request.user)
+        try:
+            events = publier_planning_groupe(groupe, actor=request.user)
+        except LectureInteropConflit as exc:
+            return _reponse_lecture_interop_conflictuelle(exc)
+        except SeanceVerrouilleeError as exc:
+            return JsonResponse({"detail": str(exc)}, status=409)
         return JsonResponse(
             {
                 "groupe_id": groupe.pk,

@@ -117,6 +117,7 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
 
         from apps.injs_lmd.models import SeancePublicationRegistry
         from apps.injs_lmd.services.sync_presences import (
+            LectureInteropConflit,
             SeanceVerrouilleeError,
             _empreinte_metier_seance,
             verifier_seance_modifiable,
@@ -154,6 +155,8 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
                 verifier_seance_modifiable(registre or seance)
                 empreinte_avant = _empreinte_metier_seance(seance, registre)
                 return self._appliquer_patch(seance, registre, empreinte_avant, raw)
+        except LectureInteropConflit as exc:
+            return JsonResponse({"detail": str(exc), "seance_uuid": exc.seance_uuid}, status=409)
         except SeanceVerrouilleeError as exc:
             return JsonResponse({"detail": " ; ".join(exc.messages)}, status=409)
 

@@ -7,6 +7,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import Q
 
+from apps.injs_lmd.services.sync_presences import LectureInteropConflit
 from apps.seances.models import Seance
 from apps.seances.planning.locations import charger_localisations_salles, salle_id_pour_nom
 from config.management.commands._resync_interop import appliquer_propositions, verrouiller_selection
@@ -84,6 +85,8 @@ class Command(BaseCommand):
             raise CommandError(
                 "Resynchronisation refusée ; aucune modification enregistrée. " + " ".join(exc.messages)
             ) from exc
+        except LectureInteropConflit as exc:
+            raise CommandError(f"Resynchronisation refusée ; aucune modification enregistrée. {exc}") from exc
 
         self.stdout.write(
             self.style.SUCCESS(

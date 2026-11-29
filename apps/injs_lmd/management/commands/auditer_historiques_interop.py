@@ -1,0 +1,107 @@
+"""Inventaire non destructif des historiques interop qui nécessitent un arbitrage."""
+
+from __future__ import annotations
+
+import json
+
+from django.core.management.base import BaseCommand, CommandError
+from django.db import connections
+
+from apps.injs_lmd.models import SeancePublicationRegistry, SyncOutboxEvent
+from apps.injs_lmd.services.sync_presences import (
+    InstantaneAttendusIndisponible,
+    InstantaneClotureIndisponible,
+    _brouillon_sans_historique,
+    _est_cloture,
+    _snapshot_depuis_evenement_cloture,
+    resoudre_auditeurs_attendus,
+)
+
+
+def _conflits(registre: SeancePublicationRegistry) -> list[str]:
+    """Ne vérifie que des cohérences locales ; ne reconstruit aucun historique."""
+    erreurs = []
+    etats = SeancePublicationRegistry.EtatPointageExterne.values
+    statuts = SeancePublicationRegistry.StatutPublication.values
+    if registre.etat_pointage not in etats:
+        erreurs.append("ETAT_POINTAGE_INVALIDE")
+    if registre.statut not in statuts:
+        erreurs.append("STATUT_PUBLICATION_INVALIDE")
+    if not registre.est_publiee_au_moins_une_fois and not _brouillon_sans_historique(registre):
+        erreurs.append("REGISTRE_JAMAIS_PUBLIE_NON_VIDE")
+
+    if _est_cloture(registre):
+        if registre.statut != "CLOTUREE" or registre.etat_pointage != "CLOTUREE":
+            erreurs.append("ETATS_CLOTURE_INCOHERENTS")
+        try:
+            payload = _snapshot_depuis_evenement_cloture(registre)
+        except InstantaneClotureIndisponible:
+            erreurs.append("EVENEMENT_CLOTURE_INDISPONIBLE_OU_INCOHERENT")
+            payload = None
+        try:
+            photo = resoudre_auditeurs_attendus(registre)
+        except InstantaneAttendusIndisponible:
+            erreurs.append("PHOTO_CLOTURE_INDISPONIBLE_OU_INCOHERENTE")
+        else:
+            if payload is not None and photo != payload["attendus"]["liste"]:
+                erreurs.append("PHOTO_ET_EVENEMENT_CLOTURE_DIFFERENTS")
+    elif registre.est_verrouillee_par_pointage:
+        if registre.statut not in {"PUBLIEE", "MODIFIEE"}:
+            erreurs.append("POINTAGE_SUR_STATUT_NON_ACTIF")
+        try:
+            resoudre_auditeurs_attendus(registre)
+        except InstantaneAttendusIndisponible:
+            erreurs.append("PHOTO_DEBUT_INDISPONIBLE_OU_INCOHERENTE")
+    elif registre.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
+        erreurs.append("PHOTO_DEBUT_SANS_ETAT_PROTEGE")
+
+    if not _est_cloture(registre):
+        if registre.instantanes_attendus.filter(motif="CLOTURE").exists():
+            erreurs.append("PHOTO_CLOTURE_SANS_ETAT_CLOTURE")
+        if registre.evenements_sync.filter(event_type=SyncOutboxEvent.EventType.SEANCE_CLOTUREE).exists():
+            erreurs.append("EVENEMENT_CLOTURE_SANS_ETAT_CLOTURE")
+    return erreurs
+
+
+class Command(BaseCommand):
+    help = (
+        "Inventorier sans écrire les incohérences locales d'historiques de séances ; "
+        "code de sortie non nul si des conflits sont détectés."
+    )
+
+    def add_arguments(self, parser):
+        parser.add_argument("--database", default="default", choices=list(connections))
+        parser.add_argument(
+            "--max-affiches",
+            type=int,
+            default=100,
+            help="Nombre maximum de séances détaillées (0 pour aucune, défaut : 100).",
+        )
+
+    def handle(self, *args, **options):
+        maximum = options["max_affiches"]
+        if maximum < 0:
+            raise CommandError("--max-affiches doit être positif ou nul.")
+        alias = options["database"]
+        verifies = 0
+        conflits = 0
+        details = []
+        for registre in SeancePublicationRegistry.objects.using(alias).order_by("pk").iterator(chunk_size=200):
+            verifies += 1
+            erreurs = _conflits(registre)
+            if erreurs:
+                conflits += 1
+                if len(details) < maximum:
+                    details.append({"seance_uuid": str(registre.seance_uuid), "anomalies": erreurs})
+        rapport = {
+            "base": alias,
+            "registres_examines": verifies,
+            "registres_en_conflit": conflits,
+            "details_tronques": conflits > len(details),
+            "details": details,
+        }
+        self.stdout.write(json.dumps(rapport, ensure_ascii=False))
+        if conflits:
+            raise CommandError(
+                "Des incohérences interop nécessitent une vérification ; aucune donnée n'a été corrigée."
+            )

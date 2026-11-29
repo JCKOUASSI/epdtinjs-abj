@@ -2,8 +2,10 @@ openapi: 3.0.3
 info:
   title: SYGET-CPFAE API
   description: |
-    API JSON session-based pour l'emploi du temps CPFAE.
-    Authentification par cookie de session Django (connexion via `/login/`).
+    API JSON pour l'emploi du temps CPFAE. Les routes historiques utilisent la
+    session Django (connexion via `/login/`) ; les routes interop acceptent
+    également le jeton de service configuré côté SYGET. Un jeton vide ne permet
+    pas l'accès par jeton. Les contrats inter-systèmes restent à valider.
   version: 1.0.0
 servers:
   - url: /
@@ -17,20 +19,49 @@ paths:
     get:
       tags: [interop-injs-presences-qr]
       summary: État et compteurs du référentiel officiel INJS-LMD chargé dans SYGET
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
       responses:
         "200":
           description: Résumé du référentiel INJS-LMD
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
   /api/interop/seances/:
     get:
       tags: [interop-injs-presences-qr]
       summary: Liste des séances publiées vers Présences QR (identifiées par seance_uuid)
+      description: |
+        Une séance non lisible entraîne le refus de toute la liste (409). Les résultats
+        ne constituent pas un instantané transactionnel global de toutes les séances.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
       responses:
         "200":
           description: Séances publiées
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "409":
+          description: Historique absent ou incohérent, ou changement concurrent ; aucune liste partielle.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropConflit"
   /api/interop/seances/{seance_uuid}/:
     get:
       tags: [interop-injs-presences-qr]
-      summary: Payload contractuel complet d'une séance publiée
+      summary: Payload local d'une séance publiée
+      description: |
+        Après clôture, reprend une copie de l'unique événement de clôture cohérent,
+        avec event_type SNAPSHOT ; avant clôture, les autres référentiels restent dynamiques.
+        Ce contrat local reste à valider avec Présences QR.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
       parameters:
         - name: seance_uuid
           in: path
@@ -40,11 +71,29 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Détail complet de la séance
+          description: Détail de la séance
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Séance publiée introuvable.}
+        "409":
+          description: Historique absent ou incohérent, ou changement concurrent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropConflit"
   /api/interop/seances/{seance_uuid}/etudiants-attendus/:
     get:
       tags: [interop-injs-presences-qr]
-      summary: Liste exacte et dédoublonnée des auditeurs/étudiants attendus (groupe, sous-groupe TD/TP ou mutualisation)
+      summary: Étudiants attendus (groupe, sous-groupe TD/TP ou mutualisation)
+      description: |
+        Les membres SYGET sont dédoublonnés ; la liste est figée lors de la réception
+        de l'ouverture ou du premier pointage. Elle ne prouve pas une inscription
+        active ni une autorisation QR. Les mutations concurrentes de membres ne sont
+        pas toutes sérialisées avec la photographie.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
       parameters:
         - name: seance_uuid
           in: path
@@ -55,6 +104,15 @@ paths:
       responses:
         "200":
           description: Étudiants attendus
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Séance publiée introuvable.}
+        "409":
+          description: Historique absent ou incohérent, ou changement concurrent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropConflit"
   /api/interop/seances/{seance_uuid}/notifier-pointage/:
     post:
       tags: [interop-injs-presences-qr]
@@ -62,9 +120,18 @@ paths:
       description: |
         Contrat local SYGET, pas encore validé avec le module Présences QR réel.
         Sans séquence externe, un état moins protecteur ne remplace pas l'état enregistré ;
-        le nombre signalé ne diminue pas. Une clôture déjà enregistrée ne crée pas
-        d'autre version, instantané ou événement. Les corrections à la baisse et les
-        réouvertures ne sont pas prises en charge par ce contrat provisoire.
+        le nombre signalé ne diminue pas. À la première ouverture ou premier pointage
+        (y compris AUCUN avec compteur positif), les attendus visibles dans SYGET sont
+        photographiés et figés pour cette séance ; une clôture directe les photographie
+        à réception. Une clôture déjà enregistrée ne crée pas d'autre version,
+        instantané ou événement. Si une séance déjà ouverte ou pointée, mais non
+        clôturée, n'a pas de photographie de début exploitable, le callback est refusé
+        sans reconstitution (409).
+        Les corrections à la baisse, des attendus et les réouvertures ne sont pas prises
+        en charge par ce contrat provisoire. Le délai et les courses avec les appartenances
+        ne prouvent pas la liste détenue par le système distant. Une clôture peut encore
+        être acceptée pour un brouillon suspect et remplacer son dernier_payload : ce défaut
+        est ouvert et le traitement d'un tel callback reste à arbitrer avant activation.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -119,13 +186,135 @@ paths:
           description: Permission insuffisante.
         "404":
           description: Séance introuvable.
+        "409":
+          description: Photographie de début absente ou incohérente ; aucune modification appliquée.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropConflit"
+  /api/interop/seances/syget/{seance_pk}/publier/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Publier une séance SYGET dans l'Outbox locale
+      description: |
+        Un rejeu peut retourner un événement existant. Un succès ne prouve pas
+        sa réception par Présences QR ; une séance protégée ne doit pas être
+        resynchronisée et un historique contradictoire est refusé.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: seance_pk
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: Événement local associé à la publication ou au rejeu.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationSeance"
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Séance introuvable.}
+        "409":
+          description: Séance protégée ou historique contradictoire.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationConflit"
+  /api/interop/groupes/{groupe_pk}/publier/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Publier les séances d'un groupe dans l'Outbox locale
+      description: |
+        Le lot est transactionnel. Le nombre et les identifiants renvoyés
+        incluent les événements existants réutilisés ; ils ne prouvent aucune
+        réception distante ni nécessairement la création de nouveaux événements.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: groupe_pk
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: Événements locaux associés aux séances du groupe.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groupe_id, nb_evenements, evenements_ids]
+                properties:
+                  groupe_id: {type: integer}
+                  nb_evenements: {type: integer}
+                  evenements_ids:
+                    type: array
+                    items: {type: integer}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Groupe introuvable.}
+        "409":
+          description: Séance protégée ou historique contradictoire ; le lot est annulé.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationConflit"
+  /api/interop/seances/{seance_uuid}/depublier/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Dépublier une séance non protégée
+      description: |
+        La réponse identifie la version et le statut de l'événement de dépublication
+        enregistré localement, pas nécessairement l'état le plus récent après une
+        autre opération concurrente et pas une preuve de réception distante.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: seance_uuid
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Dépublication enregistrée localement.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationSeance"
+        "400": {description: Séance non dépubliable.}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Registre introuvable.}
+        "409":
+          description: Séance protégée ou historique contradictoire ; aucune modification appliquée.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationConflit"
   /api/interop/evenements/:
     get:
       tags: [interop-injs-presences-qr]
       summary: Flux incrémental Outbox (SEANCE_PUBLIEE, SEANCE_MODIFIEE, SEANCE_DEPUBLIEE, SEANCE_ANNULEE, SEANCE_REPROGRAMMEE, SEANCE_CLOTUREE)
+      description: |
+        L'ordre de la liste locale ne garantit pas l'ordre d'application distante.
+        Le statut d'acquittement pull est global et partagé avec le push.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
       responses:
         "200":
-          description: Liste ordonnée des événements
+          description: Liste des événements selon les filtres locaux.
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
   /api/formations/:
     get:
       tags: [formations]
@@ -229,7 +418,11 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: Séance enregistrée protégée, en cours ou imminente
+          description: Séance enregistrée protégée, en cours ou imminente, ou historique interop contradictoire.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationConflit"
 components:
   securitySchemes:
     sessionAuth:
@@ -349,6 +542,34 @@ components:
       properties:
         detail:
           type: string
+    InteropConflit:
+      type: object
+      required: [detail, seance_uuid]
+      properties:
+        detail:
+          type: string
+        seance_uuid:
+          type: string
+          format: uuid
+    InteropOperationConflit:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+        seance_uuid:
+          type: string
+          format: uuid
+          description: Présent lorsque l'historique interop est en conflit.
+    InteropOperationSeance:
+      type: object
+      required: [seance_uuid, statut, version, event_id, event_type]
+      properties:
+        seance_uuid: {type: string, format: uuid}
+        statut: {type: string}
+        version: {type: integer}
+        event_id: {type: integer}
+        event_type: {type: string}
   responses:
     Forbidden:
       description: Permission refusée

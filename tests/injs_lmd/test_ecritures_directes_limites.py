@@ -19,7 +19,7 @@ from django.urls import reverse
 
 from apps.formations.models import Formateur
 from apps.groupes.models import Groupe
-from apps.injs_lmd.models import SeancePublicationRegistry
+from apps.injs_lmd.models import InstantaneAttendusSeance, SeancePublicationRegistry
 from apps.injs_lmd.services import sync_presences
 from apps.injs_lmd.services.sync_presences import (
     annuler_ou_supprimer_seance,
@@ -180,6 +180,22 @@ def test_resynchronisation_refuse_une_seance_protegee(seance_pointee, commande, 
     )
     assert registre.version == 1 and registre.evenements_sync.filter(pk=evenement.pk).exists()
     assert registre.evenements_sync.count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("commande", ["resync_seances_lieux", "resync_seances_formateurs"])
+def test_resynchronisation_refuse_photo_debut_orpheline_sans_modification(seance_pointee, commande):
+    seance, registre, _, _, formateur = seance_pointee
+    _deverrouiller(registre)
+    InstantaneAttendusSeance.objects.create(
+        registre=registre, version_seance=registre.version, motif="DEBUT_POINTAGE", attendus_json=[], effectif=0
+    )
+    with pytest.raises(CommandError, match="aucune modification enregistrée"):
+        _executer(commande, seance)
+    seance.refresh_from_db()
+    registre.refresh_from_db()
+    assert seance.site_nom == "ANCIEN SITE" and seance.formateur_referentiel_id == formateur.pk
+    assert registre.version == 1 and registre.evenements_sync.count() == 1
 
 
 @pytest.mark.django_db

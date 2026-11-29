@@ -12,7 +12,7 @@ from django.urls import reverse
 from apps.formations.models import AffectationFormateurGroupe, FormationModule
 from apps.formations.views import _appliquer_formateur_aux_seances
 from apps.groupes.models import Groupe
-from apps.injs_lmd.models import SeancePublicationRegistry, SyncOutboxEvent
+from apps.injs_lmd.models import InstantaneAttendusSeance, SeancePublicationRegistry, SyncOutboxEvent
 from apps.injs_lmd.services import sync_presences
 from apps.injs_lmd.services.sync_presences import publier_seance, synchroniser_snapshot_registre
 from apps.seances.models import Seance
@@ -168,6 +168,31 @@ def test_vue_rup_annule_aussi_l_affectation_si_une_seance_est_pointee(
     assert seance.formateur_nom == "Initial"
     assert registre.version == 1 and registre.evenements_sync.count() == 1
     assert any("pointage" in str(message).lower() for message in response.wsgi_request._messages)
+
+
+@pytest.mark.django_db
+def test_vue_rup_refuse_photo_orpheline_sans_modifier_affectation(seance_publiee, formateur_general_planning):
+    seance, registre = seance_publiee
+    formation = seance.groupe.formation
+    FormationModule.objects.create(formation=formation, module=seance.module, volume_horaire=8)
+    InstantaneAttendusSeance.objects.create(
+        registre=registre, version_seance=registre.version, motif="DEBUT_POINTAGE", attendus_json=[], effectif=0
+    )
+    user = get_user_model().objects.create_superuser("rup_conflit", "rup-conflit@example.test", "test-password")
+    client = Client()
+    client.force_login(user)
+    url = reverse(
+        "formations:rup_affectation",
+        kwargs={"formation_pk": formation.pk, "groupe_pk": seance.groupe_id, "module_pk": seance.module_id},
+    )
+    response = client.post(url, {"formateur_id": formateur_general_planning.pk})
+    assert response.status_code == 302
+    assert any("historique des attendus" in str(message).lower() for message in response.wsgi_request._messages)
+    assert not AffectationFormateurGroupe.objects.filter(groupe=seance.groupe, module=seance.module).exists()
+    seance.refresh_from_db()
+    registre.refresh_from_db()
+    assert seance.formateur_nom == "Initial"
+    assert registre.version == 1 and registre.evenements_sync.count() == 1
 
 
 @pytest.mark.django_db

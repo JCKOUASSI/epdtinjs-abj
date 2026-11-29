@@ -452,7 +452,9 @@ def test_cloture_conserve_linstantane_historique_meme_si_les_mappings_changent(s
     from apps.injs_lmd.models import InstantaneAttendusSeance, SeancePublicationRegistry
 
     _seance, registre = session_synthetique
-    historique = [{"injs_participant_id": "valeur-historique", "dossier_etudiant_uuid": None}]
+    historique = resoudre_auditeurs_attendus(registre)[:1]
+    historique[0]["injs_participant_id"] = "valeur-historique"
+    historique[0]["dossier_etudiant_uuid"] = None
     InstantaneAttendusSeance.objects.create(
         registre=registre, version_seance=1, motif="CLOTURE", effectif=1, attendus_json=historique
     )
