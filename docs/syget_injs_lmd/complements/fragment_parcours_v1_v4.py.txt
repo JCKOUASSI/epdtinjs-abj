@@ -1,0 +1,72 @@
+    def _verifier_parcours_alternatif_complet(self, *, v4_en_avance, autoriser_directe):
+        """Évaluer uniquement le helper en mémoire, sans décision métier."""
+        publication, h_publication = self._vecteur("publication.json")
+        depub, h_depub = self._vecteur_cycle("depublication.json")
+        republ, h_republ = self._vecteur_cycle("republication.json")
+        annulation, h_annulation = self._vecteur_cycle("annulation.json")
+        reprog, h_reprog = self._vecteur_cycle("reprogrammation.json")
+        origine = json.loads(publication)["seance_uuid"]
+        uuid_reprog = json.loads(reprog)["seance_uuid"]
+        boite = _ReprogrammationOrigineMemoireDeTest(
+            self.secret_cycle_test, autoriser_annulation_directe=autoriser_directe,
+        )
+        self.assertEqual(boite.recevoir(reprog, h_reprog), "EN_ATTENTE_ORIGINE")
+        self.assertEqual(boite.evenements_observes, [])
+        if v4_en_avance:
+            self.assertEqual(boite.recevoir(annulation, h_annulation), "EN_ATTENTE_VERSION")
+            self.assertEqual(boite.en_attente_par_version[origine][4], json.loads(annulation))
+            self.assertNotIn(origine, boite.annulees_resolues)
+
+        parcours = [
+            (1, "SEANCE_PUBLIEE", publication, h_publication),
+            (2, "SEANCE_DEPUBLIEE", depub, h_depub),
+            (3, "SEANCE_PUBLIEE", republ, h_republ),
+        ]
+        for version, _, corps, entetes in parcours:
+            resultat = boite.recevoir(corps, entetes)
+            if v4_en_avance and version == 3:
+                self.assertEqual(resultat, "ANNULEE_ET_ORIGINE_RESOLUE")
+            else:
+                self.assertEqual(resultat, "OBSERVE")
+                self.assertEqual(boite.derniere_version[origine], version)
+                self.assertNotIn(origine, boite.annulees_resolues)
+                self.assertEqual(len(boite.en_attente_par_origine[origine]), 1)
+                self.assertEqual(
+                    [(e["version"], e["event_type"]) for e in boite.evenements_observes],
+                    [(v, t) for v, t, _, _ in parcours[:version]],
+                )
+        if not v4_en_avance:
+            self.assertEqual(boite.recevoir(annulation, h_annulation), "ANNULEE_ET_ORIGINE_RESOLUE")
+
+        self.assertEqual(boite.derniere_version[origine], 4)
+        self.assertIn(origine, boite.annulees_resolues)
+        self.assertEqual(boite.en_attente_par_version[origine], {})
+        self.assertNotIn(origine, boite.en_attente_par_origine)
+        self.assertEqual(
+            boite.historique_par_uuid[origine],
+            ["SEANCE_PUBLIEE", "SEANCE_DEPUBLIEE", "SEANCE_PUBLIEE", "SEANCE_ANNULEE"],
+        )
+        self.assertEqual(
+            [(e["seance_uuid"], e["version"], e["event_type"]) for e in boite.evenements_observes],
+            [
+                (origine, 1, "SEANCE_PUBLIEE"),
+                (origine, 2, "SEANCE_DEPUBLIEE"),
+                (origine, 3, "SEANCE_PUBLIEE"),
+                (origine, 4, "SEANCE_ANNULEE"),
+                (uuid_reprog, 1, "SEANCE_REPROGRAMMEE"),
+            ],
+        )
+
+    def test_parcours_complet_v1_a_v4_recu_dans_l_ordre(self):
+        for autorisee in (False, True):
+            with self.subTest(autorisation_directe=autorisee):
+                self._verifier_parcours_alternatif_complet(
+                    v4_en_avance=False, autoriser_directe=autorisee,
+                )
+
+    def test_parcours_complet_v4_avant_v1_applique_v1_a_v4_dans_l_ordre(self):
+        for autorisee in (False, True):
+            with self.subTest(autorisation_directe=autorisee):
+                self._verifier_parcours_alternatif_complet(
+                    v4_en_avance=True, autoriser_directe=autorisee,
+                )
