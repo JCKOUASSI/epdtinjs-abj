@@ -1,5 +1,7 @@
 # Revue statique du patch INJS de corrections
 
+> Cette revue porte sur la reconstitution `aa4b4376…`, pas sur le patch ultérieur `2676e48f…`. L'utilisateur rapporte que ce dernier corrige le helper et que **25 tests purs** ont réussi, mais le nouveau patch et ses tests n'ont pas été revus ni reproduits ici. Les constats de simulation ci-dessous décrivent donc l'ancien code.
+
 ## Provenance et contrôles
 
 L'utilisateur a transmis **dans la conversation** un diff présenté comme le contenu brut de `syget-offline-review-fixes.patch`, basé sur `93e439ecc1611bdd9a1351b992b5794ffc67bdd7`, avec un SHA-256 annoncé `aa4b4376ae9698aab9edfda7919679c823d9f44144806b0a6e4b4305bb92fecc`. Il n'y a pas de pièce jointe du fichier brut dans cet espace. Le collage comporte des divergences visibles : **ne pas le copier aveuglément comme patch exécutable**.
@@ -14,7 +16,7 @@ Cela confirme que **cette reconstitution** correspond au digest communiqué, pas
 - Huit antislashs devant des guillemets apparaissent dans les littéraux Python de quatre lignes de test. Leur retrait ne change pas les octets produits par ces littéraux Python, mais change le blob et le fichier de patch. La version sans ces antislashs correspond au préfixe de blob `28c5129` annoncé.
 - Dans la ligne collée de `cloture.json`, `contexte_academique.module.syget_id` vaut la chaîne `"810001"`, alors que la fixture locale et la reconstitution concordante portent le nombre `900001`. Une variante locale ne changeant **que ce champ** produit le blob `9b06312…`, le SHA-256 `970ede69b44169d7a048a09feba8fc699d581020b05a6564adf0fbf75e2149ec` et le HMAC fictif `sha256=ee9b8005a2382d1aa527874b27c347da788f11f298ee80cdf493848416c0f880`. Ils ne correspondent ni au blob `05061a0` affiché ni au SHA `a7654eef…` et au HMAC `f152b6a5…` du manifeste. La reconstitution utilise la fixture précédente `900001`, dont blob, SHA et HMAC correspondent.
 
-Ces points sont des différences de transcription observées, pas la preuve que les fichiers de l'autre espace ont été modifiés. La reconstitution utilise l'ancien contenu validé, ce n'est pas une capture octet pour octet du message.
+Ces points sont des différences de transcription observées, pas la preuve que les fichiers de l'autre espace ont été modifiés. L'utilisateur confirme depuis que le `810001` venait du collage : selon sa vérification des fichiers bruts, les trois anciens patchs contiennent `900001` et le SHA de `cloture.json` concorde avec le manifeste. Ici, seule la fixture reconstituée a été vérifiée directement. La reconstitution utilise l'ancien contenu validé, ce n'est pas une capture octet pour octet du message.
 
 ### Vérifications effectuées sans exécution INJS
 
@@ -52,4 +54,4 @@ Si un futur destinataire refuse une charge trop grande, il faudra décider du st
 
 ## Suite
 
-Conserver les anciennes copies et la reconstitution séparées ; convenir des limites et corriger les simulations uniquement dans un environnement INJS isolé avec des données fictives. Aucune connexion, suppression de garde QR, exécution en production ou validation E2E n'est autorisée ou démontrée par ce diff.
+Conserver les anciennes copies et la reconstitution séparées. Obtenir le nouveau patch `syget-offline-review-helper.patch` pour revue et confirmation de son périmètre ; sa correction du helper et ses 25 tests restent rapportés. Convenir des limites et garder tout essai sur données fictives dans un environnement INJS isolé. Aucune connexion, suppression de garde QR, exécution en production ou validation E2E n'est autorisée ou démontrée par ces diffs.
