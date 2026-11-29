@@ -268,6 +268,25 @@ def test_id_externe_zero_est_conserve(connector):
     assert ExternalEntityMapping.objects.get(entity_type="AUDITEUR").external_id == "0"
 
 
+def test_alias_externes_concordants_acceptes_apres_normalisation(connector):
+    connector.reconcilier_etudiants([{"matricule": "DEUX-ALIAS", "id": 42, "participant_id": " 42 "}])
+    auditeur = Auditeur.objects.get(matricule="DEUX-ALIAS")
+    assert auditeur.profil_lmd.injs_participant_id == "42"
+    assert ExternalEntityMapping.objects.get(syget_id=auditeur.pk).external_id == "42"
+
+
+@pytest.mark.parametrize("autre", ["43", True, [42]])
+def test_alias_externes_contradictoires_ou_invalides_annulent_tout_le_lot(connector, autre):
+    with pytest.raises(ReconciliationINJSError) as erreur:
+        connector.reconcilier_etudiants(
+            [{"matricule": "PREMIER", "id": 1}, {"matricule": "SECOND", "id": 42, "participant_id": autre}]
+        )
+    assert "n° 2" in str(erreur.value)
+    assert not Auditeur.objects.filter(matricule__in=["PREMIER", "SECOND"]).exists()
+    assert not ExternalEntityMapping.objects.filter(entity_type="AUDITEUR").exists()
+    assert not AuditeurProfilLMD.objects.filter(auditeur__matricule__in=["PREMIER", "SECOND"]).exists()
+
+
 def test_dossier_uuid_invalide_modifie_ou_deja_attribue_est_refuse(connector):
     dossier = uuid.uuid4()
     connector.reconcilier_etudiants([{"matricule": "A", "id": "1", "dossier_uuid": str(dossier)}])

@@ -33,6 +33,7 @@ import json
 import urllib.error
 import urllib.request
 from collections import defaultdict
+from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
 
@@ -40,6 +41,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import URLValidator
 from django.db import transaction
+from django.db.models import Case, F, IntegerField, When
 from django.utils import timezone
 
 from apps.formations.models import FormationModule
@@ -83,12 +85,16 @@ def _empreinte_metier_seance(seance: Seance, registre: SeancePublicationRegistry
         "date": seance.date.isoformat() if seance.date else "",
         "heure_debut": seance.heure_debut.strftime("%H:%M") if seance.heure_debut else "",
         "heure_fin": seance.heure_fin.strftime("%H:%M") if seance.heure_fin else "",
+        "duree_minutes": seance.duree_minutes,
+        "site_nom": seance.site_nom or "",
+        "batiment_nom": seance.batiment_nom or "",
         "salle_id": seance.salle_id,
-        "salle_nom": (seance.salle_nom or "").strip(),
+        "salle_nom": seance.salle_nom or "",
         "formateur_referentiel_id": seance.formateur_referentiel_id,
-        "formateur_numero": (seance.formateur_numero or "").strip(),
-        "formateur_nom": (seance.formateur_nom or "").strip(),
-        "formateur_prenom": (seance.formateur_prenom or "").strip(),
+        "formateur_numero": seance.formateur_numero or "",
+        "formateur_nom": seance.formateur_nom or "",
+        "formateur_prenom": seance.formateur_prenom or "",
+        "formateur_email": seance.formateur_email or "",
     }
 
 
@@ -162,6 +168,32 @@ def verifier_seance_modifiable(
                 )
 
 
+def _identifiants_partages_entre_auditeurs(valeurs, *, champ_profil: str, champ_mapping: str) -> set:
+    """Repérer les valeurs exactes liées à plusieurs auditeurs, y compris hors groupe.
+
+    Les lectures ne verrouillent pas les profils : cette détection ne remplace
+    pas des contraintes d'unicité ni une réconciliation sérialisée. Les lots
+    bornent le nombre de paramètres envoyés à la base.
+    """
+    proprietaires = defaultdict(set)
+    valeurs = list(valeurs)
+    mappings_injs = ExternalEntityMapping.objects.filter(
+        entity_type=ExternalEntityMapping.EntityType.AUDITEUR,
+        source_system=ExternalEntityMapping.SourceSystem.INJS_LMD,
+    )
+    for debut in range(0, len(valeurs), 500):
+        lot = valeurs[debut : debut + 500]
+        profils = AuditeurProfilLMD.objects.filter(**{f"{champ_profil}__in": lot}).values_list(
+            "auditeur_id", champ_profil
+        )
+        mappings = mappings_injs.filter(**{f"{champ_mapping}__in": lot}).values_list("syget_id", champ_mapping)
+        for proprietaire, valeur in profils:
+            proprietaires[valeur].add(proprietaire)
+        for proprietaire, valeur in mappings:
+            proprietaires[valeur].add(proprietaire)
+    return {valeur for valeur, personnes in proprietaires.items() if len(personnes) > 1}
+
+
 def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dict[str, Any]]:
     """
     Résout de manière exacte et dédoublonnée la liste des auditeurs attendus d'une séance (S14, S15, S16).
@@ -171,6 +203,10 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
     - Sinon, calcule l'union dédoublonnée des lignes `GroupeAuditeur` du `groupe_principal`
       et des `groupes_mutualises` (pas toute la formation si seul un sous-groupe est ciblé).
       Ces lignes n'ont ni statut actif ni dates : les inscriptions ne sont pas filtrées ici.
+    - Le repli ne consulte que la source INJS_LMD. Une contradiction profil/mapping
+      ou une valeur exacte partagée par plusieurs auditeurs masque les deux identifiants,
+      sans modifier les données historiques. Cette lecture ne garantit pas l'unicité
+      sous concurrence ; une valeur présente ne constitue pas une attestation QR.
     """
     if (
         registre.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
@@ -208,9 +244,23 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
         m.syget_id: m
         for m in ExternalEntityMapping.objects.filter(
             entity_type=ExternalEntityMapping.EntityType.AUDITEUR,
+            source_system=ExternalEntityMapping.SourceSystem.INJS_LMD,
             syget_id__in=auditeur_ids,
         )
     }
+    # Les collisions peuvent concerner des personnes absentes de ce groupe.
+    # Les deux sources sont comparées entre elles, sans prendre les mappings
+    # d'autres systèmes ni révéler les identifiants dans les diagnostics.
+    ids_candidats = {p.injs_participant_id for p in profils_map.values() if p.injs_participant_id}
+    ids_candidats.update(m.external_id for m in ext_map.values() if m.external_id)
+    uuids_candidats = {p.dossier_etudiant_uuid for p in profils_map.values() if p.dossier_etudiant_uuid}
+    uuids_candidats.update(m.external_uuid for m in ext_map.values() if m.external_uuid)
+    ids_partages = _identifiants_partages_entre_auditeurs(
+        ids_candidats, champ_profil="injs_participant_id", champ_mapping="external_id"
+    )
+    uuids_partages = _identifiants_partages_entre_auditeurs(
+        uuids_candidats, champ_profil="dossier_etudiant_uuid", champ_mapping="external_uuid"
+    )
 
     seen: set[int] = set()
     attendus: list[dict[str, Any]] = []
@@ -221,6 +271,22 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
         seen.add(aud.pk)
         prof = profils_map.get(aud.pk)
         ext = ext_map.get(aud.pk)
+        id_profil = prof.injs_participant_id if prof else ""
+        id_mapping = ext.external_id if ext else ""
+        uuid_profil = prof.dossier_etudiant_uuid if prof else None
+        uuid_mapping = ext.external_uuid if ext else None
+        contradiction = (
+            (id_profil and id_mapping and id_profil != id_mapping)
+            or (uuid_profil and uuid_mapping and uuid_profil != uuid_mapping)
+            or id_profil in ids_partages
+            or id_mapping in ids_partages
+            or uuid_profil in uuids_partages
+            or uuid_mapping in uuids_partages
+        )
+        # Ne pas composer ou attribuer une identité à partir d'enregistrements
+        # contradictoires ou partagés. L'arbitrage et l'historique restent intacts.
+        participant_id = "" if contradiction else (id_profil or id_mapping)
+        dossier_uuid = None if contradiction else (uuid_profil or uuid_mapping)
         attendus.append(
             {
                 "syget_auditeur_id": aud.pk,
@@ -233,16 +299,8 @@ def resoudre_auditeurs_attendus(registre: SeancePublicationRegistry) -> list[dic
                 "niveau_lmd": prof.niveau.code if (prof and prof.niveau_id) else "",
                 "filiere_code": prof.filiere.code if (prof and prof.filiere_id) else "",
                 "statut_etudiant": prof.statut_etudiant if prof else "INSCRIT",
-                "injs_participant_id": (
-                    prof.injs_participant_id
-                    if (prof and prof.injs_participant_id)
-                    else (ext.external_id if ext else "")
-                ),
-                "dossier_etudiant_uuid": (
-                    str(prof.dossier_etudiant_uuid)
-                    if (prof and prof.dossier_etudiant_uuid)
-                    else (str(ext.external_uuid) if (ext and ext.external_uuid) else None)
-                ),
+                "injs_participant_id": participant_id,
+                "dossier_etudiant_uuid": str(dossier_uuid) if dossier_uuid else None,
             }
         )
     return attendus
@@ -292,29 +350,75 @@ def _enrichir_qualification_lmd_registre(registre: SeancePublicationRegistry, se
             registre.ue = ecue_auto.ue
 
 
+def _cle_logique_disponible(seance: Seance, rang: int) -> str:
+    """Éviter une collision visible avec les registres rattachés au groupe.
+
+    L'appelant verrouille le groupe pour sérialiser les choix par ce service sur
+    PostgreSQL. Cela ne remplace pas une contrainte face aux écritures directes.
+    """
+    cles_existantes = set(
+        SeancePublicationRegistry.objects.filter(seance__groupe_id=seance.groupe_id).values_list(
+            "cle_logique", flat=True
+        )
+    )
+    cle = _construire_cle_logique(seance.groupe.formation_id, seance.groupe_id, seance.module_id, rang)
+    if cle in cles_existantes:
+        rang = 1
+        while cle in cles_existantes:
+            cle = _construire_cle_logique(seance.groupe.formation_id, seance.groupe_id, seance.module_id, rang)
+            rang += 1
+    return cle
+
+
+@transaction.atomic
 def synchroniser_snapshot_registre(
     seance: Seance,
     *,
     rang: int = 1,
     registre_existant: SeancePublicationRegistry | None = None,
 ) -> SeancePublicationRegistry:
-    """Crée ou met à jour le `SeancePublicationRegistry` associé à une `Seance` SYGET."""
+    """Crée ou met à jour le registre, en relisant les lignes existantes sous verrou.
+
+    Le verrou est conservé jusqu'à la fin de la transaction de l'appelant. Si
+    aucun registre n'existe, verrouille la séance puis cherche à nouveau : cela
+    sérialise les créations qui utilisent ce même chemin sur PostgreSQL.
+    """
+    registres = SeancePublicationRegistry.objects.select_for_update()
+    if registre_existant is not None:
+        reg = registres.filter(pk=registre_existant.pk).first()
+        if reg is None or reg.seance_id not in (None, seance.pk):
+            raise ValidationError("Le registre de la séance a changé ; recommencez l'opération.")
+    else:
+        reg = registres.filter(seance_id=seance.pk).first()
+        if reg is None:
+            # Il n'y a pas de ligne de registre à verrouiller. La ligne parent
+            # existe déjà ; la relecture après son verrou évite deux créations
+            # simultanées pour la même séance par ce service.
+            if not Seance.objects.select_for_update().filter(pk=seance.pk).exists():
+                raise ValidationError("La séance n'existe plus ; recommencez l'opération.")
+            reg = registres.filter(seance_id=seance.pk).first()
+    if reg and (
+        reg.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
+        or reg.etat_pointage == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
+    ):
+        raise SeanceVerrouilleeError("Séance déjà clôturée : mise à jour du registre interdite.")
+    # Relire après l'éventuelle attente du verrou, et non depuis l'instance
+    # passée par l'appelant qui peut être périmée.
     seance_full = Seance.objects.select_related("groupe__formation", "module", "salle", "formateur_referentiel").get(
         pk=seance.pk
     )
-    reg = registre_existant or SeancePublicationRegistry.objects.filter(seance_id=seance_full.pk).first()
+    if reg is None or not reg.cle_logique:
+        # Sérialiser l'attribution des clés pour les séances distinctes du même
+        # groupe qui utilisent ce service. Aucune contrainte ne protège les
+        # écritures directes ou les données historiques contradictoires.
+        Groupe.objects.select_for_update().get(pk=seance_full.groupe_id)
     if reg is None:
         reg = SeancePublicationRegistry(
             seance=seance_full,
             formation=seance_full.groupe.formation,
             groupe_principal=seance_full.groupe,
             module=seance_full.module,
-            cle_logique=_construire_cle_logique(
-                seance_full.groupe.formation_id,
-                seance_full.groupe_id,
-                seance_full.module_id,
-                rang,
-            ),
+            cle_logique=_cle_logique_disponible(seance_full, rang),
             statut=SeancePublicationRegistry.StatutPublication.BROUILLON,
             version=1,
         )
@@ -324,12 +428,7 @@ def synchroniser_snapshot_registre(
         reg.groupe_principal = seance_full.groupe
         reg.module = seance_full.module
         if not reg.cle_logique:
-            reg.cle_logique = _construire_cle_logique(
-                seance_full.groupe.formation_id,
-                seance_full.groupe_id,
-                seance_full.module_id,
-                rang,
-            )
+            reg.cle_logique = _cle_logique_disponible(seance_full, rang)
 
     _enrichir_qualification_lmd_registre(reg, seance_full)
     reg.snapshot_date = seance_full.date
@@ -580,6 +679,7 @@ def publier_seance(
     seance: Seance,
     *,
     actor=None,
+    rang: int = 1,
 ) -> tuple[SeancePublicationRegistry, SyncOutboxEvent]:
     """
     Publie une séance SYGET vers Présences QR (S01, S02, S09).
@@ -587,9 +687,15 @@ def publier_seance(
     - Si republiée après dépublication (`DEPUBLIEE`) -> incrémente `version` et émet `SEANCE_PUBLIEE` (S09).
     - Si liée à une `seance_origine` annulée -> émet `SEANCE_REPROGRAMMEE` (S09).
     """
-    reg = synchroniser_snapshot_registre(seance)
-    if reg.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE:
+    # Le callback et la publication doivent lire le même état sous le même
+    # verrou avant de modifier le snapshot ou de décider d'une republication.
+    existant = SeancePublicationRegistry.objects.select_for_update().filter(seance_id=seance.pk).first()
+    if existant and (
+        existant.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
+        or existant.etat_pointage == SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
+    ):
         raise SeanceVerrouilleeError("Séance déjà clôturée : republication interdite.")
+    reg = synchroniser_snapshot_registre(seance, rang=rang, registre_existant=existant)
 
     now = timezone.now()
     if reg.statut in {
@@ -635,11 +741,28 @@ def publier_planning_groupe(groupe: Groupe, *, actor=None) -> list[SyncOutboxEve
     """Publie l'ensemble des séances actives d'un groupe vers Présences QR."""
     events: list[SyncOutboxEvent] = []
     seances = list(Seance.objects.filter(groupe=groupe).order_by("date", "heure_debut", "pk"))
+    # Même ordre de verrouillage que la préparation de régénération pour les
+    # registres déjà existants ; cela ne verrouille pas les lignes absentes.
+    list(
+        SeancePublicationRegistry.objects.select_for_update()
+        .filter(seance_id__in=[s.pk for s in seances])
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    # Une première publication individuelle verrouille la séance avant le
+    # groupe. Prendre toutes les séances du lot dans un ordre stable avant de
+    # verrouiller ce groupe évite un cycle entre deux séances du même lot.
+    # Cela ne verrouille pas les nouvelles séances créées après la sélection.
+    list(
+        Seance.objects.select_for_update()
+        .filter(pk__in=[s.pk for s in seances])
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
     par_module_rang: dict[int | None, int] = defaultdict(int)
     for s in seances:
         par_module_rang[s.module_id] += 1
-        synchroniser_snapshot_registre(s, rang=par_module_rang[s.module_id])
-        _, evt = publier_seance(s, actor=actor)
+        _, evt = publier_seance(s, actor=actor, rang=par_module_rang[s.module_id])
         events.append(evt)
     return events
 
@@ -658,12 +781,15 @@ def enregistrer_modification_seance(
     - Si la séance est `PUBLIEE` ou `MODIFIEE` et qu'un champ significatif a changé :
       conserve le même `seance_uuid`, incrémente `version` et émet `SEANCE_MODIFIEE`.
     """
+    # Les appelants qui modifient aussi Seance doivent englober sa sauvegarde
+    # dans la même transaction et prendre ce verrou avant cette sauvegarde.
+    registre_verrouille = SeancePublicationRegistry.objects.select_for_update().filter(seance_id=seance.pk).first()
     verifier_seance_modifiable(
-        seance,
+        registre_verrouille or seance,
         confirmer_seance_proche=confirmer_seance_proche,
         maintenant=maintenant,
     )
-    reg = synchroniser_snapshot_registre(seance)
+    reg = synchroniser_snapshot_registre(seance, registre_existant=registre_verrouille)
     if reg.statut not in {
         SeancePublicationRegistry.StatutPublication.PUBLIEE,
         SeancePublicationRegistry.StatutPublication.MODIFIEE,
@@ -687,17 +813,24 @@ def depublier_seance(
     confirmer_seance_proche: bool = False,
     maintenant: datetime.datetime | None = None,
 ) -> SyncOutboxEvent:
-    """Dépublie proprement une séance publiée n'ayant reçu aucun pointage (S08)."""
+    """Dépublie une séance publiée non pointée, sous le verrou du registre (S08)."""
+    # Verrouiller AVANT de lire les garde-fous et utiliser la ligne fraîchement
+    # lue : le callback de clôture prend ce même verrou sur PostgreSQL. Un objet
+    # fourni par l'appelant peut être périmé même sans concurrence immédiate.
+    registres = SeancePublicationRegistry.objects.select_for_update()
+    if isinstance(seance_or_registre, SeancePublicationRegistry):
+        reg = registres.filter(pk=seance_or_registre.pk).first()
+    else:
+        reg = registres.filter(seance_id=seance_or_registre.pk).first()
+    if reg is None:
+        raise ValidationError("Seule une séance actuellement publiée peut être dépubliée.")
     verifier_seance_modifiable(
-        seance_or_registre,
+        reg,
         confirmer_seance_proche=confirmer_seance_proche,
         maintenant=maintenant,
     )
-    reg = (
-        seance_or_registre
-        if isinstance(seance_or_registre, SeancePublicationRegistry)
-        else synchroniser_snapshot_registre(seance_or_registre)
-    )
+    if not isinstance(seance_or_registre, SeancePublicationRegistry):
+        reg = synchroniser_snapshot_registre(seance_or_registre, registre_existant=reg)
     if reg.statut not in {
         SeancePublicationRegistry.StatutPublication.PUBLIEE,
         SeancePublicationRegistry.StatutPublication.MODIFIEE,
@@ -725,19 +858,19 @@ def annuler_ou_supprimer_seance(
       émission de `SEANCE_ANNULEE` vers Présences QR, puis retrait du créneau actif dans `Seance`
       tout en conservant le `SeancePublicationRegistry` (`SET_NULL`) et son historique complet !
     """
+    reg = SeancePublicationRegistry.objects.select_for_update().filter(seance_id=seance.pk).first()
     verifier_seance_modifiable(
-        seance,
+        reg or seance,
         confirmer_seance_proche=confirmer_seance_proche,
         maintenant=maintenant,
     )
-    reg = SeancePublicationRegistry.objects.filter(seance_id=seance.pk).first()
     if reg is None or not reg.est_publiee_au_moins_une_fois:
         if reg is not None:
             reg.delete()
         seance.delete()
         return "SUPPRIMEE_BROUILLON", None
 
-    synchroniser_snapshot_registre(seance, registre_existant=reg)
+    reg = synchroniser_snapshot_registre(seance, registre_existant=reg)
     reg.version += 1
     reg.statut = SeancePublicationRegistry.StatutPublication.ANNULEE
     reg.motif_annulation = (motif or "Annulation administrative SYGET").strip()[:255]
@@ -755,11 +888,41 @@ def reprogrammer_seance_annulee(
     *,
     actor=None,
 ) -> tuple[SeancePublicationRegistry, SyncOutboxEvent]:
-    """Crée et publie une nouvelle séance chaînée à une séance annulée via `seance_origine` (S09)."""
-    if registre_annule.statut != SeancePublicationRegistry.StatutPublication.ANNULEE:
-        raise ValidationError("La reprogrammation chaînée requiert une séance d'origine au statut ANNULEE.")
-    nouveau_reg = synchroniser_snapshot_registre(nouvelle_seance)
-    nouveau_reg.seance_origine = registre_annule
+    """Publie une nouvelle séance, sans réattribuer une identité déjà utilisée (S09)."""
+    cible_id = (
+        SeancePublicationRegistry.objects.filter(seance_id=nouvelle_seance.pk).values_list("pk", flat=True).first()
+    )
+    ids = {identifiant for identifiant in (registre_annule.pk, cible_id) if identifiant is not None}
+    registres = {
+        reg.pk: reg for reg in SeancePublicationRegistry.objects.select_for_update().filter(pk__in=ids).order_by("pk")
+    }
+    origine = registres.get(registre_annule.pk)
+    cible = registres.get(cible_id)
+    if (
+        origine is None
+        or origine.statut != SeancePublicationRegistry.StatutPublication.ANNULEE
+        or origine.est_verrouillee_par_pointage
+    ):
+        raise ValidationError("La reprogrammation requiert une origine annulée et sans pointage protégé.")
+    if cible_id is not None and (cible is None or cible.seance_id != nouvelle_seance.pk):
+        raise ValidationError("Le registre de la nouvelle séance a changé ; recommencez l'opération.")
+
+    def verifier_nouvelle_cible(reg: SeancePublicationRegistry | None) -> None:
+        if reg and (
+            reg.pk == origine.pk
+            or reg.statut != SeancePublicationRegistry.StatutPublication.BROUILLON
+            or reg.est_publiee_au_moins_une_fois
+            or reg.est_verrouillee_par_pointage
+            or reg.seance_origine_id not in (None, origine.pk)
+        ):
+            raise ValidationError("La séance de reprogrammation doit être un brouillon non utilisé.")
+
+    verifier_nouvelle_cible(cible)
+    nouveau_reg = synchroniser_snapshot_registre(nouvelle_seance, registre_existant=cible)
+    # Si une cible est apparue depuis la première lecture, vérifier aussi l'état
+    # que le synchroniseur vient de relire sous verrou avant d'écrire l'origine.
+    verifier_nouvelle_cible(nouveau_reg)
+    nouveau_reg.seance_origine = origine
     nouveau_reg.save(update_fields=["seance_origine", "updated_at"])
     return publier_seance(nouvelle_seance, actor=actor)
 
@@ -844,134 +1007,138 @@ def notifier_etat_pointage_depuis_presences_qr(
 # =============================================================================
 
 
-def preparer_regeneration_groupe(groupe_id: int) -> tuple[list[Seance], dict[str, SeancePublicationRegistry]]:
+@dataclass(frozen=True)
+class _RegistreAReattacher:
+    registre: SeancePublicationRegistry
+    empreinte_avant: dict[str, Any]
+
+
+@dataclass
+class _RegistresRegeneration:
+    a_reattacher: dict[str, _RegistreAReattacher] = field(default_factory=dict)
+    cles_reservees: set[str] = field(default_factory=set)
+
+
+def _exiger_transaction_regeneration() -> None:
+    if not transaction.get_connection().in_atomic_block:
+        raise transaction.TransactionManagementError(
+            "La préparation et la réconciliation doivent partager une transaction de régénération."
+        )
+
+
+def preparer_regeneration_groupe(groupe_id: int) -> tuple[list[Seance], _RegistresRegeneration]:
+    """Prépare la régénération sans détacher les séances protégées.
+
+    L'appelant doit conserver la *même* transaction jusqu'après la réconciliation.
+    Sur PostgreSQL, les registres existants sont verrouillés par ordre de PK,
+    puis les séances sont relues : une clôture ou modification ayant obtenu le
+    verrou en premier est ainsi visible. Les lignes absentes ne sont pas verrouillées.
+    Des clés logiques dupliquées sont refusées plutôt qu'arbitrées arbitrairement.
     """
-    Appelée par l'orchestrateur SYGET juste avant la régénération d'un groupe :
-    1. Conserve intactes en base toutes les séances **verrouillées par Présences QR**
-       (`OUVERTE_EN_COURS`, `DEJA_POINTEE`, `CLOTUREE`) afin qu'elles ne soient jamais écrasées (S13, S18, S19).
-    2. Détache proprement (`seance=None`) les registres des séances non pointées qui vont être
-       recalculées, et retourne leur table `{cle_logique: registre}` pour réattacher le même `seance_uuid` !
-    """
+    _exiger_transaction_regeneration()
+    ids_initiaux = list(Seance.objects.filter(groupe_id=groupe_id).values_list("pk", flat=True))
+    registres_par_seance = {
+        r.seance_id: r
+        for r in SeancePublicationRegistry.objects.select_for_update().filter(seance_id__in=ids_initiaux).order_by("pk")
+    }
+    # La première lecture des IDs a pu précéder l'attente d'un verrou. Ne pas
+    # calculer l'empreinte ou supprimer une séance depuis cet ancien état.
     seances_existantes = list(
-        Seance.objects.filter(groupe_id=groupe_id)
+        Seance.objects.filter(groupe_id=groupe_id, pk__in=ids_initiaux)
         .select_related("groupe__formation", "module")
         .order_by("date", "heure_debut", "pk")
     )
-    registres_par_seance = {
-        r.seance_id: r
-        for r in SeancePublicationRegistry.objects.filter(seance_id__in=[s.pk for s in seances_existantes])
-    }
-
-    seances_sanctuarisees: list[Seance] = []
-    registres_reconciliables: dict[str, SeancePublicationRegistry] = {}
-    ids_a_supprimer: list[int] = []
     compteur_rang: dict[int | None, int] = defaultdict(int)
-
-    for s in seances_existantes:
-        compteur_rang[s.module_id] += 1
-        rang = compteur_rang[s.module_id]
-        reg = registres_par_seance.get(s.pk)
-        if reg and reg.est_verrouillee_par_pointage:
-            seances_sanctuarisees.append(s)
-            continue
-
+    cles_vues: set[str] = set()
+    lignes = []
+    for seance in seances_existantes:
+        compteur_rang[seance.module_id] += 1
+        reg = registres_par_seance.get(seance.pk)
+        cle = ""
         if reg is not None:
-            cle = reg.cle_logique or _construire_cle_logique(s.groupe.formation_id, groupe_id, s.module_id, rang)
+            cle = reg.cle_logique or _construire_cle_logique(
+                seance.groupe.formation_id, groupe_id, seance.module_id, compteur_rang[seance.module_id]
+            )
+            if cle in cles_vues:
+                raise ValidationError(
+                    "Régénération refusée : des clés logiques de séances sont dupliquées ; "
+                    "un arbitrage administratif est nécessaire."
+                )
+            cles_vues.add(cle)
+        lignes.append((seance, reg, cle))
+
+    sanctuarisees: list[Seance] = []
+    preparation = _RegistresRegeneration()
+    ids_a_supprimer: list[int] = []
+    for seance, reg, cle in lignes:
+        if reg and reg.est_verrouillee_par_pointage:
+            sanctuarisees.append(seance)
+            preparation.cles_reservees.add(cle)
+            continue
+        if reg is not None:
+            empreinte = _empreinte_metier_seance(seance, reg)
             reg.cle_logique = cle
             reg.seance = None
             reg.save(update_fields=["cle_logique", "seance", "updated_at"])
-            registres_reconciliables[cle] = reg
-        ids_a_supprimer.append(s.pk)
+            preparation.a_reattacher[cle] = _RegistreAReattacher(reg, empreinte)
+        ids_a_supprimer.append(seance.pk)
 
     if ids_a_supprimer:
         Seance.objects.filter(pk__in=ids_a_supprimer).delete()
-
-    return seances_sanctuarisees, registres_reconciliables
+    return sanctuarisees, preparation
 
 
 def reconcilier_registres_apres_regeneration(
     groupe_id: int,
     nouvelles_seances: Iterable[Seance],
-    registres_reconciliables: dict[str, SeancePublicationRegistry],
+    registres_reconciliables: _RegistresRegeneration,
 ) -> None:
+    """Réattache les registres et émet les changements ou annulations nécessaires.
+
+    Doit être appelé dans la transaction qui a préparé la régénération. Les
+    identités sont associées par clé de rang : c'est une heuristique, pas une
+    preuve que deux séances correspondent fonctionnellement.
     """
-    Réattache les `seance_uuid` existants aux nouvelles séances générées selon leur `cle_logique` :
-    - Si une séance publiée a changé d'horaire/salle/formateur lors de la régénération -> émet `SEANCE_MODIFIEE` (v+1).
-    - Si un ancien registre publié n'a plus de séance correspondante -> passe en `ANNULEE` et émet `SEANCE_ANNULEE`.
-    """
+    _exiger_transaction_regeneration()
     seances_triees = sorted(
         list(nouvelles_seances),
         key=lambda x: (x.date, x.heure_debut, x.pk or 0),
     )
-    # Prendre aussi en compte le rang déjà occupé par d'éventuelles séances sanctuarisées
-    seances_sanctuarisees_ids = set(
-        SeancePublicationRegistry.objects.filter(
-            groupe_principal_id=groupe_id,
-            seance__isnull=False,
-        )
-        .exclude(seance_id__in=[s.pk for s in seances_triees if s.pk])
-        .values_list("seance_id", flat=True)
-    )
-    sanct_par_module: dict[int | None, int] = defaultdict(int)
-    if seances_sanctuarisees_ids:
-        for mid in Seance.objects.filter(pk__in=seances_sanctuarisees_ids).values_list("module_id", flat=True):
-            sanct_par_module[mid] += 1
-
-    compteur_rang: dict[int | None, int] = defaultdict(int, sanct_par_module)
+    compteur_rang: dict[int | None, int] = defaultdict(int)
     cles_utilisees: set[str] = set()
 
-    for s in seances_triees:
-        if not s.pk:
+    for seance in seances_triees:
+        if not seance.pk:
             continue
-        formation_id = s.groupe.formation_id
-        compteur_rang[s.module_id] += 1
-        cle = _construire_cle_logique(formation_id, groupe_id, s.module_id, compteur_rang[s.module_id])
-        ancien_reg = registres_reconciliables.get(cle)
-        if ancien_reg is not None:
-            cles_utilisees.add(cle)
-            avant = {
-                "groupe_id": ancien_reg.groupe_principal_id,
-                "groupes_mutualises_ids": sorted(ancien_reg.groupes_mutualises.values_list("pk", flat=True)),
-                "module_id": ancien_reg.module_id,
-                "date": ancien_reg.snapshot_date.isoformat() if ancien_reg.snapshot_date else "",
-                "heure_debut": (
-                    ancien_reg.snapshot_heure_debut.strftime("%H:%M") if ancien_reg.snapshot_heure_debut else ""
-                ),
-                "heure_fin": ancien_reg.snapshot_heure_fin.strftime("%H:%M") if ancien_reg.snapshot_heure_fin else "",
-                "salle_id": ancien_reg.snapshot_salle_id,
-                "salle_nom": (ancien_reg.snapshot_salle_nom or "").strip(),
-                "formateur_referentiel_id": ancien_reg.snapshot_formateur_id,
-                "formateur_numero": (ancien_reg.snapshot_formateur_numero or "").strip(),
-                "formateur_nom": (s.formateur_nom or "").strip(),
-                "formateur_prenom": (s.formateur_prenom or "").strip(),
-            }
-            reg = synchroniser_snapshot_registre(s, rang=compteur_rang[s.module_id], registre_existant=ancien_reg)
-            apres = _empreinte_metier_seance(s, reg)
-            # Comparer aussi le nom complet snapshot
-            nom_complet_apres = f"{s.formateur_nom} {s.formateur_prenom}".strip()
-            a_change = (
-                avant["date"] != apres["date"]
-                or avant["heure_debut"] != apres["heure_debut"]
-                or avant["heure_fin"] != apres["heure_fin"]
-                or avant["salle_nom"] != apres["salle_nom"]
-                or avant["formateur_numero"] != apres["formateur_numero"]
+        while True:
+            compteur_rang[seance.module_id] += 1
+            cle = _construire_cle_logique(
+                seance.groupe.formation_id, groupe_id, seance.module_id, compteur_rang[seance.module_id]
             )
-            if a_change and reg.statut in {
-                SeancePublicationRegistry.StatutPublication.PUBLIEE,
-                SeancePublicationRegistry.StatutPublication.MODIFIEE,
-            }:
-                reg.version += 1
-                reg.statut = SeancePublicationRegistry.StatutPublication.MODIFIEE
-                reg.snapshot_formateur_nom = nom_complet_apres
-                reg.save(update_fields=["version", "statut", "snapshot_formateur_nom", "updated_at"])
-                _emettre_evenement_outbox(reg, SyncOutboxEvent.EventType.SEANCE_MODIFIEE)
-        else:
-            synchroniser_snapshot_registre(s, rang=compteur_rang[s.module_id])
+            if cle not in registres_reconciliables.cles_reservees:
+                break
+        ancien = registres_reconciliables.a_reattacher.get(cle)
+        if ancien is None:
+            synchroniser_snapshot_registre(seance, rang=compteur_rang[seance.module_id])
+            continue
 
-    # Les registres publiés qui n'ont pas retrouvé de créneau deviennent ANNULEE (jamais orphelins silencieux)
-    for cle, reg_orphelin in registres_reconciliables.items():
+        cles_utilisees.add(cle)
+        reg = synchroniser_snapshot_registre(
+            seance, rang=compteur_rang[seance.module_id], registre_existant=ancien.registre
+        )
+        if ancien.empreinte_avant != _empreinte_metier_seance(seance, reg) and reg.statut in {
+            SeancePublicationRegistry.StatutPublication.PUBLIEE,
+            SeancePublicationRegistry.StatutPublication.MODIFIEE,
+        }:
+            reg.version += 1
+            reg.statut = SeancePublicationRegistry.StatutPublication.MODIFIEE
+            reg.save(update_fields=["version", "statut", "updated_at"])
+            _emettre_evenement_outbox(reg, SyncOutboxEvent.EventType.SEANCE_MODIFIEE)
+
+    for cle, ancien in registres_reconciliables.a_reattacher.items():
         if cle in cles_utilisees:
             continue
+        reg_orphelin = ancien.registre
         if reg_orphelin.est_publiee_au_moins_une_fois and reg_orphelin.statut in {
             SeancePublicationRegistry.StatutPublication.PUBLIEE,
             SeancePublicationRegistry.StatutPublication.MODIFIEE,
@@ -1070,7 +1237,9 @@ def livrer_evenements_outbox_vers_presences_qr(
 
     La sélection ne filtre pas next_retry_at et les traitements continuent après
     un échec ; aucun verrou de livraison n'est revendiqué. L'ordre effectif et la
-    déduplication distante ne sont donc pas garantis par cette fonction.
+    déduplication distante ne sont donc pas garantis par cette fonction. Chaque
+    tentative est comptée atomiquement et un échec tardif ne rétrograde pas un
+    statut DELIVERED déjà enregistré. Le compteur sature à 32767.
     Sans URL, le flux pull reste disponible et l'Outbox n'est pas modifiée. En push,
     chaque signature HMAC-SHA256 porte sur les octets UTF-8 envoyés tels quels.
     Un transport injecté doit accepter ces octets, et non un dictionnaire JSON.
@@ -1088,10 +1257,25 @@ def livrer_evenements_outbox_vers_presences_qr(
         stats["skipped_no_url"] = qs.count()
         return stats
 
-    now = timezone.now()
+    eligibles = [SyncOutboxEvent.DeliveryStatus.PENDING, SyncOutboxEvent.DeliveryStatus.FAILED]
     for evt in qs:
+        # Une affectation issue d'un objet périmé perdrait les incréments d'un
+        # autre livreur. Le compteur décrit les tentatives commencées, pas la
+        # réception distante ; une interruption après cet UPDATE reste possible.
+        modifie = SyncOutboxEvent.objects.filter(pk=evt.pk, statut_livraison__in=eligibles).update(
+            tentatives=Case(
+                When(tentatives__lt=32767, then=F("tentatives") + 1),
+                default=F("tentatives"),
+                output_field=IntegerField(),
+            )
+        )
+        if not modifie:
+            continue  # déjà acquitté ou supprimé depuis la sélection
+        try:
+            evt.refresh_from_db(fields=["tentatives"])
+        except SyncOutboxEvent.DoesNotExist:
+            continue
         stats["processed"] += 1
-        evt.tentatives += 1
         try:
             # Une seule sérialisation : le HMAC et le POST utilisent le même objet bytes.
             body = json.dumps(evt.payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -1103,30 +1287,37 @@ def livrer_evenements_outbox_vers_presences_qr(
                 "X-SYGET-Signature": f"sha256={signature}",
             }
             status_code, _ = sender(target_url, body, headers)
-            evt.code_http_dernier = status_code
-            if 200 <= status_code < 300:
-                evt.statut_livraison = SyncOutboxEvent.DeliveryStatus.DELIVERED
-                evt.derniere_erreur = ""
-                evt.delivered_at = now
-                evt.next_retry_at = None
-                evt.save()
-                stats["delivered"] += 1
-            else:
-                evt.statut_livraison = SyncOutboxEvent.DeliveryStatus.FAILED
-                evt.derniere_erreur = f"HTTP {status_code}"
-                evt.delivered_at = None
-                evt.next_retry_at = now + datetime.timedelta(minutes=min(60, 2 ** min(evt.tentatives, 5)))
-                evt.save()
-                stats["failed"] += 1
+            if type(status_code) is not int or not 100 <= status_code <= 599:
+                raise ValueError("Code HTTP invalide")
+            erreur = "" if 200 <= status_code < 300 else f"HTTP {status_code}"
         except Exception as exc:
-            evt.statut_livraison = SyncOutboxEvent.DeliveryStatus.FAILED
-            evt.code_http_dernier = None
+            status_code = None
             # Les exceptions peuvent contenir une URL, un secret ou un corps sensible.
             # Ne stocker que leur type, jamais leur texte brut.
-            evt.derniere_erreur = f"Erreur de préparation ou de transport ({type(exc).__name__})."
-            evt.delivered_at = None
-            evt.next_retry_at = now + datetime.timedelta(minutes=min(60, 2 ** min(evt.tentatives, 5)))
-            evt.save()
+            erreur = f"Erreur de préparation ou de transport ({type(exc).__name__})."
+
+        now = timezone.now()
+        if not erreur:
+            valeurs = {
+                "statut_livraison": SyncOutboxEvent.DeliveryStatus.DELIVERED,
+                "code_http_dernier": status_code,
+                "derniere_erreur": "",
+                "delivered_at": now,
+                "next_retry_at": None,
+            }
+            stats["delivered"] += 1
+        else:
+            valeurs = {
+                "statut_livraison": SyncOutboxEvent.DeliveryStatus.FAILED,
+                "code_http_dernier": status_code,
+                "derniere_erreur": erreur,
+                "delivered_at": None,
+                "next_retry_at": now + datetime.timedelta(minutes=min(60, 2 ** min(evt.tentatives, 5))),
+            }
             stats["failed"] += 1
+        # Une autre tentative ou un acquittement pull a pu aboutir pendant le
+        # transport. Ne pas rétrograder DELIVERED ni écraser les autres colonnes.
+        # Cela ne revendique pas la ligne et n'empêche PAS les doubles envois.
+        SyncOutboxEvent.objects.filter(pk=evt.pk, statut_livraison__in=eligibles).update(**valeurs)
 
     return stats

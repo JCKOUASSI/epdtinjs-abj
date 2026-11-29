@@ -1,5 +1,7 @@
 # Lanceur synthétique : dossier pour une revue séparée
 
+> **Avertissement postérieur : candidat historique non sûr pour les suites.** Une revue locale ultérieure a reproduit sur une variante V2 fictive l'acceptation d'un bilan fabriqué avant la construction de la suite ; l'absence du groupe initial ne prouve pas non plus l'absence de tous les descendants. Le fichier historique ci-dessous est conservé sans modification pour préserver ses empreintes, mais **ne doit pas être utilisé pour exécuter des suites**, même si son option existe. La V2 séparée reste bloquée et aucun avis indépendant n'a été obtenu. Un [nouvel oracle de réponses](../../scripts/oracle_externe_contrat_syget.py) ne lance aucun sujet et ne résout pas à lui seul l'isolation ou le nettoyage.
+
 ## Statut et périmètre
 
 Un **candidat de lanceur effectif**, limité aux deux copies synthétiques connues, est préparé pour examen. Il possède une branche de vérification sans import des tests et une branche capable de les exécuter **seulement après revue et autorisation humaine distinctes**. Le nom de cette option ne prouve pas que l'autorisation a été donnée. **Ne lancer aucune suite de projet à cette étape.** Le présent dossier n'est ni une approbation de sécurité indépendante ni une demande d'exécuter le candidat ou son vérificateur dans INJS.

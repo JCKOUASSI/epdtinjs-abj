@@ -335,11 +335,12 @@ def test_configuration_connector_et_valeurs_vides_explicites(settings):
 
 
 @pytest.mark.django_db
-def test_reponse_transport_invalide_compte_une_seule_tentative(evenement, settings):
+@pytest.mark.parametrize("code_invalide", ["pas-un-code", True, None, 99, 600, 65536])
+def test_reponse_transport_invalide_compte_une_seule_tentative(evenement, settings, code_invalide):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     stats = livrer_evenements_outbox_vers_presences_qr(
         webhook_url=URL_TEST,
-        transport=lambda url, body, headers: ("pas-un-code", ""),
+        transport=lambda url, body, headers: (code_invalide, ""),
     )
     evenement.refresh_from_db()
     assert stats["failed"] == 1

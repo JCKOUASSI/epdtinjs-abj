@@ -76,6 +76,7 @@ def _identifiant_metier(item: dict[str, Any], sources: tuple[str, ...], modele, 
 
 
 def _id_externe_fourni(item: dict[str, Any], sources: tuple[str, ...], rang: int) -> str:
+    valeurs = set()
     for source in sources:
         valeur = item.get(source)
         if valeur is None:
@@ -84,8 +85,10 @@ def _id_externe_fourni(item: dict[str, Any], sources: tuple[str, ...], rang: int
             _refuser_ligne(rang, f"l'identifiant externe {source} doit être du texte ou un entier.")
         valeur = str(valeur).strip()
         if valeur:
-            return valeur
-    return ""
+            valeurs.add(valeur)
+    if len(valeurs) > 1:
+        _refuser_ligne(rang, "les identifiants externes fournis sont contradictoires ; arbitrage requis.")
+    return valeurs.pop() if valeurs else ""
 
 
 def _trouver_personne(modele, champ: str, identifiant: str, rang: int):

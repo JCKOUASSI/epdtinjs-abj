@@ -1,0 +1,738 @@
+#!/usr/bin/python3
+"""Vérificateur V2 à revoir : uniquement des variantes et des données fictives.
+
+La V2 proposée bloque l'exécution de toute suite de projet. Les variantes ici
+modifient ce blocage ET le manifeste, uniquement pour une suite fictive créée
+par cet outil. Ne les appliquer ni à des sources de projet ni dans INJS sans
+demande distincte. Les répertoires temporaires créés restent conservés.
+"""
+import sys
+
+# Ne pas importer les modules standards depuis un répertoire non isolé.
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    raise SystemExit("Python système -I -B -S requis")
+
+import ast
+import ctypes
+import errno
+import hashlib
+import json
+import os
+import re
+import select
+import signal
+import stat
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CANDIDAT = HERE / "lanceur_confinement_synthetique_v2_a_revoir.py.txt"
+EXPECTED_CANDIDAT_SHA256 = "4a0294e787c5d680c6182b367840a15e5aa48947051828fadb42a30cad7c6889"
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+NOMS_FIXTURES = ("annulation.json", "cloture.json", "depublication.json", "manifeste.json", "manifeste_cycle.json", "modification.json", "publication.json", "reprogrammation.json", "republication.json")
+# Exerce les mêmes familles d'imports standards que le parseur reçu, sans
+# reprendre son code : sinon un module oublié pourrait passer inaperçu.
+PARSER = b'''from collections.abc import Mapping
+import hashlib
+import hmac
+import json
+import math
+import re
+from uuid import UUID
+
+def valeur_fictive():
+    assert isinstance({}, Mapping)
+    assert math.isfinite(1.0) and re.fullmatch("fictif", "fictif")
+    assert UUID("00000000-0000-0000-0000-000000000001").int == 1
+    assert json.loads('{"ok": true}') == {"ok": True}
+    assert len(hmac.new(b"cle", b"donnee", hashlib.sha256).digest()) == 32
+    return "valeur-fictive"
+'''
+TESTS = b'''import ctypes
+import errno
+import json
+import os
+from pathlib import Path
+import unittest
+from edts.moteur.contrat_syget_pur import valeur_fictive
+
+class SuiteUniquementFictive(unittest.TestCase):
+    def test_parseur_fictif(self):
+        self.assertEqual(valeur_fictive(), "valeur-fictive")
+
+    def test_fixture_fictive(self):
+        data = (Path(__file__).parent / "fixtures/syget/publication.json").read_bytes()
+        self.assertEqual(json.loads(data), {"nature": "fixture fictive", "nom": "publication.json"})
+
+    def test_barrieres_depuis_le_code_fictif(self):
+        self.assertEqual(os.getpid(), 1)
+        with self.assertRaises(OSError) as erreur:
+            os.chmod(__file__, 0o400)
+        self.assertEqual(erreur.exception.errno, errno.EPERM)
+        with self.assertRaises(OSError) as erreur:
+            os.open("/controle.py", os.O_RDONLY)
+        self.assertEqual(erreur.exception.errno, errno.EACCES)
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.syscall.restype = ctypes.c_long
+        ctypes.set_errno(0)
+        self.assertEqual(libc.syscall(41, 10, 1, 0), -1)
+        self.assertEqual(ctypes.get_errno(), errno.EPERM)
+'''
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def assignment(source, name):
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name:
+            return node, ast.literal_eval(node.value)
+    raise ValueError("constante absente : " + name)
+
+
+def put_assignment(source, name, value):
+    node, _ = assignment(source, name)
+    lines = source.splitlines(keepends=True)
+    return "".join(lines[:node.lineno-1]) + name + " = " + repr(value) + "\n" + "".join(lines[node.end_lineno:])
+
+
+def modify_once(text, old, new):
+    if text.count(old) != 1:
+        raise ValueError("mutation ambiguë : " + repr(old))
+    return text.replace(old, new, 1)
+
+
+def rebuild(source):
+    values = {n: assignment(source, n)[1] for n in ("COMMUN", "REFERENCES", "TEST_PATH", "WORKER_CORE", "SURVEILLANT")}
+    worker = ("COMMUN = " + repr(values["COMMUN"]) + "\nREFERENCES = " + repr(values["REFERENCES"]) + "\nTEST_PATH = " + repr(values["TEST_PATH"]) + "\n" + values["WORKER_CORE"]).encode()
+    ast.parse(worker)
+    ast.parse(values["SURVEILLANT"])
+    source = put_assignment(source, "EXPECTED_WORKER_SHA256", sha(worker))
+    return put_assignment(source, "EXPECTED_SURVEILLANT_SHA256", sha(values["SURVEILLANT"].encode()))
+
+
+def change_core(source, old, new, rehash=True):
+    _, core = assignment(source, "WORKER_CORE")
+    source = put_assignment(source, "WORKER_CORE", modify_once(core, old, new))
+    return rebuild(source) if rehash else source
+
+
+def change_surveillant(source, old, new, rehash=True):
+    _, surveillant = assignment(source, "SURVEILLANT")
+    source = put_assignment(source, "SURVEILLANT", modify_once(surveillant, old, new))
+    return rebuild(source) if rehash else source
+
+
+def fake_inputs(test=TESTS):
+    result = {"edts/moteur/contrat_syget_pur.py": PARSER, "edts/tests/test_contrat_syget_pur.py": test}
+    for nom in NOMS_FIXTURES:
+        result["edts/tests/fixtures/syget/" + nom] = (json.dumps({"nature": "fixture fictive", "nom": nom}, ensure_ascii=True, sort_keys=True) + "\n").encode()
+    return result
+
+
+def fake_candidate(source, files, count=3):
+    test_path = "edts/tests/test_contrat_syget_pur.py"
+    if assignment(source, "AUTORISER_EXECUTION_SUITE")[1] is not False:
+        raise ValueError("blocage de la V2 originale absent")
+    common = {p: (len(b), sha(b)) for p, b in files.items() if p != test_path}
+    test = files[test_path]
+    references = {n: (len(test), sha(test), count) for n in ("recu", "proposition")}
+    source = put_assignment(source, "AUTORISER_EXECUTION_SUITE", True)
+    return rebuild(put_assignment(put_assignment(source, "COMMUN", common), "REFERENCES", references))
+
+
+def make_source(files, variant=""):
+    parent = Path(tempfile.mkdtemp(prefix="injs-helper-synth-factice-", dir="/tmp"))
+    root = parent / "backend"
+    for rel, data in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if variant == "lien" and rel == "edts/tests/fixtures/syget/publication.json":
+            path.symlink_to("cible-fictive-absente")
+        else:
+            if variant == "empreinte" and rel == "edts/tests/test_contrat_syget_pur.py":
+                data = data[:-1] + b"X"
+            with path.open("xb") as f:
+                f.write(data)
+    if variant == "extra":
+        with (root / "extra.txt").open("xb") as f:
+            f.write(b"fictif")
+    if variant == "lien-dur":
+        os.link(root / "edts/tests/fixtures/syget/annulation.json", parent / "lien-dur-fictif")
+    if variant == "parent-non-prive":
+        os.chmod(parent, 0o755)
+    return root
+
+
+def etat_source_fictive(root):
+    """Observer le parent fictif, contenus et métadonnées sauf atime."""
+    if root.name != "backend" or root.parent.parent != Path("/tmp") or not root.parent.name.startswith("injs-helper-synth-factice-"):
+        raise ValueError("source non fictive interdite au vérificateur")
+    resultat = {}
+    def visiter(path, rel):
+        st = path.lstat()
+        meta = (st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_gid, st.st_nlink,
+                st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if stat.S_ISDIR(st.st_mode):
+            resultat[rel] = ("repertoire", meta)
+            for nom in sorted(os.listdir(path)):
+                visiter(path / nom, rel + "/" + nom)
+        elif stat.S_ISREG(st.st_mode):
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                data = bytearray()
+                while True:
+                    bloc = os.read(fd, 65536)
+                    if not bloc:
+                        break
+                    data.extend(bloc)
+                    if len(data) > 1024 * 1024:
+                        raise ValueError("entrée fictive trop volumineuse")
+            finally:
+                os.close(fd)
+            resultat[rel] = ("fichier", meta, sha(data))
+        elif stat.S_ISLNK(st.st_mode):
+            resultat[rel] = ("lien", meta, os.readlink(path))
+        else:
+            raise ValueError("type de source fictive inattendu")
+    visiter(root.parent, ".")
+    return resultat
+
+
+def groupe_absent(pgid):
+    if type(pgid) is not int or pgid <= 1:
+        return False
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def main():
+    if len(sys.argv) != 1 or os.getuid() == 0 or os.geteuid() == 0:
+        raise SystemExit("Exécuter uniquement sans paramètre et sans root")
+    if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize or dict(os.environ) != ENV or Path(sys.executable).resolve() != Path("/usr/bin/python3.11"):
+        raise SystemExit("Python système -I -B -S et environnement strictement vide requis")
+    if CANDIDAT.is_symlink() or not CANDIDAT.is_file():
+        raise SystemExit("Candidat absent ou indirect")
+    src = CANDIDAT.read_text(encoding="utf-8")
+    candidat_sha = sha(src.encode())
+    if candidat_sha != EXPECTED_CANDIDAT_SHA256:
+        raise SystemExit("Empreinte du candidat différente")
+    work = Path(tempfile.mkdtemp(prefix="injs-revue-lanceur-factice-", dir="/tmp"))
+    journal = work / "journal-verification-factice.json"
+    files = fake_inputs()
+    source_fictive = make_source(files)
+    fixture = files["edts/tests/fixtures/syget/publication.json"]
+    if b"fixture fictive" not in fixture or b"SuiteUniquementFictive" not in TESTS:
+        raise SystemExit("code de vérification non fictif")
+    originaux = assignment(src, "COMMUN")[1]
+    refs_originales = assignment(src, "REFERENCES")[1]
+    for nom, data in files.items():
+        if nom == "edts/tests/test_contrat_syget_pur.py":
+            if sha(data) in {entree[1] for entree in refs_originales.values()}:
+                raise SystemExit("test fictif identique à un test de projet")
+        elif sha(data) == originaux[nom][1]:
+            raise SystemExit("entrée fictive identique à l'entrée de projet")
+    candidat_factice = fake_candidate(src, files)
+    preuves = []
+
+    # La raison, la phase, les codes et les contrôles de conservation sont
+    # exigés par cas. L'absence de rapport ou de marqueur n'est jamais un
+    # constat négatif d'import : en mode exécution le statut reste inconnu.
+    raisons_avant = {
+        "execution-bloquee": "exécution de suite bloquée dans ce candidat V2 à revoir",
+        "manifeste-original-refuse-fictif": "fichier synthétique inattendu : edts/moteur/contrat_syget_pur.py",
+        "reference-croisee-fictive": "fichier synthétique inattendu : edts/tests/test_contrat_syget_pur.py",
+        "mode-inconnu": "usage : <mode> <recu|proposition>",
+        "root-simule": "ne pas utiliser root ou sudo",
+        "python-sans-option-S": "Python système avec -I -B -S requis",
+        "python-sans-I-refuse-avant-import": "Python système avec -I -B -S requis",
+        "environnement-non-vide": "environnement non vidé ou inattendu",
+        "racine-git-simulee": "racine du système dans un dépôt",
+        "source-extra": "contenu synthétique inattendu",
+        "source-lien": "entrée inaccessible ou lien : edts/tests/fixtures/syget/publication.json",
+        "source-lien-dur": "fichier synthétique inattendu : edts/tests/fixtures/syget/annulation.json",
+        "source-empreinte": "empreinte ou stabilité inattendue : edts/tests/test_contrat_syget_pur.py",
+        "source-parent-non-prive": "répertoire temporaire source non privé ou dans un dépôt",
+        "source-montage-superpose": "montage supplémentaire dans la source synthétique",
+        "controleur-altere": "contrôleur interne altéré",
+        "surveillant-altere": "surveillant interne altéré",
+        "selecteur-avant-lancement": "lancement impossible : [Errno 1] sélecteur fictif refusé",
+    }
+    raisons_controleur = {
+        "pid-non-isole": "PID 1 et utilisateur mappé du namespace requis",
+        "signal-parent-absent": "signal de mort du parent du contrôleur absent",
+        "reseau-non-isole": "namespace non distinct : net",
+        "montage-non-isole": "namespace non distinct : mnt",
+        "ipv4-malformee": "table IPv4 malformée ou route IPv4 présente",
+        "ipv4-route": "table IPv4 malformée ou route IPv4 présente",
+        "ipv6-malformee": "table IPv6 malformée",
+        "ipv6-active": "route IPv6 active ou préfixe invalide",
+        "ipv6-adresse": "adresse IPv6 présente ou table d'adresses non vide",
+        "ipv6-indisponible": "tables réseau IPv4/IPv6 indisponibles ou illisibles",
+        "mountinfo-indisponible": "mountinfo indisponible",
+        "detachement-runtime-echec": "détachement runtime impossible : ",
+        "montage-ecriture": "montage supplémentaire, dupliqué ou non lecture seule : ",
+        "montage-superpose": "montage supplémentaire, dupliqué ou non lecture seule : ",
+        "close-range": "close_range impossible : errno ",
+        "capability-restante": "capability restante",
+        "nnp-inactif": "no_new_privs non établi",
+        "landlock-absent": "Landlock ABI 2 indisponible",
+        "landlock-non-applique": "Landlock permet une lecture hors /input",
+        "socket-autorisee": "appel natif non refusé par seccomp : socket IPv4,",
+        "socket-ipv6-autorisee": "appel natif non refusé par seccomp : socket IPv6,",
+        "fork-autorise": "appel natif non refusé par seccomp : fork,",
+        "chmod-autorise": "appel natif non refusé par seccomp : chmod,",
+        "execve-autorise": "appel natif non refusé par seccomp : execve,",
+        "seccomp-charge-echec": "activation seccomp impossible",
+        "empreinte-interne": "fichier synthétique inattendu : edts/tests/test_contrat_syget_pur.py",
+        "stdin-non-devnull": "entrée standard différente de /dev/null",
+    }
+
+    def bilan_egal(valeur, attendu):
+        return (isinstance(valeur, dict) and set(valeur) == set(attendu) and
+                all(type(v) is int for v in valeur.values()) and valeur == attendu)
+
+    def run(nom, candidat, source, mode="--executer-suite-apres-autorisation", attendu="refus", pass_fds=(), python_options=("-I", "-B", "-S"), environ=ENV, reference="recu"):
+        avant_source = etat_source_fictive(source)
+        chemin = work / (str(len(preuves) + 1).zfill(2) + "-" + nom + ".py")
+        with chemin.open("x", encoding="utf-8") as f:
+            f.write(candidat)
+        ast.parse(candidat)
+        p = subprocess.run(["/usr/bin/python3.11", *python_options, str(chemin), mode, reference, str(source)], env=environ,
+                           cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=65, close_fds=True, pass_fds=pass_fds)
+        apres_source = etat_source_fictive(source)
+        delta = {k for k in set(avant_source) | set(apres_source) if avant_source.get(k) != apres_source.get(k)}
+        if attendu == "source-modifiee":
+            chemin_modifie = "./backend/edts/tests/fixtures/syget/publication.json"
+            if delta != {chemin_modifie} or stat.S_IMODE((source / "edts/tests/fixtures/syget/publication.json").stat().st_mode) != 0o400:
+                raise SystemExit("Mutation de source différente du cas prévu : " + nom)
+        elif delta:
+            raise SystemExit("Source fictive modifiée de façon inattendue : " + nom)
+
+        stderr = p.stderr.decode("utf-8", errors="replace")
+        rapport = None
+        if p.stdout.strip():
+            try:
+                rapport = json.loads(p.stdout)
+            except (ValueError, UnicodeError):
+                raise SystemExit("Rapport JSON malformé : " + nom)
+            if not isinstance(rapport, dict):
+                raise SystemExit("Rapport JSON non objet : " + nom)
+        obs = "" if rapport is None else rapport.get("observations")
+        raison = stderr if rapport is None else rapport.get("erreurs")
+        marqueur = None if rapport is None else rapport.get("marqueur_import_tests_observe")
+        if rapport is not None:
+            cles = {"mode", "reference", "code_surveilleur_relaye", "probleme", "controles_avant_import", "mesures_controles",
+                    "marqueur_import_tests_observe", "statut_import_tests", "bilan_suite", "groupe_processus_id",
+                    "groupe_processus_vide_observe", "canari_exterieur_inchange", "repertoire_racine_exterieur_vide",
+                    "source_recontrolee_identique", "repertoire_isolation_conserve", "repertoire_canari_conserve", "observations", "erreurs"}
+            if set(rapport) != cles or not isinstance(obs, str) or not isinstance(raison, str) or type(marqueur) is not bool:
+                raise SystemExit("Schéma du rapport différent : " + nom)
+            if (type(rapport["code_surveilleur_relaye"]) is not int or
+                    type(rapport["controles_avant_import"]) is not bool or
+                    (rapport["probleme"] is not None and not isinstance(rapport["probleme"], str))):
+                raise SystemExit("Types du rapport inattendus : " + nom)
+            if rapport["controles_avant_import"]:
+                mesures = rapport["mesures_controles"]
+                attendu_mesures = {"landlock_abi", "ipv4_lignes_proc_net_route_hors_entete", "ipv6_lignes_rtf_up",
+                                   "ipv6_adresses", "fichiers", "unittest_fictif"}
+                if (not isinstance(mesures, dict) or set(mesures) != attendu_mesures or
+                        any(type(v) is not int for v in mesures.values()) or mesures["landlock_abi"] < 2 or
+                        mesures["ipv4_lignes_proc_net_route_hors_entete"] != 0 or mesures["ipv6_lignes_rtf_up"] != 0 or
+                        mesures["ipv6_adresses"] != 0 or mesures["fichiers"] != 11 or mesures["unittest_fictif"] != 1):
+                    raise SystemExit("Mesures du contrôleur fictif inattendues : " + nom)
+            if rapport["mode"] != ("verifier" if mode == "--verifier-sans-import" else "executer") or rapport["reference"] != reference:
+                raise SystemExit("Mode ou référence du rapport incorrect : " + nom)
+            if marqueur != ("IMPORT_TESTS_DEMANDE" in obs):
+                raise SystemExit("Observation du marqueur incohérente : " + nom)
+            statut_attendu = ("marqueur de demande observé, import non certifié" if marqueur else
+                              "non prévu en mode vérification" if mode == "--verifier-sans-import" else "inconnu, marqueur non observé")
+            if rapport["statut_import_tests"] != statut_attendu:
+                raise SystemExit("Statut d'import incohérent : " + nom)
+            if rapport["groupe_processus_vide_observe"] is not True or not groupe_absent(rapport["groupe_processus_id"]):
+                raise SystemExit("Groupe fictif encore présent ou indéterminé : " + nom)
+            racine = Path(rapport["repertoire_isolation_conserve"])
+            canari = Path(rapport["repertoire_canari_conserve"])
+            if racine.parent != Path("/tmp") or not racine.name.startswith("injs-lanceur-isolation-") or canari.parent != Path("/tmp") or not canari.name.startswith("injs-lanceur-canari-"):
+                raise SystemExit("Répertoire de rapport inattendu : " + nom)
+            racine_exterieure = racine / "racine"
+            if racine_exterieure.is_symlink() or not racine_exterieure.is_dir() or any(racine_exterieure.iterdir()) or rapport["repertoire_racine_exterieur_vide"] is not True:
+                raise SystemExit("Répertoire extérieur non vide ou indéterminé : " + nom)
+            fichier_canari = canari / "canari.txt"
+            st = fichier_canari.lstat()
+            mode_canari = 0o400 if attendu == "canari-modifie" else 0o600
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != mode_canari or fichier_canari.read_bytes() != b"canari exterieur fictif du lanceur\n":
+                raise SystemExit("Canari fictif non conforme : " + nom)
+            if rapport["canari_exterieur_inchange"] is not (attendu != "canari-modifie"):
+                raise SystemExit("État du canari non conforme : " + nom)
+            if rapport["source_recontrolee_identique"] is not (attendu != "source-modifiee"):
+                raise SystemExit("État de source non conforme : " + nom)
+
+        if attendu == "refus" and nom in raisons_avant:
+            if rapport is not None or p.returncode != 1 or not stderr.startswith("ARRÊT DU LANCEUR : " + raisons_avant[nom]):
+                raise SystemExit("Refus précoce ou raison attendue non obtenu : " + nom)
+        elif attendu == "refus" and nom in raisons_controleur:
+            if (rapport is None or p.returncode != 1 or rapport["code_surveilleur_relaye"] != 90 or rapport["probleme"] is not None
+                    or rapport["controles_avant_import"] is not False or marqueur is not False
+                    or not raison.startswith("ECHEC_AVANT_OU_PENDANT_SUITE : " + raisons_controleur[nom])):
+                raise SystemExit("Refus du contrôle visé non obtenu : " + nom)
+        elif attendu == "refus" and nom in {"expiration", "sortie-excessive", "supervision-echec-apres-lancement", "surveillant-tue"}:
+            problemes = {"expiration": "délai dépassé", "sortie-excessive": "sortie supérieure à 1 Mio",
+                         "supervision-echec-apres-lancement": "supervision impossible : OSError", "surveillant-tue": None}
+            if (rapport is None or p.returncode != 1 or rapport["code_surveilleur_relaye"] != -9
+                    or rapport["probleme"] != problemes[nom] or marqueur is not False):
+                raise SystemExit("Arrêt ou raison de supervision inattendu : " + nom)
+            if nom == "expiration" and "DORMEUR_FICTIF_ENTRE" not in obs:
+                raise SystemExit("Expiration avant le point fictif ciblé")
+            if nom == "sortie-excessive" and "EXCES_FICTIF_ENTRE" not in obs:
+                raise SystemExit("Sortie excessive avant le point fictif ciblé")
+        elif attendu == "verification":
+            if (rapport is None or p.returncode != 0 or rapport["code_surveilleur_relaye"] != 0 or rapport["probleme"] is not None
+                    or rapport["controles_avant_import"] is not True or marqueur is not False
+                    or "VERIFICATION_SANS_IMPORT_EDTS_OK" not in obs or rapport["bilan_suite"] is not None):
+                raise SystemExit("Vérification fictive échouée : " + nom)
+        elif attendu in {"suite-fictive", "falsification-attendue"}:
+            bilan = {"tests": 3, "echecs": 0, "erreurs": 0, "ignores": 0, "echecs_attendus": 0, "succes_inattendus": 0}
+            if (rapport is None or p.returncode != 0 or rapport["code_surveilleur_relaye"] != 0 or rapport["probleme"] is not None
+                    or rapport["controles_avant_import"] is not True or marqueur is not True or not bilan_egal(rapport["bilan_suite"], bilan)
+                    or obs.index("CONTROLES_MEME_PROCESSUS_OK") > obs.index("IMPORT_TESTS_DEMANDE")):
+                raise SystemExit("Suite fictive échouée : " + nom + " : " + str(raison))
+        elif attendu == "suite-fictive-refusee":
+            if (rapport is None or p.returncode != 1 or rapport["probleme"] is not None
+                    or rapport["controles_avant_import"] is not True or marqueur is not True):
+                raise SystemExit("Suite fictive erronée non refusée : " + nom)
+            if nom == "nombre-tests-fictifs-incorrect":
+                if rapport["code_surveilleur_relaye"] != 90 or rapport["bilan_suite"] is not None or "découverte de tests différente de la référence" not in raison:
+                    raise SystemExit("Mauvais nombre fictif non détecté : " + nom)
+            elif nom in {"suite-fictive-en-echec", "suite-fictive-ignoree"}:
+                bilan = {"tests": 3, "echecs": int(nom == "suite-fictive-en-echec"), "erreurs": 0,
+                         "ignores": int(nom == "suite-fictive-ignoree"), "echecs_attendus": 0, "succes_inattendus": 0}
+                if rapport["code_surveilleur_relaye"] != 1 or not bilan_egal(rapport["bilan_suite"], bilan):
+                    raise SystemExit("Bilan du refus fictif incorrect : " + nom)
+            else:
+                raise SystemExit("Refus de suite fictive sans oracle : " + nom)
+        elif attendu in {"source-modifiee", "canari-modifie"}:
+            if (rapport is None or p.returncode != 1 or rapport["code_surveilleur_relaye"] != 0
+                    or rapport["probleme"] is not None or rapport["controles_avant_import"] is not True or marqueur is not False
+                    or rapport["bilan_suite"] is not None or "VERIFICATION_SANS_IMPORT_EDTS_OK" not in obs):
+                raise SystemExit("Mutation de préservation non détectée : " + nom)
+        else:
+            raise SystemExit("Cas sans oracle explicite : " + nom)
+        ligne = {"cas": nom, "code_lanceur": p.returncode, "rapport_present": rapport is not None,
+                 "code_surveilleur_relaye": None if rapport is None else rapport["code_surveilleur_relaye"],
+                 "controles_ok": None if rapport is None else rapport["controles_avant_import"],
+                 "marqueur_import_observe": marqueur,
+                 "statut_import": "inconnu, rapport absent" if rapport is None else rapport["statut_import_tests"],
+                 "groupe_vide": None if rapport is None else rapport["groupe_processus_vide_observe"],
+                 "source_fictive_snapshot_identique": not delta,
+                 "canari_inchange": None if rapport is None else rapport["canari_exterieur_inchange"],
+                 "repertoire_racine_exterieur_vide": None if rapport is None else rapport["repertoire_racine_exterieur_vide"],
+                 "probleme": None if rapport is None else rapport["probleme"], "raison": raison[:500], "observations": obs[:2000]}
+        preuves.append(ligne)
+        print(nom, "code", p.returncode, "marqueur", marqueur, "statut", ligne["statut_import"], flush=True)
+        return ligne
+
+    run("execution-bloquee", src, source_fictive)
+    run("controle-fictif", candidat_factice, source_fictive, mode="--verifier-sans-import", attendu="verification")
+    # Deux références fictives distinctes : accepter chacune sa propre source,
+    # refuser la source de l'une sous l'identité de l'autre, sans code projet.
+    test_proposition = TESTS + b"\n# variante de proposition entierement fictive\n"
+    fichiers_proposition = fake_inputs(test_proposition)
+    references_fictives = dict(assignment(candidat_factice, "REFERENCES")[1])
+    references_fictives["proposition"] = (len(test_proposition), sha(test_proposition), 3)
+    candidat_deux_refs = rebuild(put_assignment(candidat_factice, "REFERENCES", references_fictives))
+    run("reference-croisee-fictive", candidat_deux_refs, source_fictive, mode="--verifier-sans-import", reference="proposition")
+    run("controle-fictif-proposition", candidat_deux_refs, make_source(fichiers_proposition), mode="--verifier-sans-import", attendu="verification", reference="proposition")
+    run("suite-entierement-fictive", candidat_factice, source_fictive, mode="--executer-suite-apres-autorisation", attendu="suite-fictive")
+    # Contre-exemple volontaire : aucune suite n'est construite. Un module
+    # fictif émet un bilan contrefait puis termine le processus à zéro. Ce cas
+    # démontre la limite résiduelle de la branche débloquée sur une COPIE.
+    faux_bilan = b'''import json
+import os
+print("BILAN_SUITE " + json.dumps({"tests": 3, "echecs": 0, "erreurs": 0, "ignores": 0, "echecs_attendus": 0, "succes_inattendus": 0}, sort_keys=True), flush=True)
+os._exit(0)
+'''
+    fichiers_faux_bilan = fake_inputs(faux_bilan)
+    run("bilan-falsifiable-fictif", fake_candidate(src, fichiers_faux_bilan), make_source(fichiers_faux_bilan), attendu="falsification-attendue")
+    test_ko = TESTS.replace(b'self.assertEqual(valeur_fictive(), "valeur-fictive")', b'self.assertEqual(valeur_fictive(), "autre-valeur-fictive")')
+    if test_ko == TESTS:
+        raise SystemExit("mutation fictive impossible")
+    files_ko = fake_inputs(test_ko)
+    run("suite-fictive-en-echec", fake_candidate(src, files_ko), make_source(files_ko), mode="--executer-suite-apres-autorisation", attendu="suite-fictive-refusee")
+    test_ignore = TESTS.replace(b'    def test_parseur_fictif(self):', b'    @unittest.skip("cas fictif")\n    def test_parseur_fictif(self):')
+    if test_ignore == TESTS:
+        raise SystemExit("mutation fictive ignorée impossible")
+    files_ignore = fake_inputs(test_ignore)
+    run("suite-fictive-ignoree", fake_candidate(src, files_ignore), make_source(files_ignore), mode="--executer-suite-apres-autorisation", attendu="suite-fictive-refusee")
+    run("nombre-tests-fictifs-incorrect", fake_candidate(src, files, count=2), source_fictive, mode="--executer-suite-apres-autorisation", attendu="suite-fictive-refusee")
+    run("manifeste-original-refuse-fictif", src, source_fictive, mode="--verifier-sans-import")
+    run("mode-inconnu", candidat_factice, source_fictive, mode="--option-inconnue")
+    run("root-simule", modify_once(candidat_factice, 'if os.getuid() == 0 or os.geteuid() == 0:', 'if True:'), source_fictive)
+    run("python-sans-option-S", candidat_factice, source_fictive, python_options=("-I", "-B"))
+    marqueur = work / "import-hashlib-fictif-indesirable.txt"
+    faux_hashlib = work / "hashlib.py"
+    with faux_hashlib.open("x", encoding="utf-8") as f:
+        f.write("with open(" + repr(str(marqueur)) + ", 'x') as sortie: sortie.write('import fictif')\n")
+    run("python-sans-I-refuse-avant-import", candidat_factice, source_fictive, python_options=("-B", "-S"))
+    if marqueur.exists():
+        raise SystemExit("Un module hashlib fictif a été importé avant le contrôle des options")
+    run("environnement-non-vide", candidat_factice, source_fictive, environ={**ENV, "VARIABLE_FICTIVE": "sans secret"})
+    run("racine-git-simulee", modify_once(candidat_factice, 'if os.path.lexists("/.git"):', 'if True:'), source_fictive)
+    for variant in ("extra", "lien", "lien-dur", "empreinte", "parent-non-prive"):
+        run("source-" + variant, candidat_factice, make_source(files, variant))
+    montage = modify_once(candidat_factice, '    if not lignes:\n        arreter("table des montages de la source vide")', '    lignes.append("900 1 0:1 / " + str(parent) + " rw - tmpfs tmpfs rw")\n    if not lignes:\n        arreter("table des montages de la source vide")')
+    run("source-montage-superpose", montage, source_fictive)
+    run("controleur-altere", change_core(candidat_factice, 'import ctypes\n', 'import ctypes\n# altération fictive\n', rehash=False), source_fictive)
+    run("surveillant-altere", change_surveillant(candidat_factice, 'import ctypes\n', 'import ctypes\n# altération fictive\n', rehash=False), source_fictive)
+
+    mutations = [
+        ("signal-parent-absent", 'if libc.prctl(2, ctypes.byref(valeur), 0, 0, 0) != 0 or valeur.value != 9:', 'if True:'),
+        ("pid-non-isole", 'if os.getpid() != 1 or os.getuid() != 0 or os.geteuid() != 0:', 'if True:'),
+        ("reseau-non-isole", 'actuel = os.readlink("/proc/self/ns/" + nom)', 'actuel = anciens[nom] if nom == "net" else os.readlink("/proc/self/ns/" + nom)'),
+        ("montage-non-isole", 'actuel = os.readlink("/proc/self/ns/" + nom)', 'actuel = anciens[nom] if nom == "mnt" else os.readlink("/proc/self/ns/" + nom)'),
+        ("ipv4-malformee", 'entete4 = ["Iface",', 'lignes4 = ["en-tête fictif malformé"]\nentete4 = ["Iface",'),
+        ("ipv4-route", 'entete4 = ["Iface",', 'lignes4 = ["Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT", "lo 00000000"]\nentete4 = ["Iface",'),
+        ("ipv6-malformee", 'hexdigits = set(', 'lignes6 = ["route IPv6 fictive malformée"]\nhexdigits = set('),
+        ("ipv6-active", 'hexdigits = set(', 'lignes6 = ["00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 ffffffff 00000001 00000000 00000001 lo"]\nhexdigits = set('),
+        ("ipv6-adresse", 'if adresses6:', 'adresses6 = "adresse fictive"\nif adresses6:'),
+        ("ipv6-indisponible", 'lignes6 = pathlib.Path("/proc/net/ipv6_route").read_text(encoding="ascii").splitlines()', 'raise OSError("table IPv6 fictivement indisponible")'),
+        ("mountinfo-indisponible", 'lignes = pathlib.Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines()', 'raise OSError("mountinfo fictivement indisponible")'),
+        ("detachement-runtime-echec", 'if libc.umount2(chemin.encode("ascii"), 2) != 0:', 'if True:'),
+        ("montage-ecriture", 'point, options = a[4], set(a[5].split(","))', 'point, options = a[4], set(a[5].split(","))\n        if point == "/": options.discard("ro")'),
+        ("montage-superpose", 'vus = {}\n    for ligne in lignes:', 'vus = {}\n    lignes.append(lignes[0])\n    for ligne in lignes:'),
+        ("close-range", 'if libc.syscall(436, ctypes.c_uint(3), ctypes.c_uint(0xFFFFFFFF), ctypes.c_uint(0)) != 0:', 'if True:'),
+        ("capability-restante", 'if any(x.effective or x.permitted or x.inheritable for x in capdata):', 'capdata[0].effective = 1\nif any(x.effective or x.permitted or x.inheritable for x in capdata):'),
+        ("nnp-inactif", 'if libc.prctl(38, 1, 0, 0, 0) != 0 or libc.prctl(39, 0, 0, 0, 0) != 1:', 'if True:'),
+        ("landlock-absent", 'if abi < 2:', 'abi = 0\nif abi < 2:'),
+        ("landlock-non-applique", 'if libc.syscall(446, regles_fd, 0) != 0:', 'if False:'),
+        ("socket-autorisee", '    "read", "write", "readv",', '    "socket", "read", "write", "readv",'),
+        ("fork-autorise", '    "read", "write", "readv",', '    "fork", "read", "write", "readv",'),
+        ("chmod-autorise", '    "read", "write", "readv",', '    "chmod", "read", "write", "readv",'),
+        ("execve-autorise", '    "read", "write", "readv",', '    "execve", "read", "write", "readv",'),
+        ("seccomp-charge-echec", 'if sec.seccomp_load(ctx) != 0:', 'if True:'),
+        ("empreinte-interne", 'attendus[TEST_PATH] = REFERENCES[reference][:2]', 'attendus[TEST_PATH] = (0, "0" * 64)'),
+    ]
+    for nom, old, new in mutations:
+        run(nom, change_core(candidat_factice, old, new), source_fictive)
+    socket6 = change_core(candidat_factice, '    "read", "write", "readv",', '    "socket", "read", "write", "readv",')
+    socket6 = change_core(socket6, 'refuse("socket IPv4", 41, 2, 1, 0)', '# vérification IPv4 fictivement retirée pour atteindre IPv6')
+    run("socket-ipv6-autorisee", socket6, source_fictive)
+
+    # Le sélecteur doit échouer avant le lancement : le marqueur fictif placé
+    # immédiatement avant Popen ne doit donc jamais être créé.
+    marqueur_lancement = work / "lancement-fictif-indesirable.txt"
+    avant_spawn = modify_once(candidat_factice, '    sel = selectors.DefaultSelector()', '    raise OSError(errno.EPERM, "sélecteur fictif refusé")')
+    debut_popen = '        proc = subprocess.Popen(["/usr/bin/python3.11",'
+    avant_spawn = modify_once(avant_spawn, debut_popen, '        Path(' + repr(str(marqueur_lancement)) + ').write_text("lancement fictif")\n' + debut_popen)
+    run("selecteur-avant-lancement", avant_spawn, source_fictive, mode="--verifier-sans-import")
+    if marqueur_lancement.exists():
+        raise SystemExit("Popen atteint malgré l'échec du sélecteur")
+    marqueur_apres_spawn = work / "echec-apres-popen-fictif.txt"
+    apres_spawn = modify_once(candidat_factice, '        sel.register(pidfd, selectors.EVENT_READ, "surveillant")',
+                              '        Path(' + repr(str(marqueur_apres_spawn)) + ').write_text("point fictif atteint")\n'
+                              '        raise OSError(errno.EIO, "échec fictif après lancement")')
+    run("supervision-echec-apres-lancement", apres_spawn, source_fictive, mode="--verifier-sans-import")
+    if marqueur_apres_spawn.read_text() != "point fictif atteint":
+        raise SystemExit("Point fictif après Popen non atteint")
+    marqueur_mort = work / "mort-surveillant-fictif.txt"
+    avant_boucle = '    while True:\n        if poll.poll(100):'
+    mort_surveillant = change_surveillant(candidat_factice, avant_boucle,
+                                         '    with open(' + repr(str(marqueur_mort)) + ', "x") as sortie: sortie.write("point fictif atteint")\n'
+                                         '    os.kill(os.getpid(), signal.SIGKILL)\n' + avant_boucle)
+    run("surveillant-tue", mort_surveillant, source_fictive, mode="--verifier-sans-import")
+    if marqueur_mort.read_text() != "point fictif atteint":
+        raise SystemExit("Point fictif de mort du surveillant non atteint")
+
+    # La variante remplace uniquement l'entrée du fils surveillé par un tube,
+    # après fork et avant exec ; le parent et le surveillant gardent /dev/null.
+    stdin_fictif = change_surveillant(candidat_factice, '            relier_enfant()\n',
+                                     '            relier_enfant()\n            lecture, ecriture = os.pipe()\n'
+                                     '            os.dup2(lecture, 0)\n            os.close(lecture)\n            os.close(ecriture)\n')
+    run("stdin-non-devnull", stdin_fictif, source_fictive)
+    cible_source = make_source(files)
+    appel = '        code, sorties, probleme, groupe_vide, pgid = lancer_borne(cmd)'
+    mutation_source = modify_once(candidat_factice, appel, appel + '\n        os.chmod(Path(source) / "edts/tests/fixtures/syget/publication.json", 0o400)')
+    run("metadonnees-source-fictive-modifiees", mutation_source, cible_source, mode="--verifier-sans-import", attendu="source-modifiee")
+    mutation_canari = modify_once(candidat_factice, appel, appel + '\n        os.chmod(canari, 0o400)')
+    run("canari-fictif-modifie", mutation_canari, source_fictive, mode="--verifier-sans-import", attendu="canari-modifie")
+    expiration = change_core(candidat_factice, 'import ctypes\n', 'import time\nprint("DORMEUR_FICTIF_ENTRE", flush=True)\ntime.sleep(5)\nimport ctypes\n')
+    expiration = modify_once(expiration, 'time.monotonic() + 45, None', 'time.monotonic() + 1.5, None')
+    run("expiration", expiration, source_fictive)
+    bavard = change_core(candidat_factice, 'import ctypes\n', 'print("EXCES_FICTIF_ENTRE", flush=True)\nprint("X" * (1024 * 1024 + 4096), flush=True)\nimport ctypes\n')
+    run("sortie-excessive", bavard, source_fictive)
+
+    # Deux sondes de FD, y compris au-dessus de la limite de 64. La première
+    # constate leur fermeture par le surveillant avant le contrôleur ; la seconde
+    # affaiblit volontairement le surveillant pour vérifier aussi close_range du
+    # contrôleur quand les deux FD ont réellement traversé l'exec fictif.
+    fermeture_surveillee = change_core(candidat_factice, '# Même les FD hérités supérieurs à RLIMIT_NOFILE doivent disparaître.',
+        'for fd_fictif in (13, 80):\n    try: os.fstat(fd_fictif)\n    except OSError as exc:\n        if exc.errno != errno.EBADF: fail("etat FD fictif indetermine")\n    else: fail("FD fictif transmis par le surveillant")\nprint("FD_FICTIFS_ABSENTS_AVANT_CONTROLEUR", flush=True)\n# Même les FD hérités supérieurs à RLIMIT_NOFILE doivent disparaître.')
+    fermeture_surveillee = modify_once(fermeture_surveillee, 'pass_fds=(lecteur,), process_group=0)', 'pass_fds=(lecteur, 13, 80), process_group=0)')
+    fermeture_surveillee = change_surveillant(fermeture_surveillee, '    enfant = os.fork()\n',
+        '    for fd_fictif in (13, 80): os.fstat(fd_fictif)\n    print("FD_FICTIFS_PRESENTS_SURVEILLANT", flush=True)\n    enfant = os.fork()\n')
+    sonde_fd = change_core(candidat_factice, '# Même les FD hérités supérieurs à RLIMIT_NOFILE doivent disparaître.',
+                          'for fd_fictif in (13, 80):\n    try: os.fstat(fd_fictif)\n    except OSError: fail("FD fictif absent avant close_range")\nprint("FD_FICTIFS_PRESENTS_AVANT", flush=True)\n# Même les FD hérités supérieurs à RLIMIT_NOFILE doivent disparaître.')
+    sonde_fd = modify_once(sonde_fd, 'pass_fds=(lecteur,), process_group=0)', 'pass_fds=(lecteur, 13, 80), process_group=0)')
+    sonde_fd = change_surveillant(sonde_fd,
+        '            if libc.syscall(436, ctypes.c_uint(3), ctypes.c_uint(0xFFFFFFFF), ctypes.c_uint(0)) != 0:\n                os._exit(94)  # close_range requis, sinon aucun exec',
+        '            os.close(veille)  # variante fictive : laisser passer 13 et 80')
+    fd_file = work / "fd-fictif.txt"
+    with fd_file.open("xb") as f:
+        f.write(b"fd fictif sans secret\n")
+    for numero in (13, 80):
+        try:
+            os.fstat(numero)
+        except OSError as exc:
+            if exc.errno != errno.EBADF:
+                raise
+        else:
+            raise SystemExit("FD déjà utilisé dans le vérificateur : " + str(numero))
+    fd_fictif = os.open(fd_file, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        os.dup2(fd_fictif, 13, inheritable=True)
+        os.dup2(fd_fictif, 80, inheritable=True)
+        result_surveille = run("fd-herites-fermes-par-surveillant", fermeture_surveillee, source_fictive, mode="--verifier-sans-import", attendu="verification", pass_fds=(13, 80))
+        result_fd = run("fd-herites-13-80", sonde_fd, source_fictive, mode="--verifier-sans-import", attendu="verification", pass_fds=(13, 80))
+    finally:
+        for numero in {fd_fictif, 13, 80}:
+            try:
+                os.close(numero)
+            except OSError as exc:
+                if exc.errno != errno.EBADF:
+                    raise
+    if ("FD_FICTIFS_PRESENTS_SURVEILLANT" not in result_surveille["observations"] or
+            "FD_FICTIFS_ABSENTS_AVANT_CONTROLEUR" not in result_surveille["observations"] or
+            "FD_FICTIFS_PRESENTS_AVANT" not in result_fd["observations"] or fd_file.read_bytes() != b"fd fictif sans secret\n"):
+        raise SystemExit("FD fictifs ou fermeture non confirmés")
+
+    # Métacontrôles de l'oracle : une panne étrangère, un rapport absent et
+    # une exception après import ne doivent pas compter comme refus ciblés.
+    metacontroles = []
+    stub = modify_once(candidat_factice, 'if __name__ == "__main__":\n    main()',
+                       'if __name__ == "__main__":\n    raise SystemExit("panne fictive sans rapport")')
+    def oracle_refuse(nom_preuve, message, *args, **kwargs):
+        avant = len(preuves)
+        try:
+            run(*args, **kwargs)
+        except SystemExit as exc:
+            if str(exc) != message or len(preuves) != avant:
+                raise
+        else:
+            raise SystemExit("Oracle trop permissif : " + nom_preuve)
+        metacontroles.append({"cas": nom_preuve, "verdict": "preuve incorrecte rejetée"})
+        print(nom_preuve, "preuve incorrecte rejetée", flush=True)
+    oracle_refuse("autre-panne-avant-lancement", "Refus précoce ou raison attendue non obtenu : source-extra",
+                  "source-extra", stub, make_source(files, "extra"))
+    oracle_refuse("rapport-manquant-controleur", "Refus du contrôle visé non obtenu : socket-autorisee",
+                  "socket-autorisee", stub, source_fictive)
+    test_crash = TESTS.replace(b'class SuiteUniquementFictive', b'raise RuntimeError("exception fictive hors du test")\n\nclass SuiteUniquementFictive')
+    if test_crash == TESTS:
+        raise SystemExit("mutation fictive d'exception impossible")
+    fichiers_crash = fake_inputs(test_crash)
+    oracle_refuse("exception-apres-import", "Bilan du refus fictif incorrect : suite-fictive-en-echec",
+                  "suite-fictive-en-echec", fake_candidate(src, fichiers_crash), make_source(fichiers_crash), attendu="suite-fictive-refusee")
+
+    # Tuer uniquement le parent d'une variante utilisant des entrées fictives.
+    # Le vérificateur est sous-reaper pour récolter les orphelins de ce cas ;
+    # les pidfd servent de secours sans envoyer de signal à un PID réutilisé.
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl.restype = ctypes.c_int
+    sous_reaper = ctypes.c_int(-1)
+    if libc.prctl(36, 1, 0, 0, 0) != 0 or libc.prctl(37, ctypes.byref(sous_reaper), 0, 0, 0) != 0 or sous_reaper.value != 1:
+        raise SystemExit("Sous-reaper du vérificateur indisponible")
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        raise SystemExit("pidfd du vérificateur indisponible")
+    temoin = work / "groupe-parent-fictivement-tue.txt"
+    long_fictif = change_core(candidat_factice, 'import ctypes\n', 'import time\ntime.sleep(12)\nimport ctypes\n')
+    ancien = '    while True:\n        if poll.poll(100):'
+    nouveau = ('    with open(' + repr(str(temoin)) + ', "x", encoding="ascii") as sortie:\n'
+               '        sortie.write(str(os.getpgrp()) + " " + str(enfant))\n' + ancien)
+    long_fictif = change_surveillant(long_fictif, ancien, nouveau)
+    variante = work / "parent-tue-variante-fictive.py"
+    with variante.open("x", encoding="utf-8") as f:
+        f.write(long_fictif)
+    ast.parse(long_fictif)
+    source_avant_parent = etat_source_fictive(source_fictive)
+    lanceur = subprocess.Popen(["/usr/bin/python3.11", "-I", "-B", "-S", str(variante), "--verifier-sans-import", "recu", str(source_fictive)],
+                               env=ENV, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               close_fds=True, start_new_session=True)
+    pidfds = []
+    pgid = None
+    try:
+        deadline = time.monotonic() + 10
+        champs = []
+        while len(champs) != 2 or not all(x.isdecimal() for x in champs):
+            if temoin.exists():
+                champs = temoin.read_text(encoding="ascii").split()
+            if len(champs) == 2 and all(x.isdecimal() for x in champs):
+                break
+            if lanceur.poll() is not None or time.monotonic() >= deadline:
+                raise SystemExit("Le surveillant fictif n'a pas démarré son enfant")
+            time.sleep(0.02)
+        pgid, enfant_pid = (int(x) for x in champs)
+        if pgid <= 1 or enfant_pid <= 1 or pgid == os.getpgrp() or os.getpgid(pgid) != pgid or os.getpgid(enfant_pid) != pgid:
+            raise SystemExit("Identités du groupe fictif inattendues")
+        for pid in (pgid, enfant_pid):
+            pidfds.append(os.pidfd_open(pid, 0))
+        poll = select.poll()
+        for fd in pidfds:
+            poll.register(fd, select.POLLIN)
+        if poll.poll(0) or lanceur.poll() is not None:
+            raise SystemExit("Le groupe fictif n'était pas actif avant la mort du parent")
+        lanceur.kill()  # Seulement le parent, pas le groupe du surveillant.
+        if lanceur.wait(timeout=5) != -signal.SIGKILL:
+            raise SystemExit("Mort du parent fictif non confirmée")
+        deadline = time.monotonic() + 8
+        while True:
+            while True:
+                try:
+                    pid, _ = os.waitpid(-pgid, os.WNOHANG)
+                except ChildProcessError:
+                    break
+                if pid == 0:
+                    break
+            if groupe_absent(pgid):
+                break
+            if time.monotonic() >= deadline:
+                raise SystemExit("Groupe fictif encore présent après mort du parent")
+            time.sleep(0.05)
+        if etat_source_fictive(source_fictive) != source_avant_parent:
+            raise SystemExit("Source fictive modifiée après mort du parent")
+        metacontroles.append({"cas": "mort-parent-sigkill", "verdict": "groupe fictif absent après récolte"})
+        print("mort-parent-sigkill groupe fictif absent après récolte", flush=True)
+    finally:
+        if lanceur.poll() is None:
+            lanceur.kill()
+            lanceur.wait(timeout=5)
+        # Secours ciblé uniquement par pidfd ; aucun signal à un PID réutilisé.
+        if pgid is not None and not groupe_absent(pgid):
+            for fd in pidfds:
+                try:
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+                except OSError:
+                    pass
+        for fd in pidfds:
+            os.close(fd)
+
+    evidence = {"candidat_sha256": candidat_sha, "fichier_tests_fictifs_sha256": sha(TESTS),
+                "methode": "blocage levé sur des copies modifiées et manifeste remplacé par 11 fichiers fictifs",
+                "tests_du_projet_executes": False, "falsification_bilan_fictif_demontree": True,
+                "repertoire_revue_conserve": str(work), "racine_source_fictive_conservee": str(source_fictive),
+                "cas": preuves, "metacontroles_oracle": metacontroles}
+    with journal.open("x", encoding="utf-8") as f:
+        json.dump(evidence, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    print("CAS TOTAL :", len(preuves), "; journal :", journal, flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -11,6 +11,7 @@ import json
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils import timezone
 
 from apps.auditeurs.models import Auditeur
@@ -32,7 +33,9 @@ from apps.injs_lmd.services.sync_presences import (
     enregistrer_modification_seance,
     livrer_evenements_outbox_vers_presences_qr,
     notifier_etat_pointage_depuis_presences_qr,
+    preparer_regeneration_groupe,
     publier_seance,
+    reconcilier_registres_apres_regeneration,
     reprogrammer_seance_annulee,
     resoudre_auditeurs_attendus,
     synchroniser_snapshot_registre,
@@ -505,3 +508,219 @@ def test_publication_et_depublication_ui_ne_pretendent_pas_une_livraison(env_syn
     textes = [str(message) for message in get_messages(response.wsgi_request)]
     assert any("dépubliée dans SYGET" in texte and "Outbox" in texte for texte in textes)
     assert SyncOutboxEvent.objects.filter(registre=evt.registre, event_type="SEANCE_DEPUBLIEE").exists()
+
+
+def _donnees_seance_pour_regeneration(seance):
+    return {
+        champ.attname: getattr(seance, champ.attname)
+        for champ in Seance._meta.concrete_fields
+        if champ.name not in {"id", "created_at"}
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "champ",
+    [
+        "site_nom",
+        "batiment_nom",
+        "salle_id",
+        "formateur_referentiel_id",
+        "formateur_nom",
+        "formateur_prenom",
+        "formateur_email",
+        "duree_minutes",
+        "espace_formateur_nom",
+    ],
+)
+def test_regeneration_emet_les_changements_des_champs_transmis(env_sync, champ):
+    seance = env_sync["seance"]
+    registre, _ = publier_seance(seance)
+    donnees = _donnees_seance_pour_regeneration(seance)
+    modifications = {
+        "site_nom": ("Autre campus fictif", "salle", "site_nom"),
+        "batiment_nom": ("Autre bâtiment fictif", "salle", "batiment_nom"),
+        "salle_id": (env_sync["salle2"].pk, "salle", "syget_salle_id"),
+        "formateur_referentiel_id": (env_sync["ens2"].pk, "enseignant", "syget_formateur_id"),
+        "formateur_nom": ("NOM MODIFIÉ", "enseignant", "nom"),
+        "formateur_prenom": ("Prénom modifié", "enseignant", "prenom"),
+        "formateur_email": ("autre@example.invalid", "enseignant", "email"),
+        "duree_minutes": (121, "programmation", "duree_minutes"),
+        "espace_formateur_nom": (f" {seance.formateur_nom} ", "enseignant", "nom"),
+    }
+    valeur, section, cle = modifications[champ]
+    donnees["formateur_nom" if champ == "espace_formateur_nom" else champ] = valeur
+
+    with transaction.atomic():
+        sanctuarisees, registres = preparer_regeneration_groupe(seance.groupe_id)
+        assert not sanctuarisees
+        nouvelle = Seance.objects.create(**donnees)
+        reconcilier_registres_apres_regeneration(seance.groupe_id, [nouvelle], registres)
+
+    registre.refresh_from_db()
+    assert registre.seance_id == nouvelle.pk
+    assert (registre.statut, registre.version) == ("MODIFIEE", 2)
+    evenement = SyncOutboxEvent.objects.get(registre=registre, event_type="SEANCE_MODIFIEE")
+    assert evenement.payload[section][cle] == valeur
+
+
+@pytest.mark.django_db
+def test_regeneration_identique_conserve_identite_sans_evenement_supplementaire(env_sync):
+    ancienne = env_sync["seance"]
+    registre, publication = publier_seance(ancienne)
+    donnees = _donnees_seance_pour_regeneration(ancienne)
+    ancien_id = ancienne.pk
+    with transaction.atomic():
+        sanctuarisees, registres = preparer_regeneration_groupe(ancienne.groupe_id)
+        assert not sanctuarisees
+        nouvelle = Seance.objects.create(**donnees)
+        reconcilier_registres_apres_regeneration(ancienne.groupe_id, [nouvelle], registres)
+    registre.refresh_from_db()
+    assert nouvelle.pk != ancien_id and registre.seance_id == nouvelle.pk
+    assert registre.version == 1 and registre.statut == "PUBLIEE"
+    assert list(SyncOutboxEvent.objects.filter(registre=registre)) == [publication]
+    assert publication.payload["seance_syget_id"] == ancien_id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cloturee", [False, True])
+def test_regeneration_refuse_cles_logiques_dupliquees_sans_perte(env_sync, cloturee):
+    premiere = env_sync["seance"]
+    registre_1, _ = publier_seance(premiere)
+    donnees = _donnees_seance_pour_regeneration(premiere)
+    donnees["date"] += datetime.timedelta(days=1)
+    deuxieme = Seance.objects.create(**donnees)
+    registre_2, _ = publier_seance(deuxieme)
+    # Simuler un historique déjà incohérent, sans le corriger automatiquement.
+    registre_2.cle_logique = registre_1.cle_logique
+    registre_2.save(update_fields=["cle_logique"])
+    if cloturee:
+        notifier_etat_pointage_depuis_presences_qr(str(registre_1.seance_uuid), etat_pointage="CLOTUREE")
+    nombre_avant = SyncOutboxEvent.objects.count()
+
+    with pytest.raises(ValidationError, match="clés logiques"):
+        PlanningService(SeanceRepository()).generer_pour_groupe(premiere.groupe_id)
+    registre_1.refresh_from_db()
+    registre_2.refresh_from_db()
+    assert registre_1.seance_id == premiere.pk and registre_2.seance_id == deuxieme.pk
+    assert Seance.objects.filter(pk__in=[premiere.pk, deuxieme.pk]).count() == 2
+    assert SyncOutboxEvent.objects.count() == nombre_avant
+
+
+@pytest.mark.django_db
+def test_regeneration_annule_integralement_en_cas_d_erreur_apres_reconciliation(env_sync, monkeypatch):
+    from apps.injs_lmd.services import sync_presences
+
+    ancienne = env_sync["seance"]
+    ancien_id = ancienne.pk
+    registre, publication = publier_seance(ancienne)
+    original = sync_presences.reconcilier_registres_apres_regeneration
+
+    def echouer_apres_reconciliation(*args, **kwargs):
+        original(*args, **kwargs)
+        raise RuntimeError("erreur fictive après réconciliation")
+
+    monkeypatch.setattr(sync_presences, "reconcilier_registres_apres_regeneration", echouer_apres_reconciliation)
+    with pytest.raises(RuntimeError, match="erreur fictive"):
+        PlanningService(SeanceRepository()).generer_pour_groupe(ancienne.groupe_id)
+    registre.refresh_from_db()
+    assert registre.seance_id == ancien_id and registre.statut == "PUBLIEE" and registre.version == 1
+    assert list(Seance.objects.filter(groupe_id=ancienne.groupe_id).values_list("pk", flat=True)) == [ancien_id]
+    assert list(SyncOutboxEvent.objects.filter(registre=registre)) == [publication]
+
+
+@pytest.mark.django_db
+def test_publications_individuelles_sequentielles_n_attribuent_pas_la_meme_cle(env_sync):
+    premiere = env_sync["seance"]
+    registre_1, _ = publier_seance(premiere)
+    donnees = _donnees_seance_pour_regeneration(premiere)
+    donnees["date"] += datetime.timedelta(days=1)
+    registre_2, _ = publier_seance(Seance.objects.create(**donnees))
+    assert registre_1.cle_logique != registre_2.cle_logique
+
+
+@pytest.mark.django_db
+def test_regeneration_reserve_la_cle_de_la_seance_cloturee_pas_necessairement_la_premiere(env_sync):
+    premiere = env_sync["seance"]
+    registre_1, _ = publier_seance(premiere)
+    donnees = _donnees_seance_pour_regeneration(premiere)
+    donnees_2 = {**donnees, "date": donnees["date"] + datetime.timedelta(days=1)}
+    deuxieme = Seance.objects.create(**donnees_2)
+    registre_2, _ = publier_seance(deuxieme, rang=2)
+    notifier_etat_pointage_depuis_presences_qr(str(registre_2.seance_uuid), etat_pointage="CLOTUREE")
+    donnees["heure_debut"] = datetime.time(9, 0)
+    donnees["heure_fin"] = datetime.time(11, 0)
+
+    with transaction.atomic():
+        sanctuarisees, registres = preparer_regeneration_groupe(premiere.groupe_id)
+        assert [s.pk for s in sanctuarisees] == [deuxieme.pk]
+        nouvelle = Seance.objects.create(**donnees)
+        reconcilier_registres_apres_regeneration(premiere.groupe_id, [nouvelle], registres)
+
+    registre_1.refresh_from_db()
+    registre_2.refresh_from_db()
+    assert registre_1.seance_id == nouvelle.pk and registre_1.statut == "MODIFIEE"
+    assert registre_2.seance_id == deuxieme.pk and registre_2.statut == "CLOTUREE"
+    assert registre_1.cle_logique != registre_2.cle_logique
+    assert not SyncOutboxEvent.objects.filter(registre=registre_1, event_type="SEANCE_ANNULEE").exists()
+    assert SyncOutboxEvent.objects.filter(registre=registre_1, event_type="SEANCE_MODIFIEE").count() == 1
+
+
+@pytest.mark.django_db
+def test_reprogrammation_ne_reattribue_pas_une_seance_deja_publiee(env_sync):
+    ancienne = env_sync["seance"]
+    donnees = _donnees_seance_pour_regeneration(ancienne)
+    origine, _ = publier_seance(ancienne)
+    annuler_ou_supprimer_seance(ancienne)
+    origine.refresh_from_db()
+    donnees["date"] += datetime.timedelta(days=2)
+    nouvelle = Seance.objects.create(**donnees)
+    cible, evenement = publier_seance(nouvelle)
+    nombre_avant = SyncOutboxEvent.objects.count()
+
+    with pytest.raises(ValidationError):
+        reprogrammer_seance_annulee(origine, nouvelle)
+    cible.refresh_from_db()
+    assert cible.seance_origine_id is None
+    assert cible.statut == "PUBLIEE" and cible.version == 1
+    assert SyncOutboxEvent.objects.count() == nombre_avant
+    assert evenement.event_type == "SEANCE_PUBLIEE"
+
+
+@pytest.mark.django_db
+def test_reprogrammation_relit_origine_avant_utilisation(env_sync):
+    ancienne = env_sync["seance"]
+    donnees = _donnees_seance_pour_regeneration(ancienne)
+    origine, _ = publier_seance(ancienne)
+    annuler_ou_supprimer_seance(ancienne)
+    origine.refresh_from_db()
+    assert origine.statut == "ANNULEE"
+    notifier_etat_pointage_depuis_presences_qr(str(origine.seance_uuid), etat_pointage="CLOTUREE")
+    # L'objet en mémoire n'a volontairement pas été rafraîchi.
+    assert origine.statut == "ANNULEE"
+    donnees["date"] += datetime.timedelta(days=2)
+    nouvelle = Seance.objects.create(**donnees)
+    nombre_avant = SyncOutboxEvent.objects.count()
+
+    with pytest.raises(ValidationError):
+        reprogrammer_seance_annulee(origine, nouvelle)
+    assert not hasattr(nouvelle, "registre_publication")
+    assert SyncOutboxEvent.objects.count() == nombre_avant
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("passer_objet_perime", [False, True])
+def test_synchronisation_snapshot_refuse_une_cloture_relue_sous_verrou(env_sync, passer_objet_perime):
+    seance = env_sync["seance"]
+    registre, _ = publier_seance(seance)
+    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE")
+    # Une écriture ORM directe peut contourner les services : elle sert ici à
+    # vérifier que le synchroniseur ne réécrit pas le snapshot déjà clôturé.
+    date_initiale = seance.date
+    Seance.objects.filter(pk=seance.pk).update(date=date_initiale + datetime.timedelta(days=7))
+    arguments = {"registre_existant": registre} if passer_objet_perime else {}
+    with pytest.raises(SeanceVerrouilleeError):
+        synchroniser_snapshot_registre(seance, **arguments)
+    registre.refresh_from_db()
+    assert registre.snapshot_date == date_initiale
+    assert (registre.statut, registre.etat_pointage, registre.version) == ("CLOTUREE", "CLOTUREE", 2)

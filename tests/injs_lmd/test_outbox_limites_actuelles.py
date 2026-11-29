@@ -78,7 +78,7 @@ def test_echec_suivi_dun_evenement_delivre_et_relance_avant_next_retry(evenement
 
 
 @pytest.mark.django_db
-def test_livraisons_entrelacees_peuvent_redelivrer_et_ecraser_le_statut(evenement, settings):
+def test_livraisons_entrelacees_peuvent_redelivrer_sans_retrograder_le_statut(evenement, settings):
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     transmissions = []
 
@@ -100,10 +100,70 @@ def test_livraisons_entrelacees_peuvent_redelivrer_et_ecraser_le_statut(evenemen
         ("exterieur", evenement.idempotency_key),
         ("interieur", evenement.idempotency_key),
     ]
-    assert exterieur["failed"] == 1
-    assert evenement.statut_livraison == "FAILED"
-    assert evenement.tentatives == 1  # deux envois, mais une mise à jour a été écrasée
-    assert evenement.delivered_at is None
+    assert exterieur["failed"] == 1  # résultat HTTP de cette tentative, pas l'état final de l'événement
+    assert evenement.statut_livraison == "DELIVERED"
+    assert evenement.tentatives == 2
+    assert evenement.code_http_dernier == 202
+    assert evenement.delivered_at is not None
+    assert evenement.next_retry_at is None
+
+
+@pytest.mark.django_db
+def test_acquittement_pull_pendant_un_push_en_echec_nest_pas_ecrase(evenement, settings, client):
+    settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
+    settings.SYGET_INTEROP_API_TOKEN = "jeton-fictif-pull"
+
+    def acquitter_puis_echouer(*_args):
+        response = client.post(
+            f"/api/interop/evenements/{evenement.pk}/acquitter/",
+            HTTP_AUTHORIZATION="Bearer jeton-fictif-pull",
+        )
+        assert response.status_code == 200
+        return 503, ""
+
+    bilan = livrer_evenements_outbox_vers_presences_qr(webhook_url=URL_TEST, transport=acquitter_puis_echouer)
+    evenement.refresh_from_db()
+    assert bilan["failed"] == 1
+    assert evenement.consomme_par_pull is True
+    assert evenement.statut_livraison == "DELIVERED"
+    assert evenement.tentatives == 1
+    assert evenement.delivered_at is not None
+    assert evenement.next_retry_at is None
+
+
+@pytest.mark.django_db
+def test_acquittement_pull_apres_echec_efface_la_relance_et_preserve_la_premiere_date(evenement, settings, client):
+    settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
+    settings.SYGET_INTEROP_API_TOKEN = "jeton-fictif-pull"
+    auth = {"HTTP_AUTHORIZATION": "Bearer jeton-fictif-pull"}
+    bilan = livrer_evenements_outbox_vers_presences_qr(webhook_url=URL_TEST, transport=lambda *_args: (503, ""))
+    evenement.refresh_from_db()
+    assert bilan["failed"] == 1 and evenement.next_retry_at is not None
+    chemin = f"/api/interop/evenements/{evenement.pk}/acquitter/"
+    assert client.post(chemin, **auth).status_code == 200
+    evenement.refresh_from_db()
+    premiere_date = evenement.delivered_at
+    assert premiere_date is not None
+    assert evenement.next_retry_at is None
+    assert evenement.statut_livraison == "DELIVERED" and evenement.consomme_par_pull
+    # Le dernier résultat HTTP reste une information historique sur le push.
+    assert evenement.code_http_dernier == 503 and evenement.derniere_erreur == "HTTP 503"
+    assert client.post(chemin, **auth).status_code == 200
+    evenement.refresh_from_db()
+    assert evenement.delivered_at == premiere_date
+    assert client.post("/api/interop/evenements/999999999/acquitter/", **auth).status_code == 404
+
+
+@pytest.mark.django_db
+def test_compteur_de_tentatives_sature_sans_debordement(evenement, settings):
+    settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
+    evenement.tentatives = 32767
+    evenement.save(update_fields=["tentatives"])
+    bilan = livrer_evenements_outbox_vers_presences_qr(webhook_url=URL_TEST, transport=lambda *_args: (202, ""))
+    evenement.refresh_from_db()
+    assert bilan["delivered"] == 1
+    assert evenement.tentatives == 32767
+    assert evenement.statut_livraison == "DELIVERED"
 
 
 @pytest.mark.django_db

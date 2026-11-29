@@ -3,9 +3,10 @@ Configuration Django unique.
 
 - Développement : Postgres (variables POSTGRES_*), DEBUG activé par défaut.
 - Tests : SQLite (fichier `test.sqlite3`) si `pytest` charge ce module ou si
-  `DJANGO_USE_SQLITE=1`.
+  `DJANGO_USE_SQLITE=1`, uniquement hors production.
 - Production : `DJANGO_PRODUCTION=1`, `DJANGO_SECRET_KEY` et `ALLOWED_HOSTS`
-  obligatoires, options de sécurité HTTPS activées.
+  obligatoires, options de sécurité HTTPS activées. SQLite, pytest et la commande
+  Django `test` sont refusés.
 """
 
 from __future__ import annotations
@@ -24,7 +25,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def _env_bool(name: str, default: str = "false") -> bool:
-    return os.environ.get(name, default).lower() in ("1", "true", "yes", "on")
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_bool_critique(name: str) -> bool:
+    valeur = os.environ.get(name, "").strip().lower()
+    if valeur in ("1", "true", "yes", "on"):
+        return True
+    if valeur in ("", "0", "false", "no", "off"):
+        return False
+    raise ImproperlyConfigured(f"{name} doit être un booléen reconnu (1/0, true/false, yes/no ou on/off).")
 
 
 def _pg_env(postgres_name: str, legacy_db_name: str, default: str) -> str:
@@ -55,9 +65,16 @@ def _pg_required(postgres_name: str, legacy_db_name: str) -> str:
     raise ImproperlyConfigured(f"Variable obligatoire manquante: {postgres_key} (ou {legacy_key} pour compatibilité).")
 
 
-IS_PRODUCTION = _env_bool("DJANGO_PRODUCTION")
-# pytest importe ce module après avoir chargé `pytest` ; SQLite évite Postgres en CI.
-USE_SQLITE = _env_bool("DJANGO_USE_SQLITE") or ("pytest" in sys.modules)
+IS_PRODUCTION = _env_bool_critique("DJANGO_PRODUCTION")
+_SQLITE_EXPLICITE = _env_bool_critique("DJANGO_USE_SQLITE")
+# Ne jamais laisser un réglage de démonstration désactiver les protections de
+# production. Refuser aussi pytest et la commande Django « test » : ils ne
+# doivent pas créer ou supprimer de base à partir de paramètres de production.
+_COMMANDE_TEST_DJANGO = len(sys.argv) > 1 and sys.argv[1] == "test"
+if IS_PRODUCTION and (_SQLITE_EXPLICITE or "pytest" in sys.modules or _COMMANDE_TEST_DJANGO):
+    raise ImproperlyConfigured("DJANGO_PRODUCTION est incompatible avec DJANGO_USE_SQLITE, pytest et la commande test.")
+# Hors production, pytest utilise SQLite pour ne pas dépendre de Postgres en CI.
+USE_SQLITE = _SQLITE_EXPLICITE or ("pytest" in sys.modules)
 
 # Interopérabilité facultative : aucune URL ni aucun secret n'est inventé par défaut.
 # Les secrets sont fournis par l'environnement de déploiement, jamais par le dépôt.
@@ -190,7 +207,9 @@ if USE_SQLITE:
     }
 elif IS_PRODUCTION:
     DEBUG = False
-    SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
+    SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
+    if not SECRET_KEY.strip() or SECRET_KEY.strip() in {"changeme-test-only", "changeme-in-production"}:
+        raise ImproperlyConfigured("DJANGO_SECRET_KEY doit être défini avec une valeur dédiée en production.")
     ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()]
     if not ALLOWED_HOSTS:
         raise ImproperlyConfigured("ALLOWED_HOSTS doit être défini en production.")

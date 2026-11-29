@@ -89,6 +89,25 @@ def test_rejeu_cloture_ne_cree_ni_version_ni_evenement_ni_instantane_supplementa
 
 
 @pytest.mark.django_db
+def test_depublication_recharge_la_version_dun_registre_perime(registre):
+    SeancePublicationRegistry.objects.filter(pk=registre.pk).update(statut="MODIFIEE", version=7)
+    evenement = depublier_seance(registre)
+    registre.refresh_from_db()
+    assert (registre.statut, registre.version) == ("DEPUBLIEE", 8)
+    assert (evenement.event_type, evenement.seance_version) == ("SEANCE_DEPUBLIEE", 8)
+    assert evenement.payload["version"] == 8
+
+
+@pytest.mark.django_db
+def test_depublication_ne_recree_pas_un_registre_supprime(registre):
+    identifiant = registre.pk
+    SeancePublicationRegistry.objects.filter(pk=identifiant).delete()
+    with pytest.raises(ValidationError, match="actuellement publiée"):
+        depublier_seance(registre)
+    assert not SeancePublicationRegistry.objects.filter(pk=identifiant).exists()
+
+
+@pytest.mark.django_db
 def test_notification_ancienne_ne_deverrouille_pas_une_seance_ouverte(registre, appeler):
     assert appeler({"etat_pointage": "OUVERTE_EN_COURS", "nb_pointages": 0}).status_code == 200
     reponse = appeler({"etat_pointage": "AUCUN", "nb_pointages": 0})

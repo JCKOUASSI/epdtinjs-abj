@@ -317,16 +317,145 @@ def test_caracterisation_attendus_unions_sans_filtre_dinscription(session_synthe
 
 
 @pytest.mark.django_db
-def test_caracterisation_fallback_identifiant_sans_filtre_source(session_synthetique):
-    """Un mapping de référentiel peut être repris ; ce n'est pas une preuve Participant."""
+def test_fallback_ignore_les_correspondances_dune_autre_source(session_synthetique):
     _seance, registre = session_synthetique
-    AuditeurProfilLMD.objects.filter(auditeur_id=900001).update(injs_participant_id="")
+    AuditeurProfilLMD.objects.filter(auditeur_id=900001).update(injs_participant_id="", dossier_etudiant_uuid=None)
     ExternalEntityMapping.objects.create(
         entity_type=ExternalEntityMapping.EntityType.AUDITEUR,
         source_system=ExternalEntityMapping.SourceSystem.REFERENTIEL_OFFICIEL_INJS,
         syget_id=900001,
         external_id="reference-fictive-non-attestee",
+        external_uuid=UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+    )
+    attendu = resoudre_auditeurs_attendus(registre)[0]
+    assert attendu["syget_auditeur_id"] == 900001
+    assert attendu["injs_participant_id"] == ""
+    assert attendu["dossier_etudiant_uuid"] is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source_autre_creee_en_premier", [True, False])
+def test_fallback_utilise_la_source_injs_sans_dependre_de_lordre(session_synthetique, source_autre_creee_en_premier):
+    _seance, registre = session_synthetique
+    AuditeurProfilLMD.objects.filter(auditeur_id=900001).update(injs_participant_id="", dossier_etudiant_uuid=None)
+    dossier = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    sources = [
+        (ExternalEntityMapping.SourceSystem.INJS_LMD, "injs-fictif"),
+        (ExternalEntityMapping.SourceSystem.PRESENCES_QR, "autre-fictif"),
+    ]
+    if source_autre_creee_en_premier:
+        sources.reverse()
+    for source, identifiant in sources:
+        ExternalEntityMapping.objects.create(
+            entity_type=ExternalEntityMapping.EntityType.AUDITEUR,
+            source_system=source,
+            syget_id=900001,
+            external_id=identifiant,
+            external_uuid=dossier if source == ExternalEntityMapping.SourceSystem.INJS_LMD else None,
+        )
+    attendu = resoudre_auditeurs_attendus(registre)[0]
+    assert (attendu["injs_participant_id"], attendu["dossier_etudiant_uuid"]) == ("injs-fictif", str(dossier))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("conflit", ["participant", "dossier"])
+def test_identifiants_contradictoires_sont_masques_sans_modifier_les_sources(session_synthetique, conflit):
+    _seance, registre = session_synthetique
+    dossier = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    autre_dossier = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+    profil = AuditeurProfilLMD.objects.get(auditeur_id=900001)
+    profil.dossier_etudiant_uuid = dossier
+    profil.save(update_fields=["dossier_etudiant_uuid"])
+    mapping = ExternalEntityMapping.objects.create(
+        entity_type=ExternalEntityMapping.EntityType.AUDITEUR,
+        source_system=ExternalEntityMapping.SourceSystem.INJS_LMD,
+        syget_id=900001,
+        external_id="autre-id" if conflit == "participant" else profil.injs_participant_id,
+        external_uuid=autre_dossier if conflit == "dossier" else dossier,
+    )
+    attendu = resoudre_auditeurs_attendus(registre)[0]
+    assert (attendu["injs_participant_id"], attendu["dossier_etudiant_uuid"]) == ("", None)
+    profil.refresh_from_db()
+    mapping.refresh_from_db()
+    assert (profil.injs_participant_id, profil.dossier_etudiant_uuid) == ("850001", dossier)
+    assert mapping.external_id == ("autre-id" if conflit == "participant" else "850001")
+    assert mapping.external_uuid == (autre_dossier if conflit == "dossier" else dossier)
+
+
+@pytest.mark.django_db
+def test_identifiant_participant_duplique_dans_deux_profils_est_masque_pour_les_deux(session_synthetique):
+    _seance, registre = session_synthetique
+    AuditeurProfilLMD.objects.filter(auditeur_id=900002).update(injs_participant_id="850001")
+    attendus = resoudre_auditeurs_attendus(registre)
+    assert [(a["injs_participant_id"], a["dossier_etudiant_uuid"]) for a in attendus] == [("", None), ("", None)]
+    assert AuditeurProfilLMD.objects.filter(injs_participant_id="850001").count() == 2
+
+
+@pytest.mark.django_db
+def test_identifiant_duplique_hors_du_groupe_est_egalement_masque(session_synthetique):
+    _seance, registre = session_synthetique
+    autre = Auditeur.objects.create(matricule="HORS-GROUPE", nom="HORS", prenom="Groupe")
+    AuditeurProfilLMD.objects.create(auditeur=autre, injs_participant_id="850001")
+    attendus = resoudre_auditeurs_attendus(registre)
+    assert [a["injs_participant_id"] for a in attendus] == ["", "850002"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("collision", ["id", "dossier"])
+def test_collision_entre_profil_et_mapping_dune_autre_personne_est_masquee(session_synthetique, collision):
+    _seance, registre = session_synthetique
+    dossier = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    if collision == "dossier":
+        AuditeurProfilLMD.objects.filter(auditeur_id=900001).update(dossier_etudiant_uuid=dossier)
+    ExternalEntityMapping.objects.create(
+        entity_type=ExternalEntityMapping.EntityType.AUDITEUR,
+        source_system=ExternalEntityMapping.SourceSystem.INJS_LMD,
+        syget_id=900002,
+        external_id="850001" if collision == "id" else "850002",
+        external_uuid=dossier if collision == "dossier" else None,
     )
     attendus = resoudre_auditeurs_attendus(registre)
-    assert attendus[0]["syget_auditeur_id"] == 900001
-    assert attendus[0]["injs_participant_id"] == "reference-fictive-non-attestee"
+    assert [(a["injs_participant_id"], a["dossier_etudiant_uuid"]) for a in attendus] == [("", None), ("", None)]
+
+
+@pytest.mark.django_db
+def test_collision_dans_une_source_differente_nest_pas_utilisee(session_synthetique):
+    _seance, registre = session_synthetique
+    ExternalEntityMapping.objects.create(
+        entity_type=ExternalEntityMapping.EntityType.AUDITEUR,
+        source_system=ExternalEntityMapping.SourceSystem.PRESENCES_QR,
+        syget_id=900002,
+        external_id="850001",
+    )
+    attendus = resoudre_auditeurs_attendus(registre)
+    assert [a["injs_participant_id"] for a in attendus] == ["850001", "850002"]
+
+
+@pytest.mark.django_db
+def test_identifiants_concordants_sont_conserves(session_synthetique):
+    _seance, registre = session_synthetique
+    dossier = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    AuditeurProfilLMD.objects.filter(auditeur_id=900001).update(dossier_etudiant_uuid=dossier)
+    ExternalEntityMapping.objects.create(
+        entity_type=ExternalEntityMapping.EntityType.AUDITEUR,
+        source_system=ExternalEntityMapping.SourceSystem.INJS_LMD,
+        syget_id=900001,
+        external_id="850001",
+        external_uuid=dossier,
+    )
+    attendu = resoudre_auditeurs_attendus(registre)[0]
+    assert (attendu["injs_participant_id"], attendu["dossier_etudiant_uuid"]) == ("850001", str(dossier))
+
+
+@pytest.mark.django_db
+def test_cloture_conserve_linstantane_historique_meme_si_les_mappings_changent(session_synthetique):
+    from apps.injs_lmd.models import InstantaneAttendusSeance, SeancePublicationRegistry
+
+    _seance, registre = session_synthetique
+    historique = [{"injs_participant_id": "valeur-historique", "dossier_etudiant_uuid": None}]
+    InstantaneAttendusSeance.objects.create(
+        registre=registre, version_seance=1, motif="CLOTURE", effectif=1, attendus_json=historique
+    )
+    registre.statut = SeancePublicationRegistry.StatutPublication.CLOTUREE
+    registre.save(update_fields=["statut"])
+    assert resoudre_auditeurs_attendus(registre) == historique

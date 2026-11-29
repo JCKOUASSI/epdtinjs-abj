@@ -16,6 +16,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models.functions import Coalesce
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -235,14 +236,18 @@ class InteropEvenementAcquitterAPIView(View):
         denied = _verifier_acces_interop(request, write=True)
         if denied:
             return denied
-        evt = SyncOutboxEvent.objects.filter(pk=event_id).first()
-        if evt is None:
+        # Un push peut acquitter cet événement simultanément. Préserver la
+        # première date déjà enregistrée sans relire puis écraser une valeur
+        # périmée ; supprimer l'échéance de relance devenue sans objet.
+        modifie = SyncOutboxEvent.objects.filter(pk=event_id).update(
+            consomme_par_pull=True,
+            statut_livraison=SyncOutboxEvent.DeliveryStatus.DELIVERED,
+            delivered_at=Coalesce("delivered_at", timezone.now()),
+            next_retry_at=None,
+        )
+        if not modifie:
             return JsonResponse({"detail": "Événement introuvable."}, status=404)
-        evt.consomme_par_pull = True
-        evt.statut_livraison = SyncOutboxEvent.DeliveryStatus.DELIVERED
-        evt.delivered_at = evt.delivered_at or timezone.now()
-        evt.save(update_fields=["consomme_par_pull", "statut_livraison", "delivered_at"])
-        return JsonResponse({"id": evt.pk, "status": "acquitte"})
+        return JsonResponse({"id": event_id, "status": "acquitte"})
 
 
 @method_decorator(csrf_exempt, name="dispatch")

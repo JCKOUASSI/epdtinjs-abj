@@ -5,7 +5,8 @@ build-backend = "setuptools.backends.legacy:build"
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-extend-exclude = ["*/migrations/*"]
+# Les preuves synthétiques figées ne sont pas du code produit à reformater.
+extend-exclude = ["*/migrations/*", ".travail-synthetique-injs-helper"]
 
 [tool.ruff.lint]
 select = ["E", "F"]
@@ -14,7 +15,7 @@ ignore = ["E501"]
 [tool.black]
 line-length = 120
 target-version = ["py312"]
-extend-exclude = "/(\\.tmp)/"
+extend-exclude = "/(\\.tmp|\\.travail-synthetique-injs-helper)/"
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"

@@ -99,7 +99,7 @@ class GroupePlanningOrchestrator:
         effectif_groupe = groupe.nb_auditeurs
 
         seances_sanctuarisees: list[Seance] = []
-        registres_reconciliables: dict = {}
+        registres_reconciliables = None
         if not dry_run and not for_preview:
             from apps.injs_lmd.services.sync_presences import preparer_regeneration_groupe
 

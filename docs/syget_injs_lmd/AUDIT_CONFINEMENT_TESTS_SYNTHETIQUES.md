@@ -1,5 +1,7 @@
 # Audit du confinement des essais synthétiques
 
+> **État postérieur :** un faux bilan et la limite d'un contrôle par groupe de processus ont été mis en évidence sur des variantes fictives de la V2. Les lanceurs historiques et la V2 ne sont pas validés pour des suites : ne pas les utiliser pour exécuter du code non fiable. Le nouvel [oracle externe de réponses](../../scripts/oracle_externe_contrat_syget.py) ne lance aucun sujet et ne prouve ni confinement ni nettoyage ; un environnement dédié et une revue indépendante restent nécessaires.
+
 ## Rectification importante
 
 Les résultats locaux précédemment rapportés pour les suites pures restent les résultats observés dans leurs journaux, mais leur **confinement en écriture n'était pas entièrement démontré**. Les qualifier de « lecture seule » ou de confinement complet était trop affirmatif. Ils ne prouvent pas le respect de toutes les garanties demandées pour une exécution dans INJS ; aucun de ces résultats n'est une validation INJS ou E2E.

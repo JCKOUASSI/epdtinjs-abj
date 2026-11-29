@@ -7,6 +7,7 @@ from typing import Optional
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
@@ -542,19 +543,6 @@ class SeanceUpdateView(PlanningWriteAccessMixin, View):
             Seance.objects.select_related("groupe__formation").filter(groupe__formation_id__in=formation_ids),
             pk=pk,
         )
-        avant = {
-            "date": seance.date.isoformat(),
-            "heure_debut": seance.heure_debut.isoformat(),
-            "heure_fin": seance.heure_fin.isoformat(),
-            "salle_nom": seance.salle_nom,
-            "formateur_nom": seance.formateur_nom,
-            "formateur_prenom": seance.formateur_prenom,
-            "formateur_numero": seance.formateur_numero,
-            "formateur_email": seance.formateur_email,
-            "formateur_telephone": seance.formateur_telephone,
-            "formateur_organisation": seance.formateur_organisation,
-            "module_id": seance.module_id,
-        }
         form = SeanceForm(request.POST, instance=seance, formation=seance.groupe.formation)
         if form.is_valid():
             from apps.injs_lmd.models import SeancePublicationRegistry
@@ -567,45 +555,64 @@ class SeanceUpdateView(PlanningWriteAccessMixin, View):
 
             confirmer_proche = request.POST.get("confirmer_seance_proche") == "1"
             try:
-                verifier_seance_modifiable(seance, confirmer_seance_proche=confirmer_proche)
+                with transaction.atomic():
+                    # Le ModelForm a déjà modifié son instance en mémoire lors
+                    # de is_valid(). Relire l'ancienne séance sous le verrou du
+                    # registre avant tout changement ou comparaison.
+                    reg_avant = (
+                        SeancePublicationRegistry.objects.select_for_update().filter(seance_id=seance.pk).first()
+                    )
+                    seance_avant = Seance.objects.get(pk=seance.pk)
+                    verifier_seance_modifiable(reg_avant or seance_avant, confirmer_seance_proche=confirmer_proche)
+                    empreinte_avant = _empreinte_metier_seance(seance_avant, reg_avant)
+                    avant = {
+                        "date": seance_avant.date.isoformat(),
+                        "heure_debut": seance_avant.heure_debut.isoformat(),
+                        "heure_fin": seance_avant.heure_fin.isoformat(),
+                        "salle_nom": seance_avant.salle_nom,
+                        "formateur_nom": seance_avant.formateur_nom,
+                        "formateur_prenom": seance_avant.formateur_prenom,
+                        "formateur_numero": seance_avant.formateur_numero,
+                        "formateur_email": seance_avant.formateur_email,
+                        "formateur_telephone": seance_avant.formateur_telephone,
+                        "formateur_organisation": seance_avant.formateur_organisation,
+                        "module_id": seance_avant.module_id,
+                    }
+                    seance = form.save(commit=False)
+                    dt_debut = datetime.datetime.combine(seance.date, seance.heure_debut)
+                    dt_fin = datetime.datetime.combine(seance.date, seance.heure_fin)
+                    seance.duree_minutes = int((dt_fin - dt_debut).total_seconds() // 60)
+                    seance.save()
+                    enregistrer_modification_seance(
+                        seance,
+                        empreinte_avant=empreinte_avant,
+                        confirmer_seance_proche=confirmer_proche,
+                    )
+                    _log_planning_action(
+                        request,
+                        PlanningAuditLog.Action.UPDATE,
+                        groupe=seance.groupe,
+                        seance=seance,
+                        details={
+                            "avant": avant,
+                            "apres": {
+                                "date": seance.date.isoformat(),
+                                "heure_debut": seance.heure_debut.isoformat(),
+                                "heure_fin": seance.heure_fin.isoformat(),
+                                "salle_nom": seance.salle_nom,
+                                "formateur_nom": seance.formateur_nom,
+                                "formateur_prenom": seance.formateur_prenom,
+                                "formateur_numero": seance.formateur_numero,
+                                "formateur_email": seance.formateur_email,
+                                "formateur_telephone": seance.formateur_telephone,
+                                "formateur_organisation": seance.formateur_organisation,
+                                "module_id": seance.module_id,
+                            },
+                        },
+                    )
             except SeanceVerrouilleeError as exc:
                 messages.error(request, str(exc.message if hasattr(exc, "message") else exc))
                 return redirect("seances:preview", groupe_pk=seance.groupe_id)
-
-            reg_avant = SeancePublicationRegistry.objects.filter(seance_id=seance.pk).first()
-            empreinte_avant = _empreinte_metier_seance(seance, reg_avant)
-            seance = form.save(commit=False)
-            dt_debut = datetime.datetime.combine(seance.date, seance.heure_debut)
-            dt_fin = datetime.datetime.combine(seance.date, seance.heure_fin)
-            seance.duree_minutes = int((dt_fin - dt_debut).total_seconds() // 60)
-            seance.save()
-            enregistrer_modification_seance(
-                seance,
-                empreinte_avant=empreinte_avant,
-                confirmer_seance_proche=confirmer_proche,
-            )
-            _log_planning_action(
-                request,
-                PlanningAuditLog.Action.UPDATE,
-                groupe=seance.groupe,
-                seance=seance,
-                details={
-                    "avant": avant,
-                    "apres": {
-                        "date": seance.date.isoformat(),
-                        "heure_debut": seance.heure_debut.isoformat(),
-                        "heure_fin": seance.heure_fin.isoformat(),
-                        "salle_nom": seance.salle_nom,
-                        "formateur_nom": seance.formateur_nom,
-                        "formateur_prenom": seance.formateur_prenom,
-                        "formateur_numero": seance.formateur_numero,
-                        "formateur_email": seance.formateur_email,
-                        "formateur_telephone": seance.formateur_telephone,
-                        "formateur_organisation": seance.formateur_organisation,
-                        "module_id": seance.module_id,
-                    },
-                },
-            )
             messages.success(request, "Séance mise à jour.")
         else:
             messages.error(request, f"Erreur modification séance: {form.errors}")

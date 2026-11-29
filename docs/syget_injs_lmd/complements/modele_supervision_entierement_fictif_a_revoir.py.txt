@@ -1,0 +1,177 @@
+#!/usr/bin/python3.11
+"""Machine à états pédagogique et pure : aucune opération de supervision réelle.
+
+Elle ne lance pas de processus, n'ouvre pas de fichier, ne lit ni n'écrit de
+cgroup et ne supervise pas le candidat V2. Chaque entrée et chaque « action »
+est une valeur fictive fournie en mémoire par le vérificateur associé.
+
+Les préconditions sont supposées, pas vérifiées sur la machine : même un état
+final favorable du modèle ne prouve ni confinement, ni exécution de suite, ni
+nettoyage réel. Ne pas relier ce modèle à une exécution réelle de projet.
+"""
+import sys
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    raise SystemExit("Python système -I -B -S sans optimisation requis")
+
+from dataclasses import dataclass
+import json
+
+
+@dataclass(frozen=True)
+class Scenario:
+    nom: str
+    cgroup_dedie: bool = True
+    superviseur_exterieur: bool = True
+    identite_initiale_epinglee: bool = True
+    placement_sans_fenetre: bool = True
+    migration_hors_perimetre_interdite: bool = True
+    arrivees_externes_interdites: bool = True
+    recolteur_competent: bool = True
+    placement: str = "confirme"
+    execution: str = "conforme"
+    gardien: str = "vivant"
+    porte_lancements: str = "fermee"
+    identite_avant_signal: str = "confirmee"
+    signal_cgroup: str = "ok"
+    identite_avant_lecture: str = "confirmee"
+    evenements: tuple = ("populated 1\nfrozen 0\n", "populated 0\nfrozen 0\n")
+    recolte: str = "ok"
+
+
+PRECONDITIONS = (
+    "cgroup_dedie", "superviseur_exterieur", "identite_initiale_epinglee", "placement_sans_fenetre",
+    "migration_hors_perimetre_interdite", "arrivees_externes_interdites", "recolteur_competent",
+)
+ENUMS = {
+    "placement": {"confirme", "incertain"},
+    "execution": {"conforme", "rejet", "expiration", "parent_disparu"},
+    "gardien": {"vivant", "perdu"},
+    "porte_lancements": {"fermee", "echec", "inconnue"},
+    "identite_avant_signal": {"confirmee", "changee", "inconnue"},
+    "signal_cgroup": {"ok", "refus", "partiel", "inconnu"},
+    "identite_avant_lecture": {"confirmee", "changee", "inconnue"},
+    "recolte": {"ok", "echec", "inconnue"},
+}
+
+
+def valider_entree(s):
+    if not isinstance(s, Scenario) or type(s.nom) is not str or not s.nom:
+        raise ValueError("scénario fictif invalide")
+    if any(type(getattr(s, nom)) is not bool for nom in PRECONDITIONS):
+        raise ValueError("précondition fictive non booléenne")
+    if any(type(getattr(s, nom)) is not str or getattr(s, nom) not in valeurs for nom, valeurs in ENUMS.items()):
+        raise ValueError("état fictif inconnu")
+    if type(s.evenements) is not tuple or len(s.evenements) > 8 or any(type(x) is not str or len(x) > 1024 for x in s.evenements):
+        raise ValueError("échantillons fictifs invalides")
+
+
+def population_fictive(texte):
+    """Parser strictement des échantillons fictifs, pas un fichier cgroup."""
+    mesures = {}
+    for ligne in texte.splitlines():
+        morceaux = ligne.split()
+        if len(morceaux) != 2:
+            raise ValueError("ligne invalide")
+        cle, valeur = morceaux
+        if not cle.isascii() or not cle.replace("_", "").isalnum() or cle in mesures:
+            raise ValueError("clé invalide ou répétée")
+        mesures[cle] = valeur
+    if mesures.get("populated") not in {"0", "1"}:
+        raise ValueError("population inconnue")
+    return int(mesures["populated"])
+
+
+def evaluer(s):
+    """Évaluer une séquence entièrement simulée, avec refus en cas de doute."""
+    valider_entree(s)
+    actions = ["simuler_controle_preconditions"]
+    erreurs = []
+    resultat = {
+        "scenario": s.nom,
+        "lancement": "refuse_avant_tout_demarrage_fictif",
+        "observation_fictive": "aucune",
+        "nettoyage": "non_requis_dans_le_modele",
+        "decision": "refus_avant_lancement",
+        "intervention_exterieure_requise_dans_le_modele": False,
+        "preuve_execution_suite_projet": False,
+        "confinement_reel_etabli": False,
+        "autorise_reutilisation_ressource_reelle": False,
+        "actions_fictives": actions,
+        "erreurs_fictives": erreurs,
+    }
+    manquantes = [nom for nom in PRECONDITIONS if not getattr(s, nom)]
+    if manquantes:
+        erreurs.extend("precondition_" + nom for nom in manquantes)
+        return resultat
+
+    # L'action décrit une tentative ; le placement peut rester incertain.
+    actions.append("simuler_tentative_placement_et_demarrage")
+    resultat["lancement"] = "confirme_dans_le_modele" if s.placement == "confirme" else "placement_incertain_dans_le_modele"
+    resultat["observation_fictive"] = {
+        "conforme": "conforme_non_attestee",
+        "rejet": "non_conforme",
+        "expiration": "inconnue_apres_expiration",
+        "parent_disparu": "inconnue_apres_mort_parent",
+    }[s.execution]
+    if s.placement != "confirme":
+        erreurs.append("placement_initial_non_confirme")
+
+    if s.gardien == "perdu":
+        actions.append("simuler_constat_perte_gardien")
+        erreurs.append("gardien_perdu")
+    else:
+        actions.append("simuler_fermeture_des_lancements")
+        if s.porte_lancements != "fermee":
+            erreurs.append("fermeture_des_lancements_" + s.porte_lancements)
+        actions.append("simuler_verification_identite_avant_signal")
+        if s.identite_avant_signal != "confirmee":
+            erreurs.append("identite_avant_signal_" + s.identite_avant_signal)
+        else:
+            # C'est une étiquette dans une liste, jamais une écriture réelle.
+            actions.append("simuler_signal_du_cgroup_dedie")
+            if s.signal_cgroup != "ok":
+                erreurs.append("signal_du_cgroup_" + s.signal_cgroup)
+            actions.append("simuler_verification_identite_avant_lecture")
+            if s.identite_avant_lecture != "confirmee":
+                erreurs.append("identite_avant_lecture_" + s.identite_avant_lecture)
+            else:
+                actions.append("simuler_lecture_evenements")
+                populations = []
+                try:
+                    for texte in s.evenements:
+                        populations.append(population_fictive(texte))
+                except ValueError:
+                    erreurs.append("evenements_invalides")
+                else:
+                    if not populations or 0 not in populations:
+                        erreurs.append("population_nulle_non_observee")
+                    elif any(x == 1 for x in populations[populations.index(0) + 1:]):
+                        erreurs.append("repopulation_apres_zero")
+        # La récolte fictive des enfants connus est tentée même après échec.
+        actions.append("simuler_recolte_des_enfants_connus")
+        if s.recolte != "ok":
+            erreurs.append("recolte_" + s.recolte)
+
+    if erreurs:
+        resultat["nettoyage"] = "non_confirme_dans_le_modele"
+        resultat["decision"] = "refus_et_intervention_exterieure"
+        resultat["intervention_exterieure_requise_dans_le_modele"] = True
+    else:
+        resultat["nettoyage"] = "population_nulle_et_recolte_connue_sous_hypotheses_fictives"
+        resultat["decision"] = {
+            "conforme": "observation_fictive_conforme_seulement",
+            "rejet": "resultat_fictif_rejete",
+            "expiration": "execution_interrompue_resultat_inconnu",
+            "parent_disparu": "parent_disparu_resultat_inconnu",
+        }[s.execution]
+    return resultat
+
+
+def main():
+    if len(sys.argv) != 1:
+        raise SystemExit("Ce modèle n'accepte aucun paramètre")
+    print(json.dumps(evaluer(Scenario("illustration_fictive")), ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
