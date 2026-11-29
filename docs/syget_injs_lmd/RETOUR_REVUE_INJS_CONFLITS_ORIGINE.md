@@ -1,0 +1,34 @@
+# Retour de revue INJS et précision sur le parcours v1–v4
+
+## Ce qui est rapporté depuis l'autre espace
+
+L'utilisateur a relayé une revue hors ligne menée sur la branche INJS `arena/8b6a41c1-backend-injs2026`, au HEAD **`730c7988818263354e7761e82918ff1cceb0943c`**. Ce HEAD est **rapporté pour la revue**, pas présenté comme un commit sur lequel des tests auraient été exécutés. L'état suivi de l'arbre aurait été préservé ainsi que les anciens patchs non suivis ; cet état n'est pas directement vérifié depuis SYGET.
+
+Selon le retour, les **trois fichiers séparés** ont été reçus, pas l'archive ZIP : les tailles et empreintes de la consigne et du manifeste concordent ; le patch reçu avec un suffixe supplémentaire `.patch.txt` mesure **94 834 octets** et son SHA-256 correspond à `46e528f5bb9784b7b13d694a151f24775c87ed4601a779ef036179f5a474ca68`. Ce suffixe ne modifie pas les octets hachés. Le SHA-256 de l'archive **`a43097b8…` n'a pas pu être vérifié dans l'autre espace** ; le retour ne doit pas être présenté comme une réception du ZIP lui-même. La consigne conservée dans l'archive reste celle de SHA-256 `2579a766133743b46f27bd606e92755b054150c7d868a3dcbdd145ee7421e3f2` ; la [version documentaire actuelle](CONSIGNE_REVUE_CONFLITS_ESPACE_INJS.md) a été annotée après le retour et possède donc d'autres octets.
+
+La revue indique que la référence `2c7869…` est présente avec l'empreinte attendue, que **11 des 12 sections** sont identiques, que seuls les tests purs changent et que les empreintes du fichier de tests, les **27 méthodes conservées à AST identique**, les **10 méthodes ajoutées** et les sept SHA des fixtures inscrits aux manifestes concordent. Elle rapporte aussi le blocage des conflits et la conservation des empreintes et du premier événement dans la proposition, ainsi que les deux hypothèses d'annulation directe sans décision métier. `git apply --check`, puis l'application, auraient réussi uniquement dans une copie synthétique neuve **hors dépôt**, après vérification du blob de base ; aucun patch n'aurait été appliqué à l'arbre INJS.
+
+**Aucun test n'a été exécuté dans cet espace pendant cette revue**, faute de preuve suffisante d'isolation système contre le réseau et les sous-processus natifs. Aucun nombre de tests exécutés ou code de sortie ne lui est attribué. C'est un arrêt conforme à la consigne, pas un échec de test ni une preuve de confinement. Aucun service, base de données ou flux INJS n'aurait été sollicité.
+
+## Précision sur le test v1–v4 déjà présent
+
+Le retour signale ne pas avoir trouvé de test de la séquence d'état complète. Après relecture du fichier du patch `46e528…`, la méthode **`test_annulation_v4_seule_ne_resout_pas_l_origine_metier`**, aux lignes **812–857** du fichier de tests proposé, couvre déjà un cas particulier :
+
+1. Une reprogrammation attend son origine ; l'annulation **v4 arrive avant v1** et reste en attente.
+2. La publication v1, la dépublication v2 et la republication v3 arrivent ensuite. La réception de v3 permet au helper de drainer la v4 en attente.
+3. Le test vérifie l'ordre observé **publication → dépublication → republication → annulation → reprogrammation**, la résolution de l'origine et le vidage des attentes.
+
+Cela couvre donc une **séquence d'état simulée** v1–v4 après réception désordonnée, et pas seulement les fixtures. Le nom du test met surtout l'accent sur la v4 isolée, ce qui peut masquer sa seconde partie. En revanche, ce test ne reçoit **pas** les quatre événements dans l'ordre v1, v2, v3, v4, ni ne constitue un E2E applicatif. Sa réussite figurait déjà dans le passage local de **37 tests** de la proposition, pas dans la revue statique de l'autre espace.
+
+## Complément exécuté ici, sans changer le patch transmis
+
+Deux méthodes supplémentaires ont été ajoutées **uniquement à deux copies synthétiques** : une pour la réception v1→v2→v3→v4, l'autre pour la v4 reçue avant v1. Pour chacune, les deux valeurs du booléen de simulation d'annulation directe sont exercées. Les assertions vérifient les UUID, versions et types observés, l'attente de la reprogrammation, l'absence de résolution avant v4 et la résolution après v4.
+
+| Copie locale distincte | Résultat | Portée |
+| --- | --- | --- |
+| Helper du patch reçu `2c7869…` + 2 méthodes | **29 réussis**, 0 échec, 0 erreur, 0 ignoré ; processus et commande `0`. | Les 27 méthodes d'origine restent identiques en AST. Ce passage est distinct des 29 tests de caractérisation antérieurs. |
+| Proposition `46e528…` + les mêmes 2 méthodes | **39 réussis**, 0 échec, 0 erreur, 0 ignoré ; processus et commande `0`. | Les 37 méthodes de la proposition restent identiques en AST ; ces deux tests ne figurent **pas** dans le patch transmis. |
+
+Les tests purs ont été exécutés ici dans des copies temporaires distinctes, avec namespace réseau, Landlock ABI 2 en lecture seule et seccomp ; aucun Django, SQLite ou service n'a été utilisé. Les sources et journaux locaux sont conservés **hors Git** sous `artifacts/interop_injs/.travail-synthetique-injs-helper/suite-finale-2c7869/` : `methodes_parcours_v1_v4.inc`, `15-parcours-recu-29.log` et `16-parcours-proposition-39.log`. Les passages **29, 37 et 39** ne s'additionnent pas et ne vérifient pas l'arbre INJS réel. Le patch `46e528…` et l'archive `a43097b8…` n'ont pas été modifiés.
+
+Ces cas ne tranchent ni l'autorisation métier de l'annulation directe, ni le sort des conflits découverts après application, ni la politique des charges supérieures au plafond. Aucun résultat ne prouve une inbox durable, une concurrence maîtrisée, un droit QR ou un E2E SYGET–INJS.

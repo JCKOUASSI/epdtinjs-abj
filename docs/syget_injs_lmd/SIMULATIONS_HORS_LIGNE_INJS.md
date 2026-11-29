@@ -1,6 +1,6 @@
 # Simulations INJS hors ligne : politique injectée et conflits en attente
 
-> Cette note décrit le patch local `8c3ac6a8…` à 38 tests et la réception ultérieure du patch INJS `2c7869…`. Après un nouveau feu vert, les [simulations des conflits d'origine](SIMULATIONS_CONFLITS_ORIGINE_INJS.md) ont reproduit les limites du helper reçu puis validé une correction distincte à 37 tests ; ces résultats ne s'additionnent pas.
+> Cette note décrit le patch local `8c3ac6a8…` à 38 tests et la réception ultérieure du patch INJS `2c7869…`. Après un nouveau feu vert, les [simulations des conflits d'origine](SIMULATIONS_CONFLITS_ORIGINE_INJS.md) ont reproduit les limites du helper reçu puis validé une correction distincte à 37 tests. Une [revue INJS ultérieure](RETOUR_REVUE_INJS_CONFLITS_ORIGINE.md) est rapportée sans exécution, ainsi que deux compléments v1–v4 exécutés uniquement ici ; ces résultats ne s'additionnent pas.
 
 ## Périmètre et artefact
 
