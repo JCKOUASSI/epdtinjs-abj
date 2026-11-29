@@ -1,10 +1,13 @@
 """
 Signaux légers et non-destructifs de `apps.injs_lmd`.
 
-- Maintient automatiquement le snapshot d'une `Seance` dans `SeancePublicationRegistry` lorsqu'un
-  registre est rattaché.
-- Bloque au niveau ORM toute tentative de suppression physique d'une `Seance` dont le registre est
+- Bloque au niveau ORM la suppression physique d'une `Seance` dont le registre est
   verrouillé par un pointage Présences QR (`OUVERTE_EN_COURS`, `DEJA_POINTEE`, `CLOTUREE`).
+
+La synchronisation du snapshot et l'émission des événements sont explicites dans
+les services de cycle de vie : ce module ne les déclenche pas lors d'un `save()`.
+Le signal ne protège pas toutes les écritures directes ni toutes les suppressions
+par cascade.
 """
 
 from __future__ import annotations

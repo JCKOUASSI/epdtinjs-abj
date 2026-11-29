@@ -6,6 +6,7 @@ import json
 from datetime import datetime
 
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
 from django.http import Http404, HttpResponse, JsonResponse
 from django.utils.dateparse import parse_date, parse_time
 from django.views import View
@@ -18,7 +19,7 @@ def _json_body(request) -> dict:
         return {}
     try:
         return json.loads(request.body.decode("utf-8"))
-    except json.JSONDecodeError:
+    except (UnicodeDecodeError, json.JSONDecodeError):
         return {}
 
 
@@ -110,15 +111,22 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
     def patch(self, request, pk: int):
         if not request.user.has_perm("seances.change_seance"):
             return JsonResponse({"detail": "Permission refusée."}, status=403)
-        seance, err = self._get_seance(request, pk)
+        _, err = self._get_seance(request, pk)
         if err:
             return err
 
-        from apps.seances.api_validation import PATCH_ALLOWED_FIELDS, valider_patch_seance
+        from apps.injs_lmd.models import SeancePublicationRegistry
+        from apps.injs_lmd.services.sync_presences import (
+            SeanceVerrouilleeError,
+            _empreinte_metier_seance,
+            verifier_seance_modifiable,
+        )
+        from apps.seances.api_validation import PATCH_ALLOWED_FIELDS
+        from apps.seances.models import Seance
 
         raw = _json_body(request)
-        if not raw:
-            return JsonResponse({"detail": "Corps JSON requis."}, status=400)
+        if not isinstance(raw, dict) or not raw:
+            return JsonResponse({"detail": "Un objet JSON non vide est requis."}, status=400)
 
         unknown = set(raw.keys()) - PATCH_ALLOWED_FIELDS
         if unknown:
@@ -127,18 +135,49 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
                 status=400,
             )
 
+        try:
+            with transaction.atomic():
+                # Même ordre que les chemins de publication : registre existant,
+                # puis séance. En l'absence de registre, la séance verrouillée
+                # sérialise sa création par les services qui suivent ce protocole.
+                registres = SeancePublicationRegistry.objects.select_for_update()
+                registre = registres.filter(seance_id=pk).first()
+                seance = Seance.objects.select_for_update().filter(pk=pk).first()
+                if seance is None:
+                    return JsonResponse({"detail": "Séance introuvable."}, status=404)
+                try:
+                    get_groupe_pour_utilisateur(request.user, seance.groupe_id)
+                except Http404:
+                    return JsonResponse({"detail": "Séance hors périmètre."}, status=404)
+                if registre is None:
+                    registre = registres.filter(seance_id=pk).first()
+                verifier_seance_modifiable(registre or seance)
+                empreinte_avant = _empreinte_metier_seance(seance, registre)
+                return self._appliquer_patch(seance, registre, empreinte_avant, raw)
+        except SeanceVerrouilleeError as exc:
+            return JsonResponse({"detail": " ; ".join(exc.messages)}, status=409)
+
+    def _appliquer_patch(self, seance, registre, empreinte_avant, raw):
+        from apps.seances.api_validation import valider_patch_seance
+
         parsed: dict = {}
         update_fields: list[str] = []
         for key, val in raw.items():
             if key == "date":
-                parsed_date = parse_date(str(val))
+                try:
+                    parsed_date = parse_date(str(val))
+                except ValueError:
+                    parsed_date = None
                 if parsed_date is None:
                     return JsonResponse({"detail": "Date invalide."}, status=400)
                 parsed["date"] = parsed_date
                 seance.date = parsed_date
                 update_fields.append("date")
             elif key in ("heure_debut", "heure_fin"):
-                parsed_t = parse_time(str(val))
+                try:
+                    parsed_t = parse_time(str(val))
+                except ValueError:
+                    parsed_t = None
                 if parsed_t is None:
                     return JsonResponse({"detail": f"{key} invalide."}, status=400)
                 parsed[key] = parsed_t
@@ -182,6 +221,10 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
 
         all_fields = list(dict.fromkeys(update_fields + ["salle_id", "formateur_referentiel_id"]))
         seance.save(update_fields=all_fields)
+        if registre is not None:
+            from apps.injs_lmd.services.sync_presences import enregistrer_modification_seance
+
+            enregistrer_modification_seance(seance, empreinte_avant=empreinte_avant)
 
         seance.refresh_from_db()
         return JsonResponse(_seance_json(seance))

@@ -803,8 +803,8 @@ class SeancePublicationRegistry(models.Model):
 
     - Survit à la suppression/recréation technique d'une ligne `seances.Seance` (`SET_NULL`)
       grâce à sa `cle_logique` de réconciliation.
-    - Interdit toute destruction ou altération si `etat_pointage` est `OUVERTE_EN_COURS`,
-      `DEJA_POINTEE` ou `CLOTUREE`.
+    - Les services de cycle de vie protègent les séances ouvertes, pointées ou clôturées.
+      Cette protection ne couvre pas toutes les écritures directes ou suppressions de parents.
     """
 
     class StatutPublication(models.TextChoices):

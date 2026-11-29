@@ -201,6 +201,10 @@ paths:
         Champs modifiables : date, horaires, lieux texte, identité formateur texte.
         Validation métier : horaires cohérents, jour férié, salle référencée,
         capacité, disponibilité site, collision salle (sur champs modifiés).
+        Si la séance possède un registre interop, les garde-fous de pointage
+        s'appliquent et une modification significative publiée produit une nouvelle
+        version et un événement Outbox. Une séance imminente ou en cours est refusée :
+        cette API ne propose pas de confirmation pour la fenêtre imminente.
       parameters:
         - $ref: "#/components/parameters/SeanceId"
       security:
@@ -224,6 +228,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: Séance enregistrée protégée, en cours ou imminente
 components:
   securitySchemes:
     sessionAuth:

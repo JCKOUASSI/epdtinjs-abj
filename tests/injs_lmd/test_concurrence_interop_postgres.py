@@ -8,6 +8,7 @@ car la fixture standard db encapsule le fil principal dans une transaction.
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import queue
 import threading
@@ -1139,3 +1140,266 @@ def test_publication_groupe_et_publication_individuelle_sans_interblocage(seance
         SeancePublicationRegistry.objects.filter(seance_id__in=[cible_1, cible_2]).values_list("cle_logique", flat=True)
     )
     assert len(cles) == 2 and len(set(cles)) == 2
+
+
+def _administrateur_temporaire():
+    return _seul_fil(lambda: get_user_model().objects.create_superuser("u" + uuid.uuid4().hex, password="fictif").pk)
+
+
+def _nettoyer_administrateur_temporaire(user_id, cle_session):
+    def nettoyer():
+        if not cle_session.empty():
+            Session.objects.filter(session_key=cle_session.get_nowait()).delete()
+        get_user_model().objects.filter(pk=user_id).delete()
+
+    _seul_fil(nettoyer)
+
+
+def _patch_api_dans_fil(user_id, cle_session, pid, seance_id):
+    def requete():
+        client = Client()
+        client.force_login(get_user_model().objects.get(pk=user_id))
+        cle_session.put(client.session.session_key)
+        pid.put(connection.connection.get_backend_pid())
+        return client.patch(
+            reverse("api_seance_detail", kwargs={"pk": seance_id}),
+            data=json.dumps({"heure_fin": "11:00"}),
+            content_type="application/json",
+        ).status_code
+
+    return _dans_fil(requete)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("premiere_operation", ["cloture", "patch"])
+def test_patch_api_et_cloture_sont_serialises(seance_publiee_commise, monkeypatch, premiere_operation):
+    seance_id, _, registre_id, identifiant = seance_publiee_commise
+    premier_en_cours = threading.Event()
+    liberer_premier = threading.Event()
+    pid_patch = queue.Queue(maxsize=1)
+    pid_cloture = queue.Queue(maxsize=1)
+    cle_session = queue.Queue(maxsize=1)
+    user_id = _administrateur_temporaire()
+    emettre_original = sync_presences._emettre_evenement_outbox
+    enregistrer_original = sync_presences.enregistrer_modification_seance
+
+    def suspendre_cloture(registre, event_type):
+        if event_type == "SEANCE_CLOTUREE":
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la clôture.")
+        return emettre_original(registre, event_type)
+
+    def suspendre_patch(*args, **kwargs):
+        premier_en_cours.set()
+        if not liberer_premier.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas libéré le PATCH.")
+        return enregistrer_original(*args, **kwargs)
+
+    if premiere_operation == "cloture":
+        monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre_cloture)
+    else:
+        monkeypatch.setattr(sync_presences, "enregistrer_modification_seance", suspendre_patch)
+
+    def patcher():
+        return _patch_api_dans_fil(user_id, cle_session, pid_patch, seance_id)
+
+    def cloturer():
+        def notifier():
+            pid_cloture.put(connection.connection.get_backend_pid())
+            return notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE", nb_pointages=1)
+
+        return _dans_fil(notifier)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            premiere = executeur.submit(cloturer if premiere_operation == "cloture" else patcher)
+            try:
+                assert premier_en_cours.wait(timeout=8)
+                bloqueur = (pid_cloture if premiere_operation == "cloture" else pid_patch).get(timeout=8)
+                seconde = executeur.submit(patcher if premiere_operation == "cloture" else cloturer)
+                bloque = (pid_patch if premiere_operation == "cloture" else pid_cloture).get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le verrou."
+            finally:
+                liberer_premier.set()
+            premier_resultat = premiere.result(timeout=30)
+            second_resultat = seconde.result(timeout=30)
+
+        seance = Seance.objects.get(pk=seance_id)
+        registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+        assert (registre.statut, registre.etat_pointage) == ("CLOTUREE", "CLOTUREE")
+        if premiere_operation == "cloture":
+            assert second_resultat == 409
+            assert seance.heure_fin == datetime.time(10) and registre.version == 2
+            assert not SyncOutboxEvent.objects.filter(registre=registre, event_type="SEANCE_MODIFIEE").exists()
+        else:
+            assert premier_resultat == 200
+            assert seance.heure_fin == datetime.time(11) and registre.version == 3
+            modification = SyncOutboxEvent.objects.get(registre=registre, event_type="SEANCE_MODIFIEE")
+            cloture = SyncOutboxEvent.objects.get(registre=registre, event_type="SEANCE_CLOTUREE")
+            assert (modification.seance_version, cloture.seance_version) == (2, 3)
+            assert cloture.payload["programmation"]["heure_fin"] == "11:00"
+    finally:
+        _nettoyer_administrateur_temporaire(user_id, cle_session)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("premiere_operation", ["publication", "patch"])
+def test_patch_api_et_premiere_publication_sont_serialises(seance_publiee_commise, monkeypatch, premiere_operation):
+    from config.api_views import SeanceDetailAPIView
+
+    seance_id, _, registre_id, _ = seance_publiee_commise
+    _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).delete())
+    premier_en_cours = threading.Event()
+    liberer_premier = threading.Event()
+    pid_patch = queue.Queue(maxsize=1)
+    pid_publication = queue.Queue(maxsize=1)
+    cle_session = queue.Queue(maxsize=1)
+    user_id = _administrateur_temporaire()
+    emettre_original = sync_presences._emettre_evenement_outbox
+    appliquer_original = SeanceDetailAPIView._appliquer_patch
+
+    def suspendre_publication(registre, event_type):
+        if event_type == "SEANCE_PUBLIEE":
+            premier_en_cours.set()
+            if not liberer_premier.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la publication.")
+        return emettre_original(registre, event_type)
+
+    def suspendre_patch(self, seance, registre, empreinte_avant, raw):
+        assert registre is None
+        premier_en_cours.set()
+        if not liberer_premier.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas libéré le PATCH.")
+        return appliquer_original(self, seance, registre, empreinte_avant, raw)
+
+    if premiere_operation == "publication":
+        monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre_publication)
+    else:
+        monkeypatch.setattr(SeanceDetailAPIView, "_appliquer_patch", suspendre_patch)
+
+    def patcher():
+        return _patch_api_dans_fil(user_id, cle_session, pid_patch, seance_id)
+
+    def publier():
+        def operation():
+            seance = Seance.objects.get(pk=seance_id)
+            pid_publication.put(connection.connection.get_backend_pid())
+            return publier_seance(seance)
+
+        return _dans_fil(operation)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            premiere = executeur.submit(publier if premiere_operation == "publication" else patcher)
+            try:
+                assert premier_en_cours.wait(timeout=8)
+                bloqueur = (pid_publication if premiere_operation == "publication" else pid_patch).get(timeout=8)
+                seconde = executeur.submit(patcher if premiere_operation == "publication" else publier)
+                bloque = (pid_patch if premiere_operation == "publication" else pid_publication).get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le verrou de séance."
+            finally:
+                liberer_premier.set()
+            premier_resultat = premiere.result(timeout=30)
+            second_resultat = seconde.result(timeout=30)
+
+        assert (second_resultat if premiere_operation == "publication" else premier_resultat) == 200
+        seance = Seance.objects.get(pk=seance_id)
+        registre = SeancePublicationRegistry.objects.get(seance_id=seance_id)
+        assert seance.heure_fin == datetime.time(11) and registre.snapshot_heure_fin == datetime.time(11)
+        if premiere_operation == "publication":
+            assert registre.version == 2
+            modification = SyncOutboxEvent.objects.get(registre=registre, event_type="SEANCE_MODIFIEE")
+            assert modification.payload["programmation"]["heure_fin"] == "11:00"
+        else:
+            assert registre.version == 1
+            evenement = SyncOutboxEvent.objects.get(registre=registre, event_type="SEANCE_PUBLIEE")
+            assert evenement.payload["programmation"]["heure_fin"] == "11:00"
+            assert not SyncOutboxEvent.objects.filter(registre=registre, event_type="SEANCE_MODIFIEE").exists()
+    finally:
+        _nettoyer_administrateur_temporaire(user_id, cle_session)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("operation", ["modification", "suppression", "suppression_lot"])
+def test_admin_refuse_publication_commise_pendant_operation(seance_publiee_commise, monkeypatch, operation):
+    seance_id, module_id, registre_id, _ = seance_publiee_commise
+    _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).delete())
+    publication_en_cours = threading.Event()
+    liberer_publication = threading.Event()
+    pid_publication = queue.Queue(maxsize=1)
+    pid_admin = queue.Queue(maxsize=1)
+    cle_session = queue.Queue(maxsize=1)
+    user_id = _administrateur_temporaire()
+    emettre_original = sync_presences._emettre_evenement_outbox
+
+    def suspendre_publication(registre, event_type):
+        if event_type == "SEANCE_PUBLIEE":
+            publication_en_cours.set()
+            if not liberer_publication.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la publication.")
+        return emettre_original(registre, event_type)
+
+    monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre_publication)
+
+    def publier():
+        def operation():
+            seance = Seance.objects.get(pk=seance_id)
+            pid_publication.put(connection.connection.get_backend_pid())
+            return publier_seance(seance)
+
+        return _dans_fil(operation)
+
+    def modifier_admin():
+        def requete():
+            client = Client()
+            client.force_login(get_user_model().objects.get(pk=user_id))
+            cle_session.put(client.session.session_key)
+            pid_admin.put(connection.connection.get_backend_pid())
+            if operation == "suppression":
+                return client.post(
+                    reverse("admin:seances_seance_delete", args=[seance_id]), {"post": "yes"}
+                ).status_code
+            if operation == "suppression_lot":
+                return client.post(
+                    reverse("admin:seances_seance_changelist"),
+                    {"action": "delete_selected", "_selected_action": [str(seance_id)], "post": "yes"},
+                ).status_code
+            return client.post(
+                reverse("admin:seances_seance_change", args=[seance_id]),
+                {
+                    "groupe": Seance.objects.get(pk=seance_id).groupe_id,
+                    "module": module_id,
+                    "date": "2035-01-05",
+                    "heure_debut": "08:00:00",
+                    "heure_fin": "11:00:00",
+                    "duree_minutes": "180",
+                    "_save": "Enregistrer",
+                },
+            ).status_code
+
+        return _dans_fil(requete)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            publication = executeur.submit(publier)
+            try:
+                assert publication_en_cours.wait(timeout=8)
+                bloqueur = pid_publication.get(timeout=8)
+                modification = executeur.submit(modifier_admin)
+                bloque = pid_admin.get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "L'admin n'attend pas le verrou de la publication."
+            finally:
+                liberer_publication.set()
+            publication.result(timeout=30)
+            assert modification.result(timeout=30) == 403
+
+        seance = Seance.objects.get(pk=seance_id)
+        registre = SeancePublicationRegistry.objects.get(seance_id=seance_id)
+        assert seance.heure_fin == datetime.time(10) and registre.snapshot_heure_fin == datetime.time(10)
+        assert registre.version == 1 and registre.evenements_sync.count() == 1
+        from django.contrib.admin.models import LogEntry
+
+        assert not LogEntry.objects.filter(user_id=user_id, object_id=str(seance_id)).exists()
+    finally:
+        _nettoyer_administrateur_temporaire(user_id, cle_session)
