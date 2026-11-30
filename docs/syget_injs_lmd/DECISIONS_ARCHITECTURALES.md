@@ -26,3 +26,15 @@
 - **Frontières à préciser :** l'échange n'arrête pas encore les sources de vérité des identités, inscriptions et appartenances aux groupes, ni les contrats, le transport ou les règles de synchronisation. Ces points doivent être convenus avec les responsables des systèmes.
 - **Transition :** remplacer GET INJS APP comme outil de référence n'autorise pas à supprimer ses données, tables ou interfaces : certaines peuvent être encore nécessaires aux présences et à l'historique. Prévoir un plan de compatibilité et de migration avant toute bascule.
 - **Tests :** l'URL publique communiquée correspond à la production et n'est pas une cible E2E. Identifier d'abord un aperçu local ou une préproduction déjà existante avec une base isolée et des données synthétiques ; ne créer aucun environnement supplémentaire sans besoin confirmé. Voir [Inventaire des environnements et parcours E2E](ENVIRONNEMENTS_ET_CIBLE_E2E.md).
+
+## ADR-006 : Vocabulaire d'interface « Niveau » et identifiants techniques `grade` conservés
+
+- **Statut :** décision de conception appliquée localement ; formulation et en-têtes d'export à confirmer par l'INJS avant diffusion. Aucune conversion de données n'est engagée.
+- **Contexte :** la demande utilisateur est de parler de « Niveau »/« Niveaux » partout, alors que le modèle porte le champ historique `grade` (niveau administratif A3, A4, B3…), que les mêmes écrans côtoient les niveaux académiques INJS-LMD (L1–M2) et que des fichiers d'export sont déjà consommés en aval. Renommer les champs, modèles, URL ou permissions imposerait une migration de schéma, des redirections et la reprise des droits, sans bénéfice utilisateur.
+- **Décision :**
+  1. Les libellés affichés passent à **Niveau** / **Niveaux** (listes, fiches, formulaires, groupes, formations, messages, aide, administration).
+  2. Les anciennes règles d'association du paramétrage s'affichent **« Niveau administratif … (historique) »**, les règles académiques **« Niveau … »** : la distinction reste visible (risque R-15).
+  3. Les en-têtes d'export deviennent `Niveau`, `Niveau-Groupe` (Excel) et `NIVEAU` (PDF/DOCX) ; noms de fichiers et de feuilles inchangés.
+  4. L'import Excel accepte `niveau`/`niveaux` comme alias de la colonne `grade`, qui reste valide.
+  5. Champs, modèle `Grade`, URL `/parametrage/grades/…`, permissions, clés d'API, valeurs stockées et contrat OpenAPI sont **inchangés** ; les migrations générées ne touchent que `verbose_name`/`help_text`.
+- **Conséquences :** aucun changement de schéma ni de données ; un consommateur qui lit les exports **par libellé d'en-tête** doit être prévenu (retour arrière possible par `git revert` des commits du lot) ; un consommateur qui lit par position n'est pas affecté ; la formulation « niveau administratif » lève l'ambiguïté avec les niveaux académiques sans renommer le référentiel INJS. Détail et procédure : [GUIDE_TERMINOLOGIE_UI.md](GUIDE_TERMINOLOGIE_UI.md) et [FICHE_RELECTURE_TERMINOLOGIE.md](FICHE_RELECTURE_TERMINOLOGIE.md).

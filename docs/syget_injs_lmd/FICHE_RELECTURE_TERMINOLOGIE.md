@@ -50,6 +50,10 @@ Quatre commits, sur la branche de la PR #2 :
 
 ## 4. Décisions attendues du relecteur
 
+Les trois arbitrages ci-dessous sont **recommandés et déjà consignés** dans
+[DECISIONS_ARCHITECTURALES.md](DECISIONS_ARCHITECTURALES.md) (ADR-006). Le relecteur peut
+les confirmer, ou demander la variante indiquée.
+
 1. **En-têtes d'export** — accepter `Niveau` / `Niveau-Groupe` / `NIVEAU`, ou demander le
    maintien temporaire de `Grade` pour les destinataires qui lisent les fichiers par
    libellé de colonne. Un consommateur qui lit par position n'est pas affecté.
@@ -59,7 +63,8 @@ Quatre commits, sur la branche de la PR #2 :
 3. **Alias d'import** — confirmer que les fichiers peuvent désormais porter une colonne
    `niveau` (ou `niveaux`) sans changement des procédures de saisie.
 
-Ces trois points sont les seuls arbitrages métier ; tout le reste est interne.
+Ces trois points sont les seuls arbitrages métier ; tout le reste est interne. Confirmer
+l'ADR-006 suffit à considérer le lot terminologique comme accepté.
 
 ## 5. Vérifications disponibles
 
