@@ -120,7 +120,8 @@ class PlanningAuditLogAdmin(AdminModelAdmin):
 
 @admin.register(PlanningRun)
 class PlanningRunAdmin(AdminModelAdmin):
-    list_display = ["created_at", "formation", "statut", "actor", "mode"]
+    list_display = ["id", "created_at", "formation", "statut", "actor", "mode"]
+    list_display_links = ["id", "created_at"]
     list_filter = ["statut", "mode"]
     search_fields = ["formation__intitule", "actor__username"]
     date_hierarchy = "created_at"

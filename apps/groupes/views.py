@@ -321,15 +321,30 @@ class GroupeRegenererPlanningFormationView(RoleProtectedMixin, View):
             formation_pk,
             getattr(request.user, "id", None),
         )
+        service = None
         try:
-            rapport = PlanningService(SeanceRepository()).generer_pour_formation(
+            service = PlanningService(SeanceRepository())
+            rapport = service.generer_pour_formation(
                 formation_pk,
                 mode="best_effort",
                 actor=actor,
             )
         except Exception as exc:
             logger.exception("GROUPES_PLANNING_REGEN_FAILED formation_id=%s", formation_pk)
-            messages.error(request, f"Échec de la régénération du planning : {exc}")
+            reference = getattr(service, "dernier_rapport_interrompu_id", None)
+            if type(reference) is int and reference > 0:
+                indication_rapport = (
+                    f" Rapport partiel n° {reference}, s'il est disponible : faites vérifier "
+                    "sa formation et sa date par un administrateur."
+                )
+            else:
+                indication_rapport = " Aucun rapport d'interruption n'a pu être confirmé ; contactez un administrateur."
+            messages.error(
+                request,
+                f"Échec de la régénération du planning : {exc} "
+                "Certains groupes ont pu être modifiés. Vérifiez les plannings de toute la formation "
+                f"avant toute relance.{indication_rapport}",
+            )
             return redirect("groupes:list", formation_pk=formation_pk)
 
         _messages_rapport_planning_formation(
