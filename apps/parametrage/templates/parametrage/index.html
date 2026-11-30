@@ -264,13 +264,13 @@
                   {% for assoc in module.type_associations.all %}
                     {% if assoc.type_formation_id == tf.pk %}
                       <span class="badge bg-secondary bg-opacity-10 text-secondary fw-semibold">
-                        Grade {% if assoc.grade_cible %}{{ assoc.grade_cible }}{% else %}— tous{% endif %} : {{ assoc.volume_horaire_defaut }}h
+                        Grade {% if assoc.grade_cible %}{{ assoc.grade_cible }}{% else %}— tous{% endif %} (historique) : {{ assoc.volume_horaire_defaut }}h
                       </span>
                       {% if perms.parametrage.delete_moduletypeformation %}
                       <form method="post" action="{% url 'parametrage:module_dissocier' assoc.pk %}" class="d-inline"
                             data-confirm="Retirer cette association historique par grade ?">
                         {% csrf_token %}
-                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger" aria-label="Retirer l'association historique">
+                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger" aria-label="Retirer {{ module.titre }} / {{ tf.code }} / grade {% if assoc.grade_cible %}{{ assoc.grade_cible }}{% else %}tous{% endif %} historique">
                           <i class="bi bi-x-circle-fill"></i>
                         </button>
                       </form>
@@ -280,9 +280,9 @@
                   {% for assoc in module.niveau_associations.all %}
                     {% if assoc.type_formation_id == tf.pk %}
                       <span class="badge bg-info bg-opacity-10 text-info fw-semibold">
-                        {% if assoc.semestre_id %}{{ assoc.semestre.niveau.code }} / {{ assoc.semestre.code }}{% if not assoc.semestre.actif or not assoc.semestre.niveau.actif %} (inactif){% endif %}
+                        {% if assoc.semestre_id %}Niveau {{ assoc.semestre.niveau.code }} / {{ assoc.semestre.code }}{% if not assoc.semestre.actif or not assoc.semestre.niveau.actif %} (inactif){% endif %}
                         {% elif assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% if not assoc.niveau.actif %} (inactif){% endif %} / Tous semestres
-                        {% else %}Tous niveaux et semestres INJS{% endif %} : {{ assoc.volume_horaire_defaut }}h
+                        {% else %}Niveau — tous{% endif %} : {{ assoc.volume_horaire_defaut }}h
                       </span>
                       {% if perms.parametrage.delete_moduletypeformation %}
                       <form method="post" action="{% url 'parametrage:module_niveau_dissocier' assoc.pk %}" class="d-inline"
@@ -303,12 +303,12 @@
                 <div class="modules-badges">
                   {% for assoc in module.type_associations.all %}
                     <span class="badge rounded-pill modules-dispo-badge" style="background:#f1f5f9;color:#475569;">
-                      {{ assoc.type_formation.code }} / Grade {{ assoc.grade_cible|default:"— tous" }}
+                      {{ assoc.type_formation.code }} / Grade {{ assoc.grade_cible|default:"— tous" }} (historique)
                     </span>
                   {% endfor %}
                   {% for assoc in module.niveau_associations.all %}
                     <span class="badge rounded-pill modules-dispo-badge" style="background:#eff6ff;color:#1d4ed8;">
-                      {{ assoc.type_formation.code }} / {% if assoc.semestre_id %}{{ assoc.semestre.niveau.code }} / {{ assoc.semestre.code }}{% elif assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% else %}Tous niveaux INJS{% endif %}
+                      {{ assoc.type_formation.code }} / {% if assoc.semestre_id %}Niveau {{ assoc.semestre.niveau.code }} / {{ assoc.semestre.code }}{% elif assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% else %}Niveau — tous{% endif %}
                     </span>
                   {% endfor %}
                   {% if not module.type_associations.all and not module.niveau_associations.all %}
@@ -323,6 +323,10 @@
           </tbody>
         </table>
       </div>
+      <p class="small text-muted mb-4">
+        « Niveau — tous » couvre tous les niveaux et semestres INJS, y compris ceux ajoutés plus tard.
+        Les badges « Grade … (historique) » désignent des règles distinctes, non converties automatiquement.
+      </p>
 
       <form method="post" action="{% url 'parametrage:module_associer' %}" autocomplete="off" id="module-association-form">
         {% csrf_token %}
