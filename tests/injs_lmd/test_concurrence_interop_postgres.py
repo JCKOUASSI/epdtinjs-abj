@@ -31,7 +31,7 @@ from django.urls import reverse
 
 from apps.auditeurs.models import Auditeur
 from apps.formations import views as formation_views
-from apps.formations.models import AffectationFormateurGroupe, Formateur, Formation, FormationModule
+from apps.formations.models import AffectationFormateurGroupe, Formateur, Formation, FormationModule, Inscription
 from apps.formations.repositories import FormationRepository
 from apps.formations.views import _appliquer_formateur_aux_seances
 from apps.groupes.models import Groupe, GroupeAuditeur
@@ -1636,15 +1636,39 @@ def test_affectation_rup_et_premiere_publication_sont_serialisees(
         _nettoyer_formateur_fictif(formateur_id, seance_id)
 
 
+@pytest.fixture
+def inscription_pour_reset_commise(seance_publiee_commise):
+    """Assurer qu'un reset crée réellement un groupe, sans fuite vers les autres essais."""
+    seance_id, module_id, _, _ = seance_publiee_commise
+
+    def creer():
+        with transaction.atomic():
+            seance = Seance.objects.select_related("groupe__formation").get(pk=seance_id)
+            formation = seance.groupe.formation
+            fm = FormationModule.objects.get(formation=formation, module_id=module_id)
+            auditeur = Auditeur.objects.create(
+                matricule="RESET-" + uuid.uuid4().hex[:20], nom="Reset", prenom="Fictif", grade="A3"
+            )
+            Inscription.objects.create(formation=formation, formation_module=fm, auditeur=auditeur)
+            return auditeur.pk
+
+    auditeur_id = _seul_fil(creer)
+    try:
+        yield auditeur_id
+    finally:
+        _seul_fil(lambda: Auditeur.objects.filter(pk=auditeur_id).delete())
+
+
 @pytest.mark.django_db
-@pytest.mark.parametrize("parent", ["seance", "groupe", "formation", "reset"])
+@pytest.mark.parametrize("parent", ["seance", "groupe", "formation", "reset", "reset_vide"])
 @pytest.mark.parametrize("premiere_operation", ["publication", "suppression"])
 def test_suppression_parent_et_premiere_publication_sont_serialisees(
-    seance_publiee_commise, monkeypatch, parent, premiere_operation
+    seance_publiee_commise, monkeypatch, request, parent, premiere_operation
 ):
     seance_id, module_id, registre_id, _ = seance_publiee_commise
     seance_initiale = Seance.objects.select_related("groupe").get(pk=seance_id)
     groupe_id, formation_id = seance_initiale.groupe_id, seance_initiale.groupe.formation_id
+    auditeur_id = request.getfixturevalue("inscription_pour_reset_commise") if parent == "reset" else None
     _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).delete())
     premier_en_cours = threading.Event()
     liberer_premier = threading.Event()
@@ -1706,9 +1730,10 @@ def test_suppression_parent_et_premiere_publication_sont_serialisees(
                 elif parent == "formation":
                     FormationRepository().delete(formation_id)
                 else:
-                    GroupeService(
+                    nb_crees = GroupeService(
                         GroupeRepository(), ConfigGroupeRepository(), JourCoursRepository()
                     ).generer_automatiquement_par_grade(formation_id, reset=True)
+                    return "supprimee" if nb_crees else "aucun_groupe"
                 return "supprimee"
             except (PermissionDenied, ProtectedError, ValidationError):
                 return "refusee"
@@ -1734,12 +1759,21 @@ def test_suppression_parent_et_premiere_publication_sont_serialisees(
         assert FormationModule.objects.filter(formation_id=formation_id, module_id=module_id).exists()
         registre = SeancePublicationRegistry.objects.get(seance_id=seance_id)
         assert registre.statut == "PUBLIEE" and registre.evenements_sync.count() == 1
+    elif parent == "reset_vide":
+        # Le premier reset tient les verrous, mais annule sa suppression faute
+        # d'inscription ; après l'attente, la publication peut donc réussir.
+        assert (premier_resultat, second_resultat) == ("aucun_groupe", "publiee")
+        assert Groupe.objects.filter(pk=groupe_id).exists() and Seance.objects.filter(pk=seance_id).exists()
+        registre = SeancePublicationRegistry.objects.get(seance_id=seance_id)
+        assert registre.statut == "PUBLIEE" and registre.evenements_sync.count() == 1
     else:
         assert (premier_resultat, second_resultat) == ("supprimee", "refusee")
         assert Groupe.objects.filter(pk=groupe_id).exists() == (parent == "seance")
         assert not Seance.objects.filter(pk=seance_id).exists()
         assert not SeancePublicationRegistry.objects.filter(seance_id=seance_id).exists()
         assert not SyncOutboxEvent.objects.exists()
+        if parent == "reset":
+            assert GroupeAuditeur.objects.filter(groupe__formation_id=formation_id, auditeur_id=auditeur_id).exists()
 
 
 def _creer_references_pour_seance_commise(seance_id, *, lier_formateur):

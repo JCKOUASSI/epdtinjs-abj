@@ -22,6 +22,7 @@ from shared.formations_scope import (
     get_groupe_pour_utilisateur,
     queryset_formations,
     queryset_groupes,
+    utilisateur_voit_formation_entierement,
 )
 from shared.permissions import RoleProtectedMixin
 from shared.services.pool_inscriptions import (
@@ -160,7 +161,11 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
 
     def post(self, request, formation_pk: int):
         """Supprime et régénère les groupes d'une formation."""
-        get_formation_pour_utilisateur(request.user, formation_pk)
+        formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        # La génération affecte toute la formation, pas seulement l'UP d'un RUP.
+        # Le template masque déjà cette action pour un périmètre partiel.
+        if not utilisateur_voit_formation_entierement(request.user, formation):
+            raise PermissionDenied
         logger.info(
             "GROUPES_AUTO_HTTP_POST formation_id=%s user_id=%s username=%s",
             formation_pk,
@@ -169,6 +174,10 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
         )
         mixage_grades = request.POST.get("mixage_grades") == "on"
         service = _make_service()
+        avertissement = (
+            "Les groupes, affectations et plannings ont pu être modifiés. "
+            "Vérifiez toute la formation avant toute relance et contactez un administrateur."
+        )
         try:
             nb_crees = service.generer_automatiquement_par_grade(
                 formation_pk,
@@ -177,18 +186,20 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
                 actor=request.user if request.user.is_authenticated else None,
             )
         except (PermissionDenied, ProtectedError, ValidationError):
+            logger.warning("GROUPES_AUTO_HTTP_PROTECTION_OU_VALIDATION formation_id=%s", formation_pk, exc_info=True)
             messages.error(
                 request,
-                "Régénération refusée : un registre de séance ou un autre élément protégé est lié aux groupes.",
+                "Une protection (registre de séance ou autre élément) ou une validation a signalé une erreur. "
+                f"{avertissement}",
             )
             return redirect("groupes:list", formation_pk=formation_pk)
         except ValueError as e:
-            messages.error(request, str(e))
-            logger.warning(
-                "GROUPES_AUTO_HTTP_RESULT formation_id=%s created=0 error=%s",
-                formation_pk,
-                e,
-            )
+            logger.warning("GROUPES_AUTO_HTTP_RESULT formation_id=%s resultat=non_confirme error=%s", formation_pk, e)
+            messages.error(request, f"Régénération non confirmée : {e} {avertissement}")
+            return redirect("groupes:list", formation_pk=formation_pk)
+        except Exception:
+            logger.exception("GROUPES_AUTO_HTTP_FAILURE formation_id=%s", formation_pk)
+            messages.error(request, f"Une erreur inattendue a été signalée pendant la régénération. {avertissement}")
             return redirect("groupes:list", formation_pk=formation_pk)
 
         echecs = list(getattr(service, "derniers_echecs_planning", []) or [])
@@ -198,6 +209,7 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
                 request,
                 rapport_groupes=rapport.get("groupes", echecs),
                 synthese=rapport.get("synthese", {}),
+                affectations_inchangees=False,
             )
 
         if nb_crees:
@@ -214,7 +226,8 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
         else:
             messages.warning(
                 request,
-                "Aucun groupe généré (vérifiez les inscriptions et les grades des étudiants).",
+                "Aucun groupe généré : le remplacement en base par cette opération a été annulé. "
+                "Vérifiez les modules, les inscriptions et les grades des étudiants.",
             )
             logger.warning(
                 "GROUPES_AUTO_HTTP_RESULT formation_id=%s created=0",
@@ -352,6 +365,7 @@ class GroupeRegenererPlanningFormationView(RoleProtectedMixin, View):
             rapport_groupes=rapport.get("groupes", []),
             synthese=rapport.get("synthese", {}),
             planning_run_id=rapport.get("planning_run_id"),
+            affectations_inchangees=True,
         )
         return redirect("groupes:list", formation_pk=formation_pk)
 

@@ -382,10 +382,11 @@ class GroupeService:
             répartition tournante des auditeurs de même catégorie (grades et types de concours
             mélangés à l'intérieur de chaque catégorie, jamais entre catégories).
           - La capacité d'un groupe suit ParametreGeneral.max_auditeurs_groupe_defaut.
-          - Si reset=False et qu'il existe déjà des groupes, aucune génération n'est faite.
-          - Si reset=True, les groupes existants de la formation sont supprimés puis régénérés.
-          - Si aucune inscription n'existe, des inscriptions sont auto-créées à partir
-            des auditeurs importés et des modules de la formation compatibles avec leur grade.
+          - Si reset=False, les auditeurs déjà affectés sont exclus des nouveaux groupes.
+          - Si reset=True, les groupes existants sont remplacés ; si aucun groupe ne peut
+            être créé, les écritures de ce remplacement sont annulées.
+          - Les inscriptions peuvent être complétées pour des auditeurs non encore inscrits,
+            dans le périmètre défini ci-dessous, selon les grades des modules de la formation.
           - Avant le planning : affectations formateur/groupe/module manquantes complétées
             automatiquement (plafond : au plus autant de modules par groupe que de spécialités
             du formateur ; réutilisation par spécialité tant qu'il reste de la capacité).
@@ -396,6 +397,19 @@ class GroupeService:
         from apps.formations.models import Inscription
         from apps.formations.models import FormationModule
         from apps.parametrage.repositories import ParametreFormationRepository
+
+        # Une instance peut être réutilisée : aucun rapport du précédent appel
+        # ne doit être présenté comme celui d'un résultat vide ou interrompu.
+        self.dernier_rapport_planning: Optional[dict] = None
+        self.derniers_echecs_planning: list[dict] = []
+
+        def terminer_sans_groupes() -> int:
+            if reset:
+                # Le reset a déjà supprimé les groupes pour libérer leurs membres
+                # avant le backfill. Annuler ce seul bloc atomique s'il est vide.
+                transaction.set_rollback(True)
+                logger.warning("GROUPES_AUTO_RESET_ROLLBACK_DEMANDE formation_id=%s", formation_id)
+            return 0
 
         logger.warning(
             "GROUPES_AUTO_START formation_id=%s reset=%s",
@@ -418,7 +432,7 @@ class GroupeService:
         if reset:
             existing.delete()
             logger.warning(
-                "GROUPES_AUTO_RESET_DONE formation_id=%s deleted_groups=%s",
+                "GROUPES_AUTO_RESET_TENTATIVE formation_id=%s existing_groups=%s transaction_non_confirmee=True",
                 formation_id,
                 existing_count,
             )
@@ -434,7 +448,7 @@ class GroupeService:
                 "GROUPES_AUTO_EMPTY formation_id=%s reason=no_modules",
                 formation_id,
             )
-            return 0
+            return terminer_sans_groupes()
 
         inscriptions = list(
             Inscription.objects.filter(formation_id=formation_id)
@@ -515,7 +529,7 @@ class GroupeService:
                 "GROUPES_AUTO_EMPTY formation_id=%s reason=no_inscriptions",
                 formation_id,
             )
-            return 0
+            return terminer_sans_groupes()
 
         params = ParametreFormationRepository().get_for_formation(formation_id)
         max_auditeurs = params.max_auditeurs_groupe_defaut or 25
@@ -651,6 +665,8 @@ class GroupeService:
                     affectations[groupe_cible.pk].append(auditeur.id)
 
         nb_groupes_crees = len(groupes)
+        if not nb_groupes_crees:
+            return terminer_sans_groupes()
         for groupe in groupes:
             aud_ids = affectations[groupe.pk]
             GroupeAuditeur.objects.bulk_create(
@@ -681,7 +697,7 @@ class GroupeService:
         )
         # Expose les détails au consommateur (vue / API) sans rompre la signature retournant
         # le nombre de groupes créés.
-        self.dernier_rapport_planning: dict = rapport
+        self.dernier_rapport_planning = rapport
         echecs_groupes: list[dict] = []
         for grp in rapport.get("groupes", []):
             if grp["status"] == "ok":
@@ -708,7 +724,7 @@ class GroupeService:
                     grp.get("error"),
                 )
             echecs_groupes.append(grp)
-        self.derniers_echecs_planning: list[dict] = echecs_groupes
+        self.derniers_echecs_planning = echecs_groupes
 
         logger.warning(
             "GROUPES_AUTO_DONE formation_id=%s created=%s",

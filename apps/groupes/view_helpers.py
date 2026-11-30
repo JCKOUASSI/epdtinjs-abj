@@ -110,8 +110,14 @@ def messages_rapport_planning_formation(
     rapport_groupes: list[dict],
     synthese: dict,
     planning_run_id: Optional[int] = None,
+    *,
+    affectations_inchangees: bool = False,
 ) -> None:
-    """Affiche les retours utilisateur après une génération de planning multi-groupes."""
+    """Affiche les retours utilisateur après une génération de planning multi-groupes.
+
+    Seul l'appelant qui régénère le planning sans réaffecter les membres peut
+    activer la précision sur les affectations.
+    """
     echecs = [g for g in rapport_groupes if g.get("status") in ("partiel", "erreur")]
     if planning_run_id:
         messages.info(
@@ -147,18 +153,20 @@ def messages_rapport_planning_formation(
     nb_seances = int(synthese.get("nb_seances_total") or 0)
     nb_ok = int(synthese.get("nb_groupes_ok") or 0)
     nb_total = int(synthese.get("nb_groupes") or 0)
+    precision_affectations = (
+        " Ce recalcul ne modifie pas les affectations d'étudiants aux groupes." if affectations_inchangees else ""
+    )
     if nb_total and nb_ok == nb_total and not echecs:
         messages.success(
             request,
-            f"Planning régénéré pour {nb_total} groupe(s) — {nb_seances} séance(s) au total. "
-            "Les affectations d'étudiants aux groupes sont inchangées.",
+            f"Planning régénéré pour {nb_total} groupe(s) — {nb_seances} séance(s) au total."
+            f"{precision_affectations}",
         )
     elif nb_seances:
         messages.success(
             request,
             f"Planning régénéré : {nb_seances} séance(s) créée(s) pour "
-            f"{nb_ok}/{nb_total} groupe(s) sans erreur bloquante. "
-            "Les affectations d'étudiants aux groupes sont inchangées.",
+            f"{nb_ok}/{nb_total} groupe(s) sans erreur bloquante.{precision_affectations}",
         )
     elif nb_total:
         messages.warning(

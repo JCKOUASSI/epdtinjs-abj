@@ -41,7 +41,7 @@
       {% if perms.groupes.add_groupe and perms.groupes.delete_groupe %}
       <form method="post" action="{% url 'groupes:auto_generate' formation.pk %}"
             class="d-flex align-items-center gap-2 flex-wrap"
-            data-confirm="Régénérer automatiquement les groupes ? Les groupes actuels seront remplacés et les étudiants seront réaffectés.">
+            data-confirm="Régénérer automatiquement les groupes ? Les groupes, leurs configurations, profils LMD, affectations et séances existantes seront supprimés si aucune protection ne l'interdit. Selon les inscriptions, certains étudiants peuvent ne pas être réaffectés. Le nouveau planning peut être incomplet.">
         {% csrf_token %}
         <div class="form-check mb-0">
           <input type="checkbox" class="form-check-input" name="mixage_grades" id="mixageGradesAuto"
