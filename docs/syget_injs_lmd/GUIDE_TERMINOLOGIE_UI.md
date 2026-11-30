@@ -37,7 +37,7 @@ Trois points de compatibilité sont volontairement préservés :
   `NIVEAU` (PDF/DOCX). Un consommateur qui lit ces fichiers **par libellé d'en-tête** doit être
   prévenu ; un consommateur qui lit par position n'est pas affecté.
 
-Les migrations `auditeurs.0005`, `formations.0039` et `parametrage.0023` ne modifient que des
+Les migrations `auditeurs.0005`, `formations.0039`, `parametrage.0023` et `parametrage.0024` ne modifient que des
 métadonnées de présentation (`verbose_name`, `help_text`) : aucun schéma, aucune donnée ni aucune
 valeur `grade_cible` n'est réécrit. Les identifiants, URLs, permissions, clés d'API et valeurs
 stockées (`A3`, `A4`, …) restent inchangés.

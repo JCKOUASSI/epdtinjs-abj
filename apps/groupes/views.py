@@ -218,7 +218,9 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
             )
 
         if nb_crees:
-            mode = "avec mixage des grades par catégorie" if mixage_grades else "par grade (sans mixage inter-grades)"
+            mode = (
+                "avec mixage des niveaux par catégorie" if mixage_grades else "par niveau (sans mixage inter-niveaux)"
+            )
             messages.success(
                 request,
                 f"{nb_crees} groupe(s) régénéré(s) automatiquement ({mode}).",

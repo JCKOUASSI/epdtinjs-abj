@@ -216,9 +216,9 @@ class ParametresPlanificationMixin(models.Model):
     groupes_auto_mixage_grades = models.BooleanField(
         default=False,
         help_text=(
-            "Génération auto des groupes : autoriser plusieurs grades dans un même groupe "
+            "Génération auto des groupes : autoriser plusieurs niveaux administratifs dans un même groupe "
             "au sein d'une même catégorie (répartition tournante). "
-            "Désactivé = un groupe par grade."
+            "Désactivé = un groupe par niveau administratif."
         ),
     )
     matin_heure_debut_defaut = models.TimeField(default="08:00")

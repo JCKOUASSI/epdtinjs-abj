@@ -646,7 +646,7 @@ def volume_horaire_effectif_formation_module(
     if assoc is None:
         titre = module_titre or f"module #{module_id}"
         raise ValueError(
-            f"Volume horaire de «{titre}» : aucune règle de paramétrage (type × module) pour le grade "
+            f"Volume horaire de «{titre}» : aucune règle de paramétrage (type × module) pour le niveau "
             f"{grade_principal or '—'}. Complétez le paramétrage ou saisissez un volume fixe sur le module."
         )
     return int(assoc.volume_horaire_defaut)

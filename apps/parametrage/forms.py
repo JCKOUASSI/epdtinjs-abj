@@ -53,7 +53,7 @@ class GradeForm(forms.ModelForm):
                 attrs={
                     "class": "form-control",
                     "placeholder": "Ex: A3, A4, B3, C3...",
-                    "title": "Libellé du grade (ex: A3, A4, B3, B4, C3, C4, D3)",
+                    "title": "Libellé du niveau administratif (ex: A3, A4, B3, B4, C3, C4, D3)",
                 }
             ),
         }

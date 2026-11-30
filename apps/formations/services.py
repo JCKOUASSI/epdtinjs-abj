@@ -102,7 +102,7 @@ class FormationService:
             for grade in grades_cibles:
                 assoc = resolve_module_type_formation_association(assoc_qs, grade, allow_generic_fallback=True)
                 if assoc is None:
-                    raise ValueError(f"Volume horaire introuvable dans le paramétrage pour le grade {grade}.")
+                    raise ValueError(f"Volume horaire introuvable dans le paramétrage pour le niveau {grade}.")
                 assoc_par_grade.append(assoc)
             volumes = {a.volume_horaire_defaut for a in assoc_par_grade}
             if len(volumes) > 1:
