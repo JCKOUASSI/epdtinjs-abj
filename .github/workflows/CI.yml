@@ -1,9 +1,5 @@
 name: CI
 
-permissions:
-  contents: read
-  statuses: write
-
 on:
   push:
     branches:
@@ -43,15 +39,7 @@ jobs:
         run: black --check .
 
       - name: Pytest
-        run: |
-          set -o pipefail
-          pytest 2>&1 | tee /tmp/pytest-ci.log
-
-      - name: Diagnostic des échecs de tests
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/ci_diagnostic_echec.sh /tmp/pytest-ci.log
+        run: pytest
 
       - name: Django check (développement)
         run: python manage.py check
@@ -77,15 +65,7 @@ jobs:
       - name: Suite de tests PostgreSQL privée
         env:
           SYGET_TEST_PG_BIN_DIR: /usr/lib/postgresql/16/bin
-        run: |
-          set -o pipefail
-          bash scripts/tests_postgres_jetable.sh 2>&1 | tee /tmp/pytest-ci.log
-
-      - name: Diagnostic des échecs de tests
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/ci_diagnostic_echec.sh /tmp/pytest-ci.log
+        run: bash scripts/tests_postgres_jetable.sh
 
   django-deploy-check:
     name: Django check — production (main uniquement)
