@@ -1,4 +1,4 @@
-# Proposition de conversion des associations « tous grades »
+# Proposition de conversion des associations « tous niveaux administratifs » (historiquement « tous grades »)
 
 ## Statut et périmètre
 
@@ -12,7 +12,7 @@ Le tableau distingue les deux catégories : `Niveau administratif — tous (hist
 
 La commande `convertir_tous_grades_niveaux` est en **lecture seule par défaut** et exige un alias de base explicitement choisi. L'inventaire liste uniquement les associations dont `grade_cible` est exactement vide ; une valeur contenant des espaces n'est pas traitée comme vide. L'analyse d'un ID particulier peut aussi signaler qu'il ne s'agit pas d'une règle générique. Un seul ID peut être converti à la fois et uniquement avec une empreinte du plan, une confirmation explicite et une nouvelle archive.
 
-Une conversion est refusée si le volume n'est pas positif, si d'autres règles de grade existent pour le même module/type, si une règle de niveau **ou** de semestre existe déjà, ou si ce couple est déjà utilisé par un module de formation, une séance ou un registre interop identifiable. Aucun de ces blocages ne peut être contourné par la commande. Ces cas nécessitent un arbitrage et, si nécessaire, une autre procédure revue : ils ne sont pas convertis silencieusement. Aucun type de formation n'est supposé « INJS » ou « hors INJS » par son code ; le périmètre doit être validé pour chaque couple.
+Une conversion est refusée si le volume n'est pas positif, si d'autres règles de niveau administratif existent pour le même module/type, si une règle de niveau **ou** de semestre existe déjà, ou si ce couple est déjà utilisé par un module de formation, une séance ou un registre interop identifiable. Aucun de ces blocages ne peut être contourné par la commande. Ces cas nécessitent un arbitrage et, si nécessaire, une autre procédure revue : ils ne sont pas convertis silencieusement. Aucun type de formation n'est supposé « INJS » ou « hors INJS » par son code ; le périmètre doit être validé pour chaque couple.
 
 Les contrôles sont volontairement incomplets. En particulier, ils ne prouvent pas l'absence d'utilisation hors de l'application, dans des exports, traitements ou bases externes, ni l'identité d'un registre dont le module est nul. Ils n'évaluent pas tous les effets futurs sur les catalogues, profils, groupes, semestres et planifications. L'empreinte couvre la configuration non secrète, la source et les compteurs du plan, pas l'intégralité de la base ; elle n'authentifie pas le serveur. Les lectures de l'inventaire ne constituent pas un instantané global.
 

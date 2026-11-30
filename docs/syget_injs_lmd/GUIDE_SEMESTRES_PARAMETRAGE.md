@@ -13,7 +13,7 @@ Chaque semestre choisi est enregistré une seule fois par module et type ; une n
 - Une règle pour le semestre de la période prime sur une règle pour le niveau, puis sur la règle **Tous niveaux**.
 - Les règles déjà présentes restent en place. Une ancienne règle par niveau concerne toujours **tous** les semestres de ce niveau : pour rendre un module exclusivement disponible à S1, retirez la règle générale ou de niveau qui l'autoriserait aussi ailleurs.
 - Sans règle par semestre applicable, les règles par niveau conservent leur fonctionnement précédent. S'il n'existe pas de règle académique générale ou par niveau, les règles historiques de grade restent utilisables pour les autres semestres ou pour une période non qualifiée. Si la formation n'a ni niveau ni semestre, les règles de grade existantes conservent également leur priorité historique.
-- Les grades administratifs ne sont jamais convertis en niveaux ou semestres. Les règles d'inscription et de groupes restent inchangées.
+- Les niveaux administratifs ne sont jamais convertis en niveaux ou semestres INJS. Les règles d'inscription et de groupes restent inchangées.
 - Un volume fixe déjà enregistré sur le `FormationModule` reste prioritaire après vérification de son éligibilité académique ; les nouveaux modules associés via les règles académiques laissent ce volume vide pour permettre une résolution par groupe et période.
 
 ## Périodes, planning et export

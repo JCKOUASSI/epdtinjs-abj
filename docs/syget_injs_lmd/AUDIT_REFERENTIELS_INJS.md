@@ -30,7 +30,7 @@ L'INJS gère également des cursus non-LMD (feuilles 1, 2 et 3 du classeur offic
 - **4 Concours d'entrée / professorat collège** (ex. `PC-EPS` — 3 ans, grade Licence) ;
 - **13 Cycles professionnels** de 2 ans (Maîtrise d'EPS, DECEPS, CAPEPS, CAMEPS, Inspectorat, Agrégation, voie EP…) ;
 - **17 Formations à la carte / continues** réparties en 9 catégories (ex. Moniteur Sportif, BNS…).
-> **Impact architectural majeur :** SYGET-INJS LMD doit **impérativement conserver sa capacité native à gérer à la fois les formations LMD (avec Niveau/Semestre/UE/ECUE) et les formations continues / cycles professionnels / concours (par Type, Vague et Grade)**.
+> **Impact architectural majeur :** SYGET-INJS LMD doit **impérativement conserver sa capacité native à gérer à la fois les formations LMD (avec Niveau/Semestre/UE/ECUE) et les formations continues / cycles professionnels / concours (par Type, Vague et Niveau administratif)**.
 
 ---
 
