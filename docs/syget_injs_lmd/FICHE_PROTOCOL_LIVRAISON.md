@@ -1,6 +1,6 @@
 # Fiche courte — livraison SYGET → INJS, projet versionné
 
-> **Préparation autorisée, pas de contrat inter-systèmes approuvé.** Cette fiche propose une direction minimale ; elle n'est ni implémentée ni validée par INJS. Le protocole existant reste inchangé et la PR reste en brouillon. **Ne pas activer, déployer ou fusionner avant les prérequis et essais ci-dessous.** Le numéro de version de livraison envisagé est distinct du « QR v2 » INJS.
+> **Préparation autorisée, pas de contrat inter-systèmes approuvé.** Cette fiche propose une direction minimale ; le protocole complet n'est ni implémenté ni validé par INJS. Un [prototype local limité aux tests](PROTOTYPE_RECEPTIONS_OUTBOX.md) explore seulement l'état par consommateur, sans API de livraison. Le protocole existant reste inchangé et la PR reste en brouillon. **Ne pas activer, déployer ou fusionner avant les prérequis et essais ci-dessous.** Le numéro de version de livraison envisagé est distinct du « QR v2 » INJS.
 
 ## Décision de conception proposée
 

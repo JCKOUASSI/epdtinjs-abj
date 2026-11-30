@@ -1106,3 +1106,38 @@ class SyncOutboxEvent(models.Model):
 
     def __str__(self) -> str:
         return f"#{self.pk} {self.event_type} ({self.registre.seance_uuid} v{self.seance_version}) [{self.statut_livraison}]"
+
+
+class ConsommateurOutboxPrototype(models.Model):
+    """Identité fictive de test : ni authentification ni inscription opérationnelle."""
+
+    identifiant = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    nom = models.CharField(max_length=64, unique=True)
+
+    class Meta:
+        verbose_name = "Consommateur Outbox expérimental"
+        verbose_name_plural = "Consommateurs Outbox expérimentaux"
+
+
+class ReceptionOutboxPrototype(models.Model):
+    """Déclaration de réception simulée, distincte de l'acquittement historique.
+
+    L'UUID n'est volontairement pas une FK vers l'Outbox : cette étape n'impose
+    pas une nouvelle politique de suppression aux parcours existants. Elle ne
+    protège donc PAS les événements ou l'historique contre leur suppression.
+    """
+
+    consommateur = models.ForeignKey(
+        ConsommateurOutboxPrototype,
+        on_delete=models.PROTECT,
+        related_name="receptions",
+    )
+    evenement_uuid = models.UUIDField()
+    declaree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Réception Outbox expérimentale"
+        verbose_name_plural = "Réceptions Outbox expérimentales"
+        constraints = [
+            models.UniqueConstraint(fields=["consommateur", "evenement_uuid"], name="uniq_outbox_proto_reception")
+        ]
