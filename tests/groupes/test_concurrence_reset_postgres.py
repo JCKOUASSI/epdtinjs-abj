@@ -399,31 +399,11 @@ def test_groupe_ajoute_pendant_le_planning_est_preserve_et_reset_annule(reset_co
 
 
 @pytest.mark.django_db
-def test_nouveau_groupe_apres_controle_final_peut_coexister_avec_le_reset(reset_commis):
-    """Le contrôle final ne verrouille pas les nouveaux groupes absents."""
+def test_groupe_cree_apres_commit_du_reset_peut_coexister(reset_commis):
+    """Le verrou de finalisation n'interdit pas les écritures ultérieures."""
     ids = reset_commis
-    lecture, continuer, pid = threading.Event(), threading.Event(), queue.Queue()
-
-    def lecture_finale(sql):
-        return (
-            'select "groupes_groupeauditeur"."auditeur_id"' in sql
-            and 'from "groupes_groupeauditeur"' in sql
-            and 'join "groupes_groupe"' in sql
-            and "for update" not in sql
-        )
-
-    with ThreadPoolExecutor(max_workers=1) as executeur:
-        reset = executeur.submit(
-            _reset_suspendu_apres_lecture, ids["formation"], lecture_finale, lecture, continuer, pid
-        )
-        try:
-            assert lecture.wait(timeout=8)
-            groupe_id = _seul_fil(
-                lambda: Groupe.objects.create(formation_id=ids["formation"], nom="APRES-CONTROLE-FICTIF").pk
-            )
-        finally:
-            continuer.set()
-        assert reset.result(timeout=30) == 1
+    assert _seul_fil(lambda: make_groupe_service().generer_automatiquement_par_grade(ids["formation"], reset=True)) == 1
+    groupe_id = _seul_fil(lambda: Groupe.objects.create(formation_id=ids["formation"], nom="APRES-COMMIT-FICTIF").pk)
 
     assert not Groupe.objects.filter(pk=ids["groupe"]).exists()
     assert Groupe.objects.filter(pk=groupe_id).exists()

@@ -6,7 +6,7 @@ Logique métier pour la création et configuration des groupes.
 import logging
 from typing import Dict, Iterable, Optional
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Count, Q
 
 from shared.utils.grades import deduire_categorie, grade_cible_matches
@@ -23,7 +23,53 @@ logger = logging.getLogger(__name__)
 
 
 class RegenerationAutomatiqueRefusee(ValueError):
-    """Une perte détectée interdit le remplacement automatique des groupes."""
+    """Un risque détecté interdit le remplacement automatique des groupes."""
+
+
+def _verifier_isolation_reset(formation_id: int) -> None:
+    """Refuser une photographie PostgreSQL incompatible avec les relectures du reset."""
+    connexion = transaction.get_connection()
+    if connexion.vendor != "postgresql":
+        return
+    with connexion.cursor() as curseur:
+        curseur.execute("SHOW transaction_isolation")
+        isolation = curseur.fetchone()[0]
+    if isolation != "read committed":
+        logger.warning(
+            "GROUPES_AUTO_RESET_REFUSE formation_id=%s reason=isolation_incompatible isolation=%s",
+            formation_id,
+            isolation,
+        )
+        raise RegenerationAutomatiqueRefusee(
+            "La régénération automatique exige l'isolation PostgreSQL READ COMMITTED. "
+            "Contactez un administrateur avant toute relance."
+        )
+
+
+def _verrouiller_formation_pour_finaliser(formation_id: int) -> None:
+    """Protéger la dernière lecture sur PostgreSQL sans attendre un verrou en conflit.
+
+    À appeler en transaction, après la génération et les verrous des anciennes
+    séances et des groupes. Les clés étrangères actives font attendre leur
+    validation, pas nécessairement leur instruction INSERT ou UPDATE. Ce verrou
+    n'empêche pas une création de groupe après la fin de la transaction.
+    """
+    from apps.formations.models import Formation
+
+    try:
+        existe = Formation.objects.select_for_update(nowait=True).filter(pk=formation_id).exists()
+    except OperationalError as exc:
+        cause = exc.__cause__
+        code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+        if transaction.get_connection().vendor != "postgresql" or code != "55P03":
+            raise
+        logger.warning("GROUPES_AUTO_RESET_REFUSE formation_id=%s reason=formation_verrouillee", formation_id)
+        raise RegenerationAutomatiqueRefusee(
+            "La formation est occupée par une autre opération (modification en cours ou verrou). "
+            "Vérifiez la formation avant toute relance."
+        ) from exc
+    if not existe:
+        raise RegenerationAutomatiqueRefusee("La formation n'existe plus. Vérifiez son état avant toute relance.")
 
 
 class GroupeService:
@@ -423,6 +469,10 @@ class GroupeService:
             formation_id,
             reset,
         )
+        if reset:
+            # REPEATABLE READ peut masquer un groupe déjà commis lors des
+            # relectures, même après verrouillage de la formation.
+            _verifier_isolation_reset(formation_id)
 
         existing = Groupe.objects.filter(formation_id=formation_id)
         existing_count = existing.count()
@@ -767,6 +817,10 @@ class GroupeService:
             actor=actor,
         )
         if reset:
+            # Verrouiller tardivement pour ne pas inverser l'ordre séances →
+            # groupe de la première publication. NOWAIT refuse un conflit au
+            # lieu d'attendre une transaction qui pourrait attendre nos lignes.
+            _verrouiller_formation_pour_finaliser(formation_id)
             verifier_groupes_attendus((groupe.pk for groupe in groupes), "la génération")
             if anciens_membres:
                 # Vérifier les lignes effectivement présentes après le planning,

@@ -3,7 +3,7 @@
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models.signals import post_delete
 from django.urls import reverse
 
@@ -341,3 +341,42 @@ def test_rup_partiel_refuse_meme_avec_les_trois_permissions(formation, ancien_lo
     avant = _photographie(ancien_lot)
     assert client.post(_url(formation)).status_code == 403
     assert _photographie(ancien_lot) == avant
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_vue_signale_un_conflit_de_finalisation_sans_promettre_tout_rollback(
+    admin_client, formation, ancien_lot, module_referentiel, parametres, monkeypatch
+):
+    _retirer_profil_fictif(ancien_lot)
+    _module_avec_planning(formation, module_referentiel, parametres)
+    avant = _photographie(ancien_lot)
+
+    def refuser(_formation_id):
+        raise RegenerationAutomatiqueRefusee("La formation est occupée par une autre opération.")
+
+    monkeypatch.setattr("apps.groupes.services._verrouiller_formation_pour_finaliser", refuser)
+    reponse = admin_client.post(_url(formation))
+    assert reponse.status_code == 302
+    assert _photographie(ancien_lot) == avant
+    assert not Inscription.objects.filter(formation=formation).exists()
+    assert PlanningRun.objects.filter(formation=formation).count() == 1
+    assert any("formation est occupée" in texte and "ont pu être modifiés" in texte for texte in _textes(reponse))
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_erreur_de_base_non_liee_au_verrou_est_propagee_et_annule_le_reset(
+    formation, ancien_lot, module_referentiel, parametres, monkeypatch
+):
+    _retirer_profil_fictif(ancien_lot)
+    _module_avec_planning(formation, module_referentiel, parametres)
+    avant = _photographie(ancien_lot)
+
+    def panne(*args, **kwargs):
+        raise OperationalError("panne de base fictive")
+
+    monkeypatch.setattr(Formation.objects, "select_for_update", panne)
+    with pytest.raises(OperationalError, match="panne de base fictive"):
+        make_groupe_service().generer_automatiquement_par_grade(formation.pk, reset=True)
+    assert _photographie(ancien_lot) == avant
+    assert not Inscription.objects.filter(formation=formation).exists()
+    assert PlanningRun.objects.filter(formation=formation).count() == 1
