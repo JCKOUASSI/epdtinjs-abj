@@ -22,6 +22,7 @@ from apps.formations.models import (
     ResponsableUnitePedagogique,
 )
 from apps.groupes.models import ConfigGroupe, Groupe, GroupeAuditeur, JourCours
+from apps.groupes.services import RegenerationAutomatiqueRefusee
 from apps.groupes.view_helpers import make_groupe_service, messages_rapport_planning_formation
 from apps.injs_lmd.models import GroupeProfilLMD, SeancePublicationRegistry
 from apps.parametrage.models import Batiment, Salle, Site
@@ -72,6 +73,11 @@ def _photographie(lot):
     return {nom: type(objet).objects.filter(pk=objet.pk).values().first() for nom, objet in lot.items()}
 
 
+def _retirer_profil_fictif(lot):
+    """Les essais de suppression autorisée ne contiennent pas de profil LMD."""
+    lot.pop("profil").delete()
+
+
 def _url(formation):
     return reverse("groupes:auto_generate", args=[formation.pk])
 
@@ -94,6 +100,7 @@ def _module_avec_planning(formation, module, parametres):
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
 @pytest.mark.parametrize("scenario", ["sans_module", "grade_incompatible"])
 def test_service_reset_vide_conserve_le_lot(formation, ancien_lot, module_referentiel, scenario):
+    _retirer_profil_fictif(ancien_lot)
     if scenario == "grade_incompatible":
         FormationModule.objects.create(
             formation=formation, module=module_referentiel, volume_horaire=4, grade_cible="B"
@@ -111,6 +118,7 @@ def test_service_reset_vide_conserve_le_lot(formation, ancien_lot, module_refere
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
 @pytest.mark.parametrize("scenario", ["sans_module", "grade_incompatible"])
 def test_vue_reset_vide_avertit_et_conserve_le_lot(admin_client, formation, ancien_lot, module_referentiel, scenario):
+    _retirer_profil_fictif(ancien_lot)
     if scenario == "grade_incompatible":
         FormationModule.objects.create(
             formation=formation, module=module_referentiel, volume_horaire=4, grade_cible="B"
@@ -130,6 +138,7 @@ def test_vue_reset_vide_avertit_et_conserve_le_lot(admin_client, formation, anci
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_reset_vide_annule_son_savepoint_et_ses_callbacks_pas_la_transaction_exterieure(formation, ancien_lot):
+    _retirer_profil_fictif(ancien_lot)
     callbacks = []
     signaux = []
     groupe_id = ancien_lot["groupe"].pk
@@ -180,6 +189,7 @@ def test_sans_reset_zero_ne_complete_pas_les_modules_d_un_auditeur_deja_inscrit(
 def test_vue_reset_reussie_reaffecte_et_ne_dit_pas_que_les_affectations_sont_inchangees(
     admin_client, formation, ancien_lot, auditeur, module_referentiel, parametres
 ):
+    _retirer_profil_fictif(ancien_lot)
     fm = _module_avec_planning(formation, module_referentiel, parametres)
     # L'ancien membre n'a pas d'inscription ; le reset le libère pour le backfill.
     assert not Inscription.objects.filter(formation=formation, auditeur=auditeur).exists()
@@ -193,7 +203,9 @@ def test_vue_reset_reussie_reaffecte_et_ne_dit_pas_que_les_affectations_sont_inc
     assert Inscription.objects.filter(formation=formation, formation_module=fm, auditeur=auditeur).exists()
     assert Seance.objects.filter(groupe=nouveau).exists()
     assert SeancePublicationRegistry.objects.filter(groupe_principal=nouveau).exists()
-    assert not GroupeProfilLMD.objects.filter(pk=ancien_lot["profil"].pk).exists()
+    assert not GroupeProfilLMD.objects.filter(groupe=nouveau).exists()
+    ancien_lot["audit"].refresh_from_db()
+    assert ancien_lot["audit"].groupe_id is None and ancien_lot["audit"].seance_id is None
     run = PlanningRun.objects.filter(formation=formation).exclude(pk=ancien_lot["run"].pk).get()
     assert run.statut == PlanningRun.Statut.TERMINE and run.actor_id == int(admin_client.session["_auth_user_id"])
     textes = _textes(reponse)
@@ -224,6 +236,7 @@ def test_regeneration_planning_seule_peut_dire_que_les_affectations_sont_inchang
 def test_best_effort_peut_remplacer_le_lot_sans_aucune_seance(
     admin_client, formation, ancien_lot, auditeur, module_referentiel, parametres
 ):
+    _retirer_profil_fictif(ancien_lot)
     parametres.jours_defaut = []
     parametres.save(update_fields=["jours_defaut"])
     FormationModule.objects.create(formation=formation, module=module_referentiel, volume_horaire=4, grade_cible="A3")
@@ -244,6 +257,7 @@ def test_best_effort_peut_remplacer_le_lot_sans_aucune_seance(
 def test_vue_avertit_apres_exception_dans_la_transaction_et_rollback_du_lot(
     admin_client, formation, ancien_lot, auditeur, module_referentiel, parametres, monkeypatch
 ):
+    _retirer_profil_fictif(ancien_lot)
     _module_avec_planning(formation, module_referentiel, parametres)
     avant = _photographie(ancien_lot)
     generer = PlanningService.generer_pour_groupe
@@ -276,10 +290,11 @@ def test_vue_avertit_apres_exception_dans_la_transaction_et_rollback_du_lot(
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
-@pytest.mark.parametrize("type_erreur", ["runtime", "value", "validation", "permission", "protected"])
+@pytest.mark.parametrize("type_erreur", ["runtime", "value", "validation", "permission", "protected", "garde"])
 def test_vue_callback_fictif_apres_commit_ne_doit_pas_promettre_le_rollback(
     admin_client, formation, ancien_lot, auditeur, module_referentiel, parametres, monkeypatch, type_erreur
 ):
+    _retirer_profil_fictif(ancien_lot)
     _module_avec_planning(formation, module_referentiel, parametres)
     generer = PlanningService.generer_pour_groupe
     erreurs = {
@@ -288,6 +303,7 @@ def test_vue_callback_fictif_apres_commit_ne_doit_pas_promettre_le_rollback(
         "validation": ValidationError("callback fictif après commit"),
         "permission": PermissionDenied("callback fictif après commit"),
         "protected": ProtectedError("callback fictif après commit", []),
+        "garde": RegenerationAutomatiqueRefusee("callback fictif après commit"),
     }
 
     def programmer_callback(self, groupe_id, **kwargs):
@@ -315,10 +331,12 @@ def test_vue_callback_fictif_apres_commit_ne_doit_pas_promettre_le_rollback(
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
-def test_reset_peut_ecarter_un_ancien_membre_inscrit_uniquement_ailleurs(
+def test_reset_refuse_un_ancien_membre_inscrit_uniquement_ailleurs(
     admin_client, formation, ancien_lot, auditeur, auditeur2, module_referentiel, parametres
 ):
-    """Caractérisation d'une perte possible qui demande une politique métier distincte."""
+    """Un nouveau groupe ne doit plus masquer l'exclusion d'un ancien membre."""
+    _retirer_profil_fictif(ancien_lot)
+    avant = _photographie(ancien_lot)
     fm = _module_avec_planning(formation, module_referentiel, parametres)
     fm.grade_cible = ""
     fm.save(update_fields=["grade_cible"])
@@ -335,19 +353,19 @@ def test_reset_peut_ecarter_un_ancien_membre_inscrit_uniquement_ailleurs(
     reponse = admin_client.post(_url(formation))
 
     assert reponse.status_code == 302
-    assert not Groupe.objects.filter(pk=ancien_lot["groupe"].pk).exists()
-    assert not GroupeAuditeur.objects.filter(groupe__formation=formation, auditeur=auditeur).exists()
-    assert GroupeAuditeur.objects.filter(groupe__formation=formation, auditeur=auditeur2).exists()
-    assert not GroupeProfilLMD.objects.filter(pk=ancien_lot["profil"].pk).exists()
-    ancien_lot["audit"].refresh_from_db()
-    assert ancien_lot["audit"].groupe_id is None and ancien_lot["audit"].seance_id is None
+    assert _photographie(ancien_lot) == avant
+    assert GroupeAuditeur.objects.filter(groupe__formation=formation, auditeur=auditeur).exists()
+    assert not GroupeAuditeur.objects.filter(groupe__formation=formation, auditeur=auditeur2).exists()
+    assert any("étudiant" in texte and "réaffect" in texte for texte in _textes(reponse))
 
 
 @pytest.mark.django_db
-def test_confirmation_annonce_pertes_possibles_et_planning_incomplet(admin_client, formation, ancien_lot):
+def test_confirmation_annonce_les_gardes_et_les_limites(admin_client, formation, ancien_lot):
     contenu = admin_client.get(reverse("groupes:list", args=[formation.pk])).content.decode()
-    assert "profils LMD" in contenu
-    assert "certains étudiants peuvent ne pas être réaffectés" in contenu
+    assert "profils ou liens LMD" in contenu
+    assert "étudiants non réaffectables" in contenu
+    assert "liens d'audit détachés" in contenu
+    assert "ne figent pas les modifications concurrentes" in contenu
     assert "planning peut être incomplet" in contenu
 
 
@@ -358,7 +376,8 @@ def test_vue_refuse_le_perimetre_rup_partiel_meme_avec_permissions_directes(form
     role, _ = Group.objects.get_or_create(name="RUP_EDT")
     utilisateur.groups.add(role)
     utilisateur.user_permissions.add(
-        *Permission.objects.filter(content_type__app_label="groupes", codename__in=["add_groupe", "delete_groupe"])
+        *Permission.objects.filter(content_type__app_label="groupes", codename__in=["add_groupe", "delete_groupe"]),
+        Permission.objects.get(content_type__app_label="seances", codename="change_seance"),
     )
     ResponsableUnitePedagogique.objects.create(user=utilisateur, module=module_referentiel)
     client = Client()
@@ -399,6 +418,7 @@ def test_rapport_n_affirme_la_conservation_que_si_l_appelant_la_precise(partiel,
 def test_reutilisation_du_service_ne_reutilise_pas_le_rapport_precedent(
     formation, ancien_lot, module_referentiel, parametres
 ):
+    _retirer_profil_fictif(ancien_lot)
     _module_avec_planning(formation, module_referentiel, parametres)
     service = make_groupe_service()
     assert service.generer_automatiquement_par_grade(formation.pk, reset=True) == 1
@@ -419,6 +439,7 @@ def test_reutilisation_du_service_ne_reutilise_pas_le_rapport_precedent(
 def test_un_second_reset_peut_etre_refuse_par_les_brouillons_du_premier(
     admin_client, formation, ancien_lot, auditeur, module_referentiel, parametres
 ):
+    _retirer_profil_fictif(ancien_lot)
     _module_avec_planning(formation, module_referentiel, parametres)
     assert admin_client.post(_url(formation)).status_code == 302
     nouveau = Groupe.objects.get(formation=formation)
@@ -440,6 +461,7 @@ def test_un_second_reset_peut_etre_refuse_par_les_brouillons_du_premier(
 def test_callback_apres_commit_exterieur_echappe_a_la_vue(
     admin_client, formation, ancien_lot, auditeur, module_referentiel, parametres, monkeypatch
 ):
+    _retirer_profil_fictif(ancien_lot)
     _module_avec_planning(formation, module_referentiel, parametres)
     generer = PlanningService.generer_pour_groupe
 
@@ -463,7 +485,7 @@ def test_callback_apres_commit_exterieur_echappe_a_la_vue(
     assert PlanningRun.objects.filter(formation=formation).exclude(pk=ancien_lot["run"].pk).exists()
 
 
-def _gestionnaire_avec_permissions(formation, codenames):
+def _gestionnaire_avec_permissions(formation, codenames, *, permission_seance=False):
     utilisateur = get_user_model().objects.create_user("gestion-auto-fictif", password="mot-de-passe-fictif")
     role, _ = Group.objects.get_or_create(name="GESTIONNAIRE_EDT")
     role.permissions.clear()
@@ -471,6 +493,10 @@ def _gestionnaire_avec_permissions(formation, codenames):
     utilisateur.user_permissions.add(
         *Permission.objects.filter(content_type__app_label="groupes", codename__in=codenames)
     )
+    if permission_seance:
+        utilisateur.user_permissions.add(
+            Permission.objects.get(content_type__app_label="seances", codename="change_seance")
+        )
     formation.responsable = utilisateur
     formation.save(update_fields=["responsable"])
     client = Client()
@@ -481,7 +507,7 @@ def _gestionnaire_avec_permissions(formation, codenames):
 @pytest.mark.django_db
 @pytest.mark.parametrize("droits", [[], ["add_groupe"], ["delete_groupe"]])
 def test_vue_exige_les_deux_permissions_de_groupe(formation, ancien_lot, droits):
-    _, client = _gestionnaire_avec_permissions(formation, droits)
+    _, client = _gestionnaire_avec_permissions(formation, droits, permission_seance=True)
     avant = _photographie(ancien_lot)
     assert client.post(_url(formation)).status_code == 403
     assert _photographie(ancien_lot) == avant
@@ -489,7 +515,10 @@ def test_vue_exige_les_deux_permissions_de_groupe(formation, ancien_lot, droits)
 
 @pytest.mark.django_db
 def test_vue_respecte_le_perimetre_du_gestionnaire(formation, ancien_lot):
-    utilisateur, client = _gestionnaire_avec_permissions(formation, ["add_groupe", "delete_groupe"])
+    _retirer_profil_fictif(ancien_lot)
+    utilisateur, client = _gestionnaire_avec_permissions(
+        formation, ["add_groupe", "delete_groupe"], permission_seance=True
+    )
     formation.responsable = None
     formation.save(update_fields=["responsable"])
     avant = _photographie(ancien_lot)
@@ -502,18 +531,18 @@ def test_vue_respecte_le_perimetre_du_gestionnaire(formation, ancien_lot):
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
-def test_permissions_groupes_peuvent_actuellement_declencher_le_planning_sans_droit_seance(
+def test_permissions_groupes_seules_ne_peuvent_pas_declencher_le_planning(
     formation, ancien_lot, auditeur, module_referentiel, parametres
 ):
-    """Caractérise la politique existante : elle exige un arbitrage de permissions."""
+    _retirer_profil_fictif(ancien_lot)
     _module_avec_planning(formation, module_referentiel, parametres)
     utilisateur, client = _gestionnaire_avec_permissions(formation, ["add_groupe", "delete_groupe"])
+    avant = _photographie(ancien_lot)
     assert not utilisateur.has_perm("seances.change_seance")
     reponse = client.post(_url(formation))
-    assert reponse.status_code == 302
-    nouveau = Groupe.objects.get(formation=formation)
-    assert GroupeAuditeur.objects.filter(groupe=nouveau, auditeur=auditeur).exists()
-    assert Seance.objects.filter(groupe=nouveau).exists()
+    assert reponse.status_code == 403
+    assert _photographie(ancien_lot) == avant
+    assert not Inscription.objects.filter(formation=formation, auditeur=auditeur).exists()
 
 
 @pytest.mark.django_db

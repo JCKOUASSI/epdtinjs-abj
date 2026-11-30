@@ -38,10 +38,10 @@
         </button>
       </form>
       {% endif %}
-      {% if perms.groupes.add_groupe and perms.groupes.delete_groupe %}
+      {% if perms.groupes.add_groupe and perms.groupes.delete_groupe and perms.seances.change_seance %}
       <form method="post" action="{% url 'groupes:auto_generate' formation.pk %}"
             class="d-flex align-items-center gap-2 flex-wrap"
-            data-confirm="Régénérer automatiquement les groupes ? Les groupes, leurs configurations, profils LMD, affectations et séances existantes seront supprimés si aucune protection ne l'interdit. Selon les inscriptions, certains étudiants peuvent ne pas être réaffectés. Le nouveau planning peut être incomplet.">
+            data-confirm="Régénérer automatiquement les groupes ? Les groupes, configurations, affectations et séances existantes peuvent être supprimés, et certains liens d'audit détachés. L'opération est refusée si des profils ou liens LMD ou des étudiants non réaffectables sont détectés ; ces vérifications ne figent pas les modifications concurrentes. Le nouveau planning peut être incomplet.">
         {% csrf_token %}
         <div class="form-check mb-0">
           <input type="checkbox" class="form-check-input" name="mixage_grades" id="mixageGradesAuto"

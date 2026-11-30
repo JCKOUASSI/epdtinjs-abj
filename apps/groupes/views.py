@@ -155,9 +155,9 @@ class GroupeDeleteView(RoleProtectedMixin, View):
 
 
 class GroupeAutoGenerateView(RoleProtectedMixin, View):
-    """Régénère les groupes automatiquement par grade."""
+    """Régénère les groupes et leur planning automatiquement par grade."""
 
-    permission_required = ("groupes.add_groupe", "groupes.delete_groupe")
+    permission_required = ("groupes.add_groupe", "groupes.delete_groupe", "seances.change_seance")
 
     def post(self, request, formation_pk: int):
         """Supprime et régénère les groupes d'une formation."""
