@@ -922,7 +922,8 @@ class SeancePublicationRegistry(models.Model):
     snapshot_salle_nom = models.CharField(max_length=150, blank=True, default="")
     snapshot_formateur_id = models.PositiveBigIntegerField(null=True, blank=True)
     snapshot_formateur_numero = models.CharField(max_length=50, blank=True, default="")
-    snapshot_formateur_nom = models.CharField(max_length=160, blank=True, default="")
+    # Deux champs de séance de 150 caractères, séparés par un espace.
+    snapshot_formateur_nom = models.CharField(max_length=301, blank=True, default="")
     dernier_payload = models.JSONField(default=dict, blank=True)
 
     published_at = models.DateTimeField(null=True, blank=True)

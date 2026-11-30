@@ -12,15 +12,20 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
+from functools import partial
 from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models.functions import Coalesce
-from django.http import HttpRequest, JsonResponse
+from django.http import Http404, HttpRequest, JsonResponse
+from django.middleware.csrf import CsrfViewMiddleware
 from django.utils import timezone
-from django.utils.decorators import method_decorator
+from django.utils.dateparse import parse_date
+from django.utils.decorators import decorator_from_middleware, method_decorator
+from django.utils.log import log_response
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 
@@ -37,6 +42,13 @@ from apps.injs_lmd.models import (
     SyncOutboxEvent,
     UniteEnseignementRef,
 )
+from apps.injs_lmd.scope import (
+    exiger_seances_pour_session,
+    photos_accessibles_session,
+    queryset_registres_session,
+    registres_autorises_pour_seances,
+    verrouiller_registre_session,
+)
 from apps.injs_lmd.services.sync_presences import (
     BarriereQuarantaineOutbox,
     CallbackEnQuarantaine,
@@ -45,6 +57,7 @@ from apps.injs_lmd.services.sync_presences import (
     LectureInteropConflit,
     PointageEnQuarantaine,
     SeanceVerrouilleeError,
+    SelectionPublicationConcurrente,
     construire_payload_synchronisation,
     depublier_seance,
     lire_attendus_interop,
@@ -54,6 +67,7 @@ from apps.injs_lmd.services.sync_presences import (
     publier_planning_groupe,
     publier_seance,
 )
+from shared.formations_scope import queryset_formations_entieres, utilisateur_voit_toutes_les_formations
 
 
 def _json_body(request: HttpRequest) -> dict[str, Any]:
@@ -61,7 +75,9 @@ def _json_body(request: HttpRequest) -> dict[str, Any]:
         return {}
     try:
         body = json.loads(request.body.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
+        # Un entier hors limite Python ou un JSON trop imbriqué n'est pas un
+        # signal exploitable ; l'appelant renvoie 400 sans modifier la séance.
         return {}
     return body if isinstance(body, dict) else {}
 
@@ -92,21 +108,27 @@ def _reponse_outbox_suspendue(
     )
 
 
-def _verifier_acces_interop(request: HttpRequest, *, write: bool = False) -> JsonResponse | None:
+def _jeton_interop_valide(request: HttpRequest) -> bool:
     configured_token = getattr(settings, "SYGET_INTEROP_API_TOKEN", "")
     auth_header = request.headers.get("Authorization", "")
     header_token = request.headers.get("X-Interop-Token", "")
     bearer_token = auth_header[7:].strip() if auth_header.startswith("Bearer ") else ""
     provided = bearer_token or header_token
-
-    if (
+    return bool(
         isinstance(configured_token, str)
         and configured_token.strip()
         and provided
         and hmac.compare_digest(provided.encode("utf-8"), configured_token.encode("utf-8"))
-    ):
-        return None
+    )
 
+
+def _verifier_acces_interop(request: HttpRequest, *, write: bool = False) -> JsonResponse | None:
+    if _jeton_interop_valide(request):
+        return None
+    return _verifier_acces_session_interop(request, write=write)
+
+
+def _verifier_acces_session_interop(request: HttpRequest, *, write: bool = False) -> JsonResponse | None:
     user = getattr(request, "user", None)
     if not user or not user.is_authenticated:
         return JsonResponse({"detail": "Authentification requise (session ou jeton interop)."}, status=401)
@@ -115,6 +137,64 @@ def _verifier_acces_interop(request: HttpRequest, *, write: bool = False) -> Jso
     if not user.has_perm(perm):
         return JsonResponse({"detail": "Permission insuffisante."}, status=403)
     return None
+
+
+def _acces_global_interop(request: HttpRequest) -> bool:
+    """Le jeton de service est global ; une session garde son périmètre métier."""
+    return _jeton_interop_valide(request) or utilisateur_voit_toutes_les_formations(getattr(request, "user", None))
+
+
+def _refuser_outbox_globale_session_limitee(request: HttpRequest) -> JsonResponse | None:
+    # Filtrer un flux à curseur global ou relancer seulement un sous-ensemble
+    # modifierait ses garanties et pourrait masquer une barrière de quarantaine.
+    if not _acces_global_interop(request):
+        return JsonResponse(
+            {"detail": "Opération Outbox réservée à un accès global ou au jeton de service."}, status=403
+        )
+    return None
+
+
+class _ControleCsrfInterop(CsrfViewMiddleware):
+    """Employer les contrôles Django, mais toujours retourner une erreur JSON à l'API."""
+
+    def _reject(self, request, reason):
+        # Le site peut configurer une redirection HTML pour les formulaires ;
+        # elle n'est pas une réponse d'erreur exploitable par les clients API.
+        # Ne pas recopier dans la réponse l'origine ou d'autres données fournies.
+        response = JsonResponse({"detail": "Jeton ou origine CSRF invalide."}, status=403)
+        log_response(
+            "Forbidden (CSRF): %s",
+            request.path,
+            response=response,
+            request=request,
+            logger=logging.getLogger("django.security.csrf"),
+        )
+        return response
+
+
+_proteger_csrf_interop = decorator_from_middleware(_ControleCsrfInterop)
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class _InteropEcritureAPIView(View):
+    """Exempter du CSRF uniquement une requête authentifiée par jeton de service.
+
+    L'exemption externe est nécessaire pour que le middleware global laisse
+    passer les clients inter-applicatifs. Une session autorisée repasse ensuite
+    par le middleware CSRF Django complet, avant toute opération. Un jeton
+    incorrect retombe sur la session et ne dispense donc pas du contrôle CSRF.
+    """
+
+    def dispatch(self, request: HttpRequest, *args, **kwargs):
+        if request.method in {"GET", "HEAD", "OPTIONS", "TRACE"}:
+            return super().dispatch(request, *args, **kwargs)
+        handler = super().dispatch
+        if _jeton_interop_valide(request):
+            return handler(request, *args, **kwargs)
+        denied = _verifier_acces_session_interop(request, write=True)
+        if denied:
+            return denied
+        return _proteger_csrf_interop(handler)(request, *args, **kwargs)
 
 
 class InteropReferentielSummaryAPIView(View):
@@ -161,9 +241,12 @@ class InteropSeancesListAPIView(View):
             SeancePublicationRegistry.StatutPublication.CLOTUREE,
         ]
         statut_param = (request.GET.get("statut") or "").strip().upper()
+        global_interop = _acces_global_interop(request)
         qs = SeancePublicationRegistry.objects.select_related(
             "seance__groupe", "formation", "groupe_principal", "module", "ue", "ecue"
         ).prefetch_related("groupes_mutualises")
+        if not global_interop:
+            qs = queryset_registres_session(request.user, base=qs)
 
         if statut_param == "TOUS":
             qs = qs.exclude(statut=SeancePublicationRegistry.StatutPublication.BROUILLON)
@@ -174,17 +257,35 @@ class InteropSeancesListAPIView(View):
 
         date_str = (request.GET.get("date") or "").strip()
         if date_str:
-            qs = qs.filter(snapshot_date=date_str)
+            try:
+                date = parse_date(date_str)
+            except ValueError:
+                date = None
+            if date is None:
+                return JsonResponse({"detail": "Date invalide."}, status=400)
+            qs = qs.filter(snapshot_date=date)
         formation_id = (request.GET.get("formation_id") or "").strip()
-        if formation_id.isdigit():
-            qs = qs.filter(formation_id=int(formation_id))
+        if formation_id:
+            # Ne pas ignorer un filtre invalide et renvoyer davantage de données
+            # que demandé ; contrôler aussi la plage avant conversion ou SQL.
+            if not formation_id.isascii() or not formation_id.isdecimal() or len(formation_id) > 19:
+                return JsonResponse({"detail": "Filtre formation_id invalide."}, status=400)
+            formation_id_int = int(formation_id)
+            if formation_id_int > 2**63 - 1:
+                return JsonResponse({"detail": "Filtre formation_id invalide."}, status=400)
+            qs = qs.filter(formation_id=formation_id_int)
 
         try:
-            items = [construire_payload_synchronisation(reg, event_type="SNAPSHOT") for reg in qs[:500]]
+            photos = [(reg, construire_payload_synchronisation(reg, event_type="SNAPSHOT")) for reg in qs[:500]]
         except LectureInteropConflit as exc:
-            # Refuser toute la réponse plutôt que masquer une séance ou fabriquer
-            # un historique. L'UUID permet de localiser le cas à examiner.
+            # Refuser toute la liste, mais ne pas révéler l'UUID d'une photo
+            # historique dont le périmètre n'a pas pu être vérifié.
+            if not global_interop:
+                return JsonResponse({"detail": "Lecture interop impossible ; vérification nécessaire."}, status=409)
             return _reponse_lecture_interop_conflictuelle(exc)
+        items = (
+            [photo for _reg, photo in photos] if global_interop else photos_accessibles_session(request.user, photos)
+        )
         return JsonResponse({"count": len(items), "seances": items})
 
 
@@ -195,24 +296,30 @@ class InteropSeanceDetailAPIView(View):
         denied = _verifier_acces_interop(request, write=False)
         if denied:
             return denied
-        reg = (
-            SeancePublicationRegistry.objects.select_related(
-                "seance__groupe", "formation", "groupe_principal", "module", "ue", "ecue"
-            )
-            .prefetch_related("groupes_mutualises")
-            .filter(seance_uuid=seance_uuid)
-            .first()
-        )
+        global_interop = _acces_global_interop(request)
+        qs = SeancePublicationRegistry.objects.select_related(
+            "seance__groupe", "formation", "groupe_principal", "module", "ue", "ecue"
+        ).prefetch_related("groupes_mutualises")
+        if not global_interop:
+            qs = queryset_registres_session(request.user, base=qs)
+        reg = qs.filter(seance_uuid=seance_uuid).first()
         if reg is None:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
         if reg.est_en_quarantaine:
+            if not global_interop:
+                return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
             return _reponse_lecture_interop_conflictuelle(PointageEnQuarantaine(reg.seance_uuid))
         if reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
         try:
-            return JsonResponse(construire_payload_synchronisation(reg, event_type="SNAPSHOT"))
+            photo = construire_payload_synchronisation(reg, event_type="SNAPSHOT")
         except LectureInteropConflit as exc:
+            if not global_interop:
+                return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
             return _reponse_lecture_interop_conflictuelle(exc)
+        if not global_interop and not photos_accessibles_session(request.user, [(reg, photo)]):
+            return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
+        return JsonResponse(photo)
 
 
 class InteropSeanceAttendusAPIView(View):
@@ -222,16 +329,32 @@ class InteropSeanceAttendusAPIView(View):
         denied = _verifier_acces_interop(request, write=False)
         if denied:
             return denied
-        reg = SeancePublicationRegistry.objects.filter(seance_uuid=seance_uuid).first()
+        global_interop = _acces_global_interop(request)
+        qs = SeancePublicationRegistry.objects.all()
+        if not global_interop:
+            qs = queryset_registres_session(request.user, base=qs)
+        reg = qs.filter(seance_uuid=seance_uuid).first()
         if reg is None:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
         if reg.est_en_quarantaine:
+            if not global_interop:
+                return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
             return _reponse_lecture_interop_conflictuelle(PointageEnQuarantaine(reg.seance_uuid))
         if reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
             return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
         try:
-            statut, version, attendus = lire_attendus_interop(reg)
+            if global_interop:
+                statut, version, attendus = lire_attendus_interop(reg)
+            else:
+                # Contrôler la photo entière, y compris les groupes historiques,
+                # avant de livrer sa liste indivisible de participants.
+                photo = construire_payload_synchronisation(reg, event_type="SNAPSHOT")
+                if not photos_accessibles_session(request.user, [(reg, photo)]):
+                    return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
+                statut, version, attendus = photo["statut"], photo["version"], photo["attendus"]["liste"]
         except LectureInteropConflit as exc:
+            if not global_interop:
+                return JsonResponse({"detail": "Séance publiée introuvable."}, status=404)
             return _reponse_lecture_interop_conflictuelle(exc)
         return JsonResponse(
             {
@@ -252,6 +375,9 @@ class InteropEvenementsListAPIView(View):
 
     def get(self, request: HttpRequest) -> JsonResponse:
         denied = _verifier_acces_interop(request, write=False)
+        if denied:
+            return denied
+        denied = _refuser_outbox_globale_session_limitee(request)
         if denied:
             return denied
 
@@ -308,12 +434,11 @@ class InteropEvenementsListAPIView(View):
         return JsonResponse(reponse)
 
 
-@method_decorator(csrf_exempt, name="dispatch")
-class InteropEvenementAcquitterAPIView(View):
+class InteropEvenementAcquitterAPIView(_InteropEcritureAPIView):
     """POST /api/interop/evenements/<int:event_id>/acquitter/ — acquitte un événement consommé en Pull."""
 
     def post(self, request: HttpRequest, event_id: int) -> JsonResponse:
-        denied = _verifier_acces_interop(request, write=True)
+        denied = _refuser_outbox_globale_session_limitee(request)
         if denied:
             return denied
         # Verrouiller d'abord le registre comme le callback. Si ce dernier a
@@ -342,17 +467,18 @@ class InteropEvenementAcquitterAPIView(View):
         return JsonResponse({"id": event_id, "status": "acquitte"})
 
 
-@method_decorator(csrf_exempt, name="dispatch")
-class InteropNotifierPointageAPIView(View):
+class InteropNotifierPointageAPIView(_InteropEcritureAPIView):
     """
     POST /api/interop/seances/<uuid:seance_uuid>/notifier-pointage/
     Callback reçu de Présences QR pour verrouiller la séance (`OUVERTE_EN_COURS`, `DEJA_POINTEE`, `CLOTUREE`).
     """
 
     def post(self, request: HttpRequest, seance_uuid) -> JsonResponse:
-        denied = _verifier_acces_interop(request, write=True)
-        if denied:
-            return denied
+        if (
+            not _acces_global_interop(request)
+            and not queryset_registres_session(request.user, ecriture=True).filter(seance_uuid=seance_uuid).exists()
+        ):
+            return JsonResponse({"detail": "Séance introuvable."}, status=404)
         body = _json_body(request)
         etat_brut = body.get("etat_pointage")
         if not isinstance(etat_brut, str):
@@ -370,11 +496,19 @@ class InteropNotifierPointageAPIView(View):
         except ValueError:
             return JsonResponse({"detail": "Nombre de pointages invalide."}, status=400)
         try:
-            reg = notifier_etat_pointage_depuis_presences_qr(
-                str(seance_uuid),
-                etat_pointage=etat,
-                nb_pointages=nb_pointages,
-            )
+            with transaction.atomic():
+                # Le contrôle initial peut avoir précédé une mutualisation en
+                # cours. Relire les droits après acquisition du même verrou que
+                # le gestionnaire M2M et conserver ce verrou jusqu'au callback.
+                if not _acces_global_interop(request) and not verrouiller_registre_session(
+                    request.user, seance_uuid=seance_uuid
+                ):
+                    return JsonResponse({"detail": "Séance introuvable."}, status=404)
+                reg = notifier_etat_pointage_depuis_presences_qr(
+                    str(seance_uuid),
+                    etat_pointage=etat,
+                    nb_pointages=nb_pointages,
+                )
         except SeancePublicationRegistry.DoesNotExist:
             return JsonResponse({"detail": "Séance introuvable."}, status=404)
         except LectureInteropConflit as exc:
@@ -404,25 +538,34 @@ class InteropNotifierPointageAPIView(View):
         )
 
 
-@method_decorator(csrf_exempt, name="dispatch")
-class InteropPublierSeanceAPIView(View):
+class InteropPublierSeanceAPIView(_InteropEcritureAPIView):
     """POST /api/interop/seances/syget/<int:seance_pk>/publier/ — publie unitairement une séance."""
 
     def post(self, request: HttpRequest, seance_pk: int) -> JsonResponse:
-        denied = _verifier_acces_interop(request, write=True)
-        if denied:
-            return denied
         from apps.seances.models import Seance
 
-        seance = Seance.objects.filter(pk=seance_pk).first()
-        if seance is None:
+        seances = Seance.objects.all()
+        if not _acces_global_interop(request):
+            seances = seances.filter(groupe__formation_id__in=queryset_formations_entieres(request.user).values("pk"))
+        seance = seances.filter(pk=seance_pk).first()
+        if seance is None or (
+            not _acces_global_interop(request)
+            and not registres_autorises_pour_seances(request.user, seances.filter(pk=seance_pk))
+        ):
             return JsonResponse({"detail": "Séance introuvable."}, status=404)
         try:
-            reg, evt = publier_seance(seance, actor=request.user)
+            verifier_acces = (
+                None if _acces_global_interop(request) else partial(exiger_seances_pour_session, request.user)
+            )
+            reg, evt = publier_seance(seance, actor=request.user, verifier_acces=verifier_acces)
+        except Http404:
+            return JsonResponse({"detail": "Séance introuvable."}, status=404)
         except LectureInteropConflit as exc:
             return _reponse_lecture_interop_conflictuelle(exc)
         except SeanceVerrouilleeError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
+        except ValidationError as exc:
+            return JsonResponse({"detail": " ; ".join(exc.messages)}, status=400)
         return JsonResponse(
             {
                 "seance_uuid": str(reg.seance_uuid),
@@ -434,19 +577,23 @@ class InteropPublierSeanceAPIView(View):
         )
 
 
-@method_decorator(csrf_exempt, name="dispatch")
-class InteropDepublierSeanceAPIView(View):
+class InteropDepublierSeanceAPIView(_InteropEcritureAPIView):
     """POST /api/interop/seances/<uuid:seance_uuid>/depublier/ — dépublie une séance non pointée."""
 
     def post(self, request: HttpRequest, seance_uuid) -> JsonResponse:
-        denied = _verifier_acces_interop(request, write=True)
-        if denied:
-            return denied
-        reg = SeancePublicationRegistry.objects.filter(seance_uuid=seance_uuid).first()
+        registres = SeancePublicationRegistry.objects.all()
+        if not _acces_global_interop(request):
+            registres = queryset_registres_session(request.user, base=registres, ecriture=True)
+        reg = registres.filter(seance_uuid=seance_uuid).first()
         if reg is None:
             return JsonResponse({"detail": "Registre introuvable."}, status=404)
         try:
-            evt = depublier_seance(reg)
+            with transaction.atomic():
+                if not _acces_global_interop(request):
+                    reg = verrouiller_registre_session(request.user, seance_uuid=seance_uuid)
+                    if reg is None:
+                        return JsonResponse({"detail": "Registre introuvable."}, status=404)
+                evt = depublier_seance(reg)
         except LectureInteropConflit as exc:
             return _reponse_lecture_interop_conflictuelle(exc)
         except SeanceVerrouilleeError as exc:
@@ -467,25 +614,39 @@ class InteropDepublierSeanceAPIView(View):
         )
 
 
-@method_decorator(csrf_exempt, name="dispatch")
-class InteropPublierGroupeAPIView(View):
+class InteropPublierGroupeAPIView(_InteropEcritureAPIView):
     """POST /api/interop/groupes/<int:groupe_pk>/publier/ — publie toutes les séances d'un groupe."""
 
     def post(self, request: HttpRequest, groupe_pk: int) -> JsonResponse:
-        denied = _verifier_acces_interop(request, write=True)
-        if denied:
-            return denied
         from apps.groupes.models import Groupe
+        from apps.seances.models import Seance
 
-        groupe = Groupe.objects.filter(pk=groupe_pk).first()
-        if groupe is None:
+        groupes = Groupe.objects.all()
+        if not _acces_global_interop(request):
+            groupes = groupes.filter(formation_id__in=queryset_formations_entieres(request.user).values("pk"))
+        groupe = groupes.filter(pk=groupe_pk).first()
+        if groupe is None or (
+            not _acces_global_interop(request)
+            and not registres_autorises_pour_seances(request.user, Seance.objects.filter(groupe_id=groupe_pk))
+        ):
             return JsonResponse({"detail": "Groupe introuvable."}, status=404)
         try:
-            events = publier_planning_groupe(groupe, actor=request.user)
+            verifier_acces = (
+                None
+                if _acces_global_interop(request)
+                else partial(exiger_seances_pour_session, request.user, groupe_id=groupe.pk)
+            )
+            events = publier_planning_groupe(groupe, actor=request.user, verifier_acces=verifier_acces)
+        except Http404:
+            return JsonResponse({"detail": "Groupe introuvable."}, status=404)
+        except SelectionPublicationConcurrente as exc:
+            return JsonResponse({"detail": " ; ".join(exc.messages)}, status=409)
         except LectureInteropConflit as exc:
             return _reponse_lecture_interop_conflictuelle(exc)
         except SeanceVerrouilleeError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
+        except ValidationError as exc:
+            return JsonResponse({"detail": " ; ".join(exc.messages)}, status=400)
         return JsonResponse(
             {
                 "groupe_id": groupe.pk,
@@ -496,12 +657,11 @@ class InteropPublierGroupeAPIView(View):
 
 
 @method_decorator(transaction.non_atomic_requests, name="dispatch")
-@method_decorator(csrf_exempt, name="dispatch")
-class InteropFlushOutboxAPIView(View):
+class InteropFlushOutboxAPIView(_InteropEcritureAPIView):
     """POST /api/interop/outbox/livrer/ — déclenche la livraison/reprise des événements en attente."""
 
     def post(self, request: HttpRequest) -> JsonResponse:
-        denied = _verifier_acces_interop(request, write=True)
+        denied = _refuser_outbox_globale_session_limitee(request)
         if denied:
             return denied
         try:

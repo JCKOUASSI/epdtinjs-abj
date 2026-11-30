@@ -84,6 +84,13 @@ class SeanceVerrouilleeError(ValidationError):
     """Levée lorsqu'une opération tente d'altérer une séance proche, en cours, pointée ou clôturée."""
 
 
+class SelectionPublicationConcurrente(ValidationError):
+    """La sélection d'un lot a changé pendant l'acquisition de ses verrous."""
+
+    def __init__(self):
+        super().__init__("Les publications du groupe ont changé ; recommencez l'opération.")
+
+
 class LectureInteropConflit(Exception):
     """L'interop ne peut pas utiliser un historique ou une photographie cohérente."""
 
@@ -611,7 +618,12 @@ def synchroniser_snapshot_registre(
     reg.snapshot_salle_nom = seance_full.salle_nom or ""
     reg.snapshot_formateur_id = seance_full.formateur_referentiel_id
     reg.snapshot_formateur_numero = seance_full.formateur_numero or ""
-    reg.snapshot_formateur_nom = f"{seance_full.formateur_nom} {seance_full.formateur_prenom}".strip()
+    nom_formateur = f"{seance_full.formateur_nom} {seance_full.formateur_prenom}".strip()
+    if len(nom_formateur) > reg._meta.get_field("snapshot_formateur_nom").max_length:
+        # Certaines anciennes bases SQLite peuvent contenir des champs source
+        # hors de leurs limites. Refuser plutôt que tronquer ou planter en PG.
+        raise ValidationError("Nom complet du formateur trop long pour le registre interop.")
+    reg.snapshot_formateur_nom = nom_formateur
     reg.save()
     return reg
 
@@ -1158,6 +1170,7 @@ def publier_seance(
     *,
     actor=None,
     rang: int = 1,
+    verifier_acces: Callable[[list[int]], None] | None = None,
 ) -> tuple[SeancePublicationRegistry, SyncOutboxEvent]:
     """
     Publie une séance SYGET vers Présences QR (S01, S02, S09).
@@ -1170,6 +1183,10 @@ def publier_seance(
     # une première publication concurrente peut l'avoir créé entre-temps. Le
     # rejeu doit alors être décidé avant toute synchronisation du snapshot.
     existant = _verrouiller_registre_courant(seance)
+    if verifier_acces is not None:
+        # Les vues à périmètre limité relisent leurs droits après ce verrou ;
+        # les autres appelants restent responsables de leurs propres droits.
+        verifier_acces([seance.pk])
     if existant and existant.est_en_quarantaine:
         raise PointageEnQuarantaine(existant.seance_uuid)
     if existant and existant.est_protegee_hors_quarantaine:
@@ -1243,28 +1260,42 @@ def _publier_registre_synchronise(
 
 
 @transaction.atomic
-def publier_planning_groupe(groupe: Groupe, *, actor=None) -> list[SyncOutboxEvent]:
-    """Publie l'ensemble des séances actives d'un groupe vers Présences QR."""
+def publier_planning_groupe(
+    groupe: Groupe, *, actor=None, verifier_acces: Callable[[list[int]], None] | None = None
+) -> list[SyncOutboxEvent]:
+    """Publie l'ensemble des séances actives d'un groupe vers Présences QR.
+
+    Si fourni, le contrôle d'accès porte sur la sélection après verrouillage ;
+    il ne sérialise pas les changements de rôles ou toutes les écritures directes.
+    Les autres appelants doivent appliquer leurs propres autorisations.
+    """
     events: list[SyncOutboxEvent] = []
     seances = list(Seance.objects.filter(groupe=groupe).order_by("date", "heure_debut", "pk"))
+    ids = [s.pk for s in seances]
     # Même ordre de verrouillage que la préparation de régénération pour les
     # registres déjà existants ; cela ne verrouille pas les lignes absentes.
-    list(
+    registres_verrouilles = dict(
         SeancePublicationRegistry.objects.select_for_update()
-        .filter(seance_id__in=[s.pk for s in seances])
+        .filter(seance_id__in=ids)
         .order_by("pk")
-        .values_list("pk", flat=True)
+        .values_list("seance_id", "pk")
     )
     # Une première publication individuelle verrouille la séance avant le
     # groupe. Prendre toutes les séances du lot dans un ordre stable avant de
     # verrouiller ce groupe évite un cycle entre deux séances du même lot.
     # Cela ne verrouille pas les nouvelles séances créées après la sélection.
-    list(
-        Seance.objects.select_for_update()
-        .filter(pk__in=[s.pk for s in seances])
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
+    list(Seance.objects.select_for_update().filter(pk__in=ids).order_by("pk").values_list("pk", flat=True))
+    if verifier_acces is not None:
+        # Une publication individuelle a pu créer un registre pendant l'attente
+        # d'une séance. Refuser si la sélection a changé : prendre maintenant le
+        # nouveau verrou inverserait l'ordre registre -> séance et pourrait se
+        # bloquer avec une modification qui détient déjà ce registre.
+        registres_actuels = dict(
+            SeancePublicationRegistry.objects.filter(seance_id__in=ids).values_list("seance_id", "pk")
+        )
+        if registres_actuels != registres_verrouilles:
+            raise SelectionPublicationConcurrente()
+        verifier_acces(ids)
     par_module_rang: dict[int | None, int] = defaultdict(int)
     for s in seances:
         par_module_rang[s.module_id] += 1

@@ -8,15 +8,18 @@ Vues UI de `apps.injs_lmd` intégrées de façon non destructive aux menus exist
 
 from __future__ import annotations
 
+from functools import partial
+
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.decorators import method_decorator
 from django.views import View
 
-from apps.formations.models import Formation, FormationModule, FormationPeriode, Formateur
+from apps.formations.models import FormationModule, FormationPeriode, Formateur
 from apps.groupes.models import Groupe
 from apps.injs_lmd.models import (
     ECUERef,
@@ -33,12 +36,17 @@ from apps.injs_lmd.models import (
     ParcoursRef,
     PeriodeProfilLMD,
     SalleProfilINJS,
-    SeancePublicationRegistry,
     SemestreRef,
     SyncOutboxEvent,
     TypeLieuINJSChoices,
     TypeSeanceLMDChoices,
     UniteEnseignementRef,
+)
+from apps.injs_lmd.scope import (
+    exiger_seances_pour_session,
+    queryset_registres_session,
+    registres_autorises_pour_seances,
+    verrouiller_registre_session,
 )
 from apps.injs_lmd.services.importer import importer_referentiel_officiel_injs
 from apps.injs_lmd.services.sync_presences import (
@@ -56,6 +64,7 @@ from apps.injs_lmd.services.sync_presences import (
 from apps.parametrage.models import Salle
 from apps.referentiels.models import Module, Specialite
 from apps.seances.models import Seance
+from shared.formations_scope import queryset_formations_entieres, utilisateur_voit_toutes_les_formations
 from shared.permissions import RoleProtectedMixin
 
 
@@ -159,7 +168,7 @@ class FormationQualificationLMDView(RoleProtectedMixin, View):
     permission_required = "formations.change_formation"
 
     def post(self, request, formation_pk: int):
-        formation = get_object_or_404(Formation, pk=formation_pk)
+        formation = get_object_or_404(queryset_formations_entieres(request.user), pk=formation_pk)
         prof, _ = FormationProfilLMD.objects.get_or_create(formation=formation)
         prof.est_cursus_lmd = request.POST.get("est_cursus_lmd") == "1"
         prof.annee_academique_id = request.POST.get("annee_academique") or None
@@ -185,7 +194,7 @@ class ImporterMaquetteDansFormationView(RoleProtectedMixin, View):
     permission_required = "formations.change_formation"
 
     def post(self, request, formation_pk: int):
-        formation = get_object_or_404(Formation, pk=formation_pk)
+        formation = get_object_or_404(queryset_formations_entieres(request.user), pk=formation_pk)
         maquette_id = request.POST.get("maquette_id")
         semestre_id = request.POST.get("semestre_id")
         periode_id = request.POST.get("periode_id")
@@ -337,22 +346,30 @@ class SyncPresencesDashboardView(RoleProtectedMixin, View):
         # Cette annotation est réservée à l'affichage ; les gardes relisent la
         # notification en base et ne font pas confiance à une valeur périmée.
         signal_quarantaine = NotificationPointageEnQuarantaine.objects.filter(registre_id=OuterRef("pk"))
+        registres_visibles = queryset_registres_session(request.user)
+        evenements_visibles = SyncOutboxEvent.objects.filter(registre_id__in=registres_visibles.values("pk"))
         registres = (
-            SeancePublicationRegistry.objects.select_related("formation", "groupe_principal", "module", "seance")
+            registres_visibles.select_related("formation", "groupe_principal", "module", "seance")
             .annotate(notification_quarantaine_presente=Exists(signal_quarantaine))
             .order_by("-updated_at")[:100]
         )
-        evenements = SyncOutboxEvent.objects.select_related("registre").order_by("-id")[:80]
+        evenements = evenements_visibles.select_related("registre").order_by("-id")[:80]
+        global_interop = utilisateur_voit_toutes_les_formations(request.user)
+        barriere = premiere_barriere_quarantaine_outbox()
         return render(
             request,
             self.template_name,
             {
                 "registres": registres,
                 "evenements": evenements,
+                "perimetre_interop_global": global_interop,
                 "etat_livraison": diagnostiquer_livraison_presences_qr(),
-                "barriere_quarantaine_outbox": premiere_barriere_quarantaine_outbox(),
-                "nb_publiees": SeancePublicationRegistry.objects.filter(statut__in=["PUBLIEE", "MODIFIEE"]).count(),
-                "nb_verrouillees": SeancePublicationRegistry.objects.filter(
+                # La barrière reste globale ; ne pas exposer les identifiants
+                # d'une autre formation dans une session à périmètre limité.
+                "barriere_quarantaine_outbox": barriere if global_interop else None,
+                "barriere_globale_masquee": bool(barriere) and not global_interop,
+                "nb_publiees": registres_visibles.filter(statut__in=["PUBLIEE", "MODIFIEE"]).count(),
+                "nb_verrouillees": registres_visibles.filter(
                     Q(etat_pointage__in=["OUVERTE_EN_COURS", "DEJA_POINTEE", "CLOTUREE"])
                     | Q(statut="CLOTUREE")
                     | Q(nb_pointages_signales__gt=0)
@@ -361,15 +378,15 @@ class SyncPresencesDashboardView(RoleProtectedMixin, View):
                 )
                 .distinct()
                 .count(),
-                "nb_quarantaines": SeancePublicationRegistry.objects.filter(
+                "nb_quarantaines": registres_visibles.filter(
                     Q(quarantaine_pointage_at__isnull=False) | Q(notifications_pointage_quarantaine__isnull=False)
                 )
                 .distinct()
                 .count(),
-                "nb_annulees": SeancePublicationRegistry.objects.filter(statut="ANNULEE").count(),
-                "nb_pending": SyncOutboxEvent.objects.filter(statut_livraison="PENDING").count(),
-                "nb_failed": SyncOutboxEvent.objects.filter(statut_livraison="FAILED").count(),
-                "nb_delivered": SyncOutboxEvent.objects.filter(statut_livraison="DELIVERED").count(),
+                "nb_annulees": registres_visibles.filter(statut="ANNULEE").count(),
+                "nb_pending": evenements_visibles.filter(statut_livraison="PENDING").count(),
+                "nb_failed": evenements_visibles.filter(statut_livraison="FAILED").count(),
+                "nb_delivered": evenements_visibles.filter(statut_livraison="DELIVERED").count(),
             },
         )
 
@@ -378,10 +395,20 @@ class PublierPlanningGroupeUIView(RoleProtectedMixin, View):
     permission_required = "seances.change_seance"
 
     def post(self, request, groupe_pk: int):
-        groupe = get_object_or_404(Groupe, pk=groupe_pk)
+        groupe = get_object_or_404(
+            Groupe.objects.filter(formation_id__in=queryset_formations_entieres(request.user).values("pk")),
+            pk=groupe_pk,
+        )
+        if not registres_autorises_pour_seances(request.user, Seance.objects.filter(groupe=groupe)):
+            raise Http404
         try:
-            events = publier_planning_groupe(groupe, actor=request.user)
-        except (LectureInteropConflit, SeanceVerrouilleeError) as exc:
+            verifier_acces = (
+                None
+                if utilisateur_voit_toutes_les_formations(request.user)
+                else partial(exiger_seances_pour_session, request.user, groupe_id=groupe.pk)
+            )
+            events = publier_planning_groupe(groupe, actor=request.user, verifier_acces=verifier_acces)
+        except (LectureInteropConflit, ValidationError) as exc:
             messages.error(request, str(exc))
         else:
             messages.success(
@@ -396,13 +423,23 @@ class PublierSeanceUIView(RoleProtectedMixin, View):
     permission_required = "seances.change_seance"
 
     def post(self, request, seance_pk: int):
-        seance = get_object_or_404(Seance, pk=seance_pk)
+        seances = Seance.objects.filter(
+            groupe__formation_id__in=queryset_formations_entieres(request.user).values("pk")
+        )
+        seance = get_object_or_404(seances, pk=seance_pk)
+        if not registres_autorises_pour_seances(request.user, seances.filter(pk=seance_pk)):
+            raise Http404
         try:
-            reg, _ = publier_seance(seance, actor=request.user)
+            verifier_acces = (
+                None
+                if utilisateur_voit_toutes_les_formations(request.user)
+                else partial(exiger_seances_pour_session, request.user)
+            )
+            reg, _ = publier_seance(seance, actor=request.user, verifier_acces=verifier_acces)
             messages.success(
                 request, f"Séance publiée dans SYGET ; événement disponible dans l'Outbox (UUID : {reg.seance_uuid})."
             )
-        except (LectureInteropConflit, SeanceVerrouilleeError) as exc:
+        except (LectureInteropConflit, ValidationError) as exc:
             messages.error(request, str(exc))
         return redirect("seances:preview", groupe_pk=seance.groupe_id)
 
@@ -411,10 +448,15 @@ class DepublierSeanceUIView(RoleProtectedMixin, View):
     permission_required = "seances.change_seance"
 
     def post(self, request, seance_uuid):
-        reg = get_object_or_404(SeancePublicationRegistry, seance_uuid=seance_uuid)
+        reg = get_object_or_404(queryset_registres_session(request.user, ecriture=True), seance_uuid=seance_uuid)
         gpk = reg.seance.groupe_id if reg.seance_id else reg.groupe_principal_id
         try:
-            depublier_seance(reg)
+            with transaction.atomic():
+                reg = verrouiller_registre_session(request.user, seance_uuid=seance_uuid)
+                if reg is None:
+                    raise Http404
+                gpk = reg.seance.groupe_id if reg.seance_id else reg.groupe_principal_id
+                depublier_seance(reg)
             messages.info(
                 request, f"Séance {reg.seance_uuid} dépubliée dans SYGET ; événement disponible dans l'Outbox."
             )
@@ -430,6 +472,8 @@ class RelancerOutboxUIView(RoleProtectedMixin, View):
     permission_required = "seances.change_seance"
 
     def post(self, request):
+        if not utilisateur_voit_toutes_les_formations(request.user):
+            raise PermissionDenied
         try:
             stats = livrer_evenements_outbox_vers_presences_qr()
         except (InteropConfigurationError, InteropTransactionLivraisonError) as exc:

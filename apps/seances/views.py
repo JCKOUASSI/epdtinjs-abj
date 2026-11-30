@@ -6,9 +6,10 @@ import datetime
 from typing import Optional
 
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.http import HttpResponse
+from django.db.models import F, Q
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
 
@@ -18,9 +19,12 @@ from shared.formations_scope import (
     get_formation_pour_utilisateur,
     get_groupe_pour_utilisateur,
     queryset_formations,
+    queryset_formations_entieres,
     queryset_groupes,
+    queryset_seances,
     utilisateur_peut_gerer_module_up,
     utilisateur_voit_formation_entierement,
+    utilisateur_voit_toutes_les_formations,
 )
 from shared.permissions import RoleProtectedMixin
 
@@ -42,6 +46,19 @@ ROLE_DIRECTION = "DIRECTION_EDT"
 # Permissions Django utilisées comme source de vérité (alimentées par seed_roles).
 PERM_VIEW_SEANCE = "seances.view_seance"
 PERM_CHANGE_SEANCE = "seances.change_seance"
+
+
+def _exiger_formation_complete(user, formation):
+    """Les opérations portant sur un planning entier ne sont pas des vues RUP partielles."""
+    if not utilisateur_voit_formation_entierement(user, formation):
+        raise PermissionDenied
+
+
+def _exiger_registres_autorises(user, seances):
+    from apps.injs_lmd.scope import registres_autorises_pour_seances
+
+    if not registres_autorises_pour_seances(user, seances):
+        raise Http404
 
 
 def _log_planning_action(
@@ -134,7 +151,10 @@ class SeancePreviewView(PlanningReadAccessMixin, View):
             .select_related("formation", "config")
             .prefetch_related("jours_cours", "membres__auditeur", "formation__modules__module"),
         )
+        _exiger_formation_complete(request.user, groupe.formation)
         mode = (request.POST.get("mode") or "generate").strip().lower()
+        if mode != "preview":
+            _exiger_registres_autorises(request.user, Seance.objects.filter(groupe_id=groupe_pk))
         try:
             service = PlanningService(SeanceRepository())
             if mode == "preview":
@@ -198,6 +218,7 @@ class SeancePreviewHtmxView(PlanningReadAccessMixin, View):
             .select_related("formation", "config")
             .prefetch_related("jours_cours", "membres__auditeur", "formation__modules__module"),
         )
+        _exiger_formation_complete(request.user, groupe.formation)
         try:
             service = PlanningService(SeanceRepository())
             seances, report = service.previsualiser_pour_groupe(groupe_pk, actor=request.user)
@@ -241,14 +262,18 @@ class PlanningChevauchementsView(PlanningReadAccessMixin, View):
     def get(self, request):
         from shared.formations_scope import filter_formation_ids_pour_utilisateur
 
-        ids_param = request.GET.getlist("formation")
+        ids_param = [x.strip() for x in request.GET.getlist("formation") if x.strip()]
         try:
-            formation_ids = [int(x) for x in ids_param if x.strip()]
-        except (TypeError, ValueError):
+            if any(not x.isascii() or not x.isdecimal() or len(x) > 19 or int(x) > 2**63 - 1 for x in ids_param):
+                raise ValueError("Identifiant de formation invalide")
+            formation_ids = [int(x) for x in ids_param]
+        except ValueError:
             formation_ids = []
 
         formation_ids = filter_formation_ids_pour_utilisateur(request.user, formation_ids)
-        report = detecter_chevauchements(formation_ids or None)
+        # Une sélection vide ou hors périmètre ne doit jamais redevenir une
+        # analyse globale. Sans filtre, analyser seulement les séances visibles.
+        report = detecter_chevauchements(formation_ids if ids_param else None, queryset=queryset_seances(request.user))
         all_formations = list(queryset_formations(request.user).order_by("date_debut", "intitule"))
 
         context = {
@@ -266,6 +291,15 @@ class SeanceAuditListView(PlanningReadAccessMixin, View):
 
     def get(self, request):
         logs = PlanningAuditLog.objects.select_related("actor", "groupe", "seance").all()
+        if not utilisateur_voit_toutes_les_formations(request.user):
+            formations_entieres = queryset_formations_entieres(request.user).values("pk")
+            seances_visibles = queryset_seances(request.user).values("pk")
+            # Les journaux sans groupe ni séance ne prouvent pas leur périmètre.
+            # Une entrée liée à une séance doit en outre désigner le même groupe.
+            logs = logs.filter(
+                Q(groupe__formation_id__in=formations_entieres, seance__isnull=True)
+                | Q(seance_id__in=seances_visibles, groupe_id=F("seance__groupe_id"))
+            )
 
         action = (request.GET.get("action") or "").strip()
         if action and action in dict(PlanningAuditLog.Action.choices):
@@ -311,8 +345,9 @@ class SeanceExportView(PlanningReadAccessMixin, View):
         groupe = get_groupe_pour_utilisateur(
             request.user,
             groupe_pk,
-            queryset=queryset_groupes(request.user).prefetch_related("membres__auditeur"),
+            queryset=queryset_groupes(request.user).select_related("formation").prefetch_related("membres__auditeur"),
         )
+        _exiger_formation_complete(request.user, groupe.formation)
         format_export = (request.GET.get("format") or "cours").strip().lower()
         if format_export == "complet":
             format_export = "cours"
@@ -350,6 +385,7 @@ class SeanceFormationExportView(PlanningReadAccessMixin, View):
     def get(self, request, formation_pk: int):
         """Retourne le fichier XLSX des séances multi-groupes d'une formation."""
         formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        _exiger_formation_complete(request.user, formation)
         format_export = (request.GET.get("format") or "cours").strip().lower()
         if format_export == "complet":
             format_export = "cours"
@@ -393,6 +429,7 @@ class SeancePDFExportView(PlanningReadAccessMixin, View):
             groupe_pk,
             queryset=queryset_groupes(request.user).select_related("formation").prefetch_related("membres__auditeur"),
         )
+        _exiger_formation_complete(request.user, groupe.formation)
         contenu = ExportPlanningPDFService(SeanceRepository()).exporter_groupe(groupe_pk)
         _log_planning_action(
             request,
@@ -414,6 +451,7 @@ class SeanceFormationPDFExportView(PlanningReadAccessMixin, View):
     def get(self, request, formation_pk: int):
         """Retourne le fichier PDF de synthèse multi-groupes."""
         formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        _exiger_formation_complete(request.user, formation)
         contenu = ExportPlanningPDFService(SeanceRepository()).exporter_formation(formation_pk)
         _log_planning_action(
             request,
@@ -438,6 +476,7 @@ class SeanceFormationPDFZipExportView(PlanningReadAccessMixin, View):
     def get(self, request, formation_pk: int):
         """Retourne une archive ZIP (un PDF par groupe)."""
         formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        _exiger_formation_complete(request.user, formation)
         contenu = ExportPlanningPDFService(SeanceRepository()).exporter_formation_zip(formation_pk)
         _log_planning_action(
             request,
@@ -462,6 +501,7 @@ class SeanceFormationZipExportView(PlanningReadAccessMixin, View):
     def get(self, request, formation_pk: int):
         """Retourne une archive ZIP (un XLSX par groupe)."""
         formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        _exiger_formation_complete(request.user, formation)
         format_export = (request.GET.get("format") or "cours").strip().lower()
         if format_export == "complet":
             format_export = "cours"
@@ -499,36 +539,44 @@ class SeanceCreateView(PlanningWriteAccessMixin, View):
         groupe = get_groupe_pour_utilisateur(
             request.user, groupe_pk, queryset=queryset_groupes(request.user).select_related("formation")
         )
+        _exiger_formation_complete(request.user, groupe.formation)
         form = SeanceForm(request.POST, formation=groupe.formation)
         if form.is_valid():
-            seance = form.save(commit=False)
-            seance.groupe = groupe
-            dt_debut = datetime.datetime.combine(seance.date, seance.heure_debut)
-            dt_fin = datetime.datetime.combine(seance.date, seance.heure_fin)
-            seance.duree_minutes = int((dt_fin - dt_debut).total_seconds() // 60)
-            seance.save()
             from apps.injs_lmd.services.sync_presences import synchroniser_snapshot_registre
 
-            synchroniser_snapshot_registre(seance)
-            _log_planning_action(
-                request,
-                PlanningAuditLog.Action.CREATE,
-                groupe=groupe,
-                seance=seance,
-                details={
-                    "date": seance.date.isoformat(),
-                    "heure_debut": seance.heure_debut.isoformat(),
-                    "heure_fin": seance.heure_fin.isoformat(),
-                    "salle_nom": seance.salle_nom,
-                    "formateur_nom": seance.formateur_nom,
-                    "formateur_prenom": seance.formateur_prenom,
-                    "formateur_numero": seance.formateur_numero,
-                    "formateur_email": seance.formateur_email,
-                    "formateur_telephone": seance.formateur_telephone,
-                    "formateur_organisation": seance.formateur_organisation,
-                },
-            )
-            messages.success(request, "Séance ajoutée.")
+            try:
+                # La séance, son registre et l'audit doivent être créés ensemble.
+                # Une panne de synchronisation ne laisse aucune séance orpheline.
+                with transaction.atomic():
+                    seance = form.save(commit=False)
+                    seance.groupe = groupe
+                    dt_debut = datetime.datetime.combine(seance.date, seance.heure_debut)
+                    dt_fin = datetime.datetime.combine(seance.date, seance.heure_fin)
+                    seance.duree_minutes = int((dt_fin - dt_debut).total_seconds() // 60)
+                    seance.save()
+                    synchroniser_snapshot_registre(seance)
+                    _log_planning_action(
+                        request,
+                        PlanningAuditLog.Action.CREATE,
+                        groupe=groupe,
+                        seance=seance,
+                        details={
+                            "date": seance.date.isoformat(),
+                            "heure_debut": seance.heure_debut.isoformat(),
+                            "heure_fin": seance.heure_fin.isoformat(),
+                            "salle_nom": seance.salle_nom,
+                            "formateur_nom": seance.formateur_nom,
+                            "formateur_prenom": seance.formateur_prenom,
+                            "formateur_numero": seance.formateur_numero,
+                            "formateur_email": seance.formateur_email,
+                            "formateur_telephone": seance.formateur_telephone,
+                            "formateur_organisation": seance.formateur_organisation,
+                        },
+                    )
+            except ValidationError as exc:
+                messages.error(request, "Erreur création séance : " + " ; ".join(exc.messages))
+            else:
+                messages.success(request, "Séance ajoutée.")
         else:
             messages.error(request, f"Erreur création séance: {form.errors}")
         return redirect("seances:preview", groupe_pk=groupe_pk)
@@ -538,7 +586,7 @@ class SeanceUpdateView(PlanningWriteAccessMixin, View):
     """Modifie une séance existante."""
 
     def post(self, request, pk: int):
-        formation_ids = queryset_formations(request.user).values("pk")
+        formation_ids = queryset_formations_entieres(request.user).values("pk")
         seance = get_object_or_404(
             Seance.objects.select_related("groupe__formation").filter(groupe__formation_id__in=formation_ids),
             pk=pk,
@@ -548,7 +596,6 @@ class SeanceUpdateView(PlanningWriteAccessMixin, View):
             from apps.injs_lmd.models import SeancePublicationRegistry
             from apps.injs_lmd.services.sync_presences import (
                 LectureInteropConflit,
-                SeanceVerrouilleeError,
                 _empreinte_metier_seance,
                 enregistrer_modification_seance,
                 verifier_seance_modifiable,
@@ -564,6 +611,7 @@ class SeanceUpdateView(PlanningWriteAccessMixin, View):
                         SeancePublicationRegistry.objects.select_for_update().filter(seance_id=seance.pk).first()
                     )
                     seance_avant = Seance.objects.get(pk=seance.pk)
+                    _exiger_registres_autorises(request.user, Seance.objects.filter(pk=seance.pk))
                     verifier_seance_modifiable(reg_avant or seance_avant, confirmer_seance_proche=confirmer_proche)
                     empreinte_avant = _empreinte_metier_seance(seance_avant, reg_avant)
                     avant = {
@@ -611,7 +659,7 @@ class SeanceUpdateView(PlanningWriteAccessMixin, View):
                             },
                         },
                     )
-            except (LectureInteropConflit, SeanceVerrouilleeError) as exc:
+            except (LectureInteropConflit, ValidationError) as exc:
                 messages.error(request, str(exc.message if hasattr(exc, "message") else exc))
                 return redirect("seances:preview", groupe_pk=seance.groupe_id)
             messages.success(request, "Séance mise à jour.")
@@ -719,49 +767,50 @@ class SeanceDeleteView(PlanningWriteAccessMixin, View):
     """Supprime une séance."""
 
     def post(self, request, pk: int):
-        formation_ids = queryset_formations(request.user).values("pk")
+        formation_ids = queryset_formations_entieres(request.user).values("pk")
         seance = get_object_or_404(Seance.objects.filter(groupe__formation_id__in=formation_ids), pk=pk)
+        _exiger_registres_autorises(request.user, Seance.objects.filter(pk=pk))
         groupe_pk = seance.groupe_id
-        details = {
-            "seance_id": seance.pk,
-            "date": seance.date.isoformat(),
-            "heure_debut": seance.heure_debut.isoformat(),
-            "heure_fin": seance.heure_fin.isoformat(),
-            "module_id": seance.module_id,
-            "salle_nom": seance.salle_nom,
-            "formateur_nom": seance.formateur_nom,
-            "formateur_prenom": seance.formateur_prenom,
-            "formateur_numero": seance.formateur_numero,
-            "formateur_email": seance.formateur_email,
-            "formateur_telephone": seance.formateur_telephone,
-            "formateur_organisation": seance.formateur_organisation,
-        }
-        groupe = seance.groupe
-        from apps.injs_lmd.services.sync_presences import (
-            LectureInteropConflit,
-            SeanceVerrouilleeError,
-            annuler_ou_supprimer_seance,
-        )
+        from apps.injs_lmd.models import SeancePublicationRegistry
+        from apps.injs_lmd.services.sync_presences import LectureInteropConflit, annuler_ou_supprimer_seance
 
         motif_annul = (request.POST.get("motif_annulation") or "Annulation administrative SYGET").strip()
         confirmer_proche = request.POST.get("confirmer_seance_proche") == "1"
         try:
-            mode_suppression, _ = annuler_ou_supprimer_seance(
-                seance,
-                motif=motif_annul,
-                confirmer_seance_proche=confirmer_proche,
-            )
-        except (LectureInteropConflit, SeanceVerrouilleeError) as exc:
+            # Garder la transition, l'événement et l'audit dans une seule
+            # transaction, et relire les données après verrouillage.
+            with transaction.atomic():
+                SeancePublicationRegistry.objects.select_for_update().filter(seance_id=pk).first()
+                seance = get_object_or_404(
+                    Seance.objects.select_for_update(of=("self",)).filter(groupe__formation_id__in=formation_ids), pk=pk
+                )
+                _exiger_registres_autorises(request.user, Seance.objects.filter(pk=pk))
+                groupe_pk = seance.groupe_id
+                groupe = seance.groupe
+                details = {
+                    "seance_id": seance.pk,
+                    "date": seance.date.isoformat(),
+                    "heure_debut": seance.heure_debut.isoformat(),
+                    "heure_fin": seance.heure_fin.isoformat(),
+                    "module_id": seance.module_id,
+                    "salle_nom": seance.salle_nom,
+                    "formateur_nom": seance.formateur_nom,
+                    "formateur_prenom": seance.formateur_prenom,
+                    "formateur_numero": seance.formateur_numero,
+                    "formateur_email": seance.formateur_email,
+                    "formateur_telephone": seance.formateur_telephone,
+                    "formateur_organisation": seance.formateur_organisation,
+                }
+                mode_suppression, _ = annuler_ou_supprimer_seance(
+                    seance,
+                    motif=motif_annul,
+                    confirmer_seance_proche=confirmer_proche,
+                )
+                details["mode_suppression"] = mode_suppression
+                _log_planning_action(request, PlanningAuditLog.Action.DELETE, groupe=groupe, details=details)
+        except (LectureInteropConflit, ValidationError) as exc:
             messages.error(request, str(exc.message if hasattr(exc, "message") else exc))
             return redirect("seances:preview", groupe_pk=groupe_pk)
-
-        details["mode_suppression"] = mode_suppression
-        _log_planning_action(
-            request,
-            PlanningAuditLog.Action.DELETE,
-            groupe=groupe,
-            details=details,
-        )
         if mode_suppression == "ANNULEE_PUBLIEE":
             messages.warning(
                 request,

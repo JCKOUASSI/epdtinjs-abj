@@ -18,11 +18,13 @@ from django.views import View
 from shared.formations_scope import (
     filtrer_seances_selon_perimetre,
     formateur_eligible_pour_module,
+    get_formation_entiere_pour_utilisateur,
     get_formation_pour_utilisateur,
     get_groupe_pour_utilisateur,
     module_rup_id_pour_utilisateur,
     modules_up_formation_pour_utilisateur,
     queryset_formations,
+    queryset_formations_entieres,
     queryset_formateurs_pour_utilisateur,
     queryset_groupes,
     utilisateur_est_rup,
@@ -239,11 +241,11 @@ class FormationUpdateView(RoleProtectedMixin, View):
     template_name = "formations/edit.html"
 
     def get(self, request, pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         return render(request, self.template_name, {"formation": formation, "form": FormationForm(instance=formation)})
 
     def post(self, request, pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         form = FormationForm(request.POST, instance=formation)
         if form.is_valid():
             try:
@@ -269,7 +271,7 @@ class FormationDeleteView(RoleProtectedMixin, View):
     permission_required = "formations.delete_formation"
 
     def post(self, request, pk: int):
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
         try:
             FormationService(FormationRepository(), FormationModuleRepository()).supprimer(pk)
             messages.success(request, "Formation supprimée.")
@@ -377,7 +379,7 @@ class FormationModuleAddView(RoleProtectedMixin, View):
 
     def post(self, request, pk: int):
         """Traite l'ajout d'un module."""
-        formation = get_formation_pour_utilisateur(
+        formation = get_formation_entiere_pour_utilisateur(
             request.user,
             pk,
             queryset=queryset_formations(request.user).prefetch_related(
@@ -442,7 +444,7 @@ class FormationPeriodeAddView(RoleProtectedMixin, View):
     permission_required = "formations.change_formation"
 
     def post(self, request, pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         form = FormationPeriodeForm(request.POST, formation=formation)
         if form.is_valid():
             try:
@@ -473,7 +475,7 @@ class FormationPeriodeUpdateView(RoleProtectedMixin, View):
     permission_required = "formations.change_formation"
 
     def post(self, request, pk: int, periode_pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         periode = get_object_or_404(FormationPeriode, pk=periode_pk, formation_id=pk)
         form = FormationPeriodeForm(request.POST, instance=periode, formation=formation)
         if form.is_valid():
@@ -509,7 +511,7 @@ class FormationPeriodeDeleteView(RoleProtectedMixin, View):
     permission_required = "formations.change_formation"
 
     def post(self, request, pk: int, periode_pk: int):
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
         try:
             FormationService(FormationRepository(), FormationModuleRepository()).supprimer_periode(pk, periode_pk)
             messages.success(request, "Période supprimée.")
@@ -547,7 +549,7 @@ class FormationModuleUpdateView(RoleProtectedMixin, View):
         }
 
     def get(self, request, pk: int, module_pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         formation_module = get_object_or_404(
             FormationModule.objects.select_related("formation", "module", "periode"),
             pk=module_pk,
@@ -566,7 +568,7 @@ class FormationModuleUpdateView(RoleProtectedMixin, View):
         return render(request, self.template_name, ctx)
 
     def post(self, request, pk: int, module_pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         formation_module = get_object_or_404(
             FormationModule.objects.select_related("formation", "module", "periode"),
             pk=module_pk,
@@ -618,7 +620,8 @@ class FormationModuleDeleteView(RoleProtectedMixin, View):
 
     def post(self, request, pk: int, module_pk: int):
         """Supprime le module identifié par module_pk de la formation pk."""
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
+        get_object_or_404(FormationModule, pk=module_pk, formation_id=pk)
         FormationService(FormationRepository(), FormationModuleRepository()).supprimer_module(module_pk)
         messages.success(request, "Module supprimé.")
         return redirect("formations:detail", pk=pk)
@@ -631,7 +634,7 @@ class InscriptionAddView(RoleProtectedMixin, View):
 
     def post(self, request, pk: int):
         """Traite l'inscription d'un ou plusieurs auditeurs sur un module."""
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
         auditeur_ids = request.POST.getlist("auditeur_ids")
         module_id = int(request.POST.get("module_id", "0") or 0)
         formation_module = get_object_or_404(
@@ -660,7 +663,7 @@ class InscriptionDeleteView(RoleProtectedMixin, View):
 
     def post(self, request, pk: int, auditeur_pk: int):
         """Supprime l'inscription d'un auditeur pour le module sélectionné."""
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
         module_id = int(request.POST.get("module_id", "0") or 0)
         formation_module = get_object_or_404(
             FormationModule.objects.select_related("formation"),
@@ -686,7 +689,7 @@ class InscriptionCopierView(RoleProtectedMixin, View):
     template_name = "formations/inscription_copier.html"
 
     def _get_formation(self, request, pk: int):
-        return get_formation_pour_utilisateur(
+        return get_formation_entiere_pour_utilisateur(
             request.user,
             pk,
             queryset=queryset_formations(request.user),
@@ -698,7 +701,9 @@ class InscriptionCopierView(RoleProtectedMixin, View):
         from apps.auditeurs.models import Auditeur
 
         formation = self._get_formation(request, pk)
-        toutes_formations = list(queryset_formations(request.user).exclude(pk=pk).order_by("-date_debut", "intitule"))
+        toutes_formations = list(
+            queryset_formations_entieres(request.user).exclude(pk=pk).order_by("-date_debut", "intitule")
+        )
 
         source_formation = None
         auditeurs_source: list = []
@@ -708,7 +713,7 @@ class InscriptionCopierView(RoleProtectedMixin, View):
         if raw:
             try:
                 source_id = int(raw)
-                source_formation = get_formation_pour_utilisateur(request.user, source_id)
+                source_formation = get_formation_entiere_pour_utilisateur(request.user, source_id)
             except (ValueError, TypeError, Formation.DoesNotExist):
                 source_formation = None
 
@@ -798,6 +803,10 @@ class InscriptionCopierView(RoleProtectedMixin, View):
                 source_formation_id = int(raw_source)
             except (ValueError, TypeError):
                 source_formation_id = None
+        if source_formation_id and source_formation_id != pk:
+            # Refusé avant toute écriture : la source conditionne les groupes
+            # homologues créés et les auditeurs reportés.
+            get_formation_entiere_pour_utilisateur(request.user, source_formation_id)
 
         with transaction.atomic():
             Ins.objects.bulk_create(a_creer, ignore_conflicts=True)

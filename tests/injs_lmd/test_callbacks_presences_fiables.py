@@ -272,6 +272,7 @@ def test_callback_sans_autorisation_ne_modifie_rien(registre, client, settings):
         b'"texte"',
         b"\xff",
         b'{"etat_pointage":"CLOTUREE","nb_pointages":' + b"9" * 5000 + b"}",
+        pytest.param(b'{"etat_pointage":' + b"[" * 2000 + b"0" + b"]" * 2000 + b"}", id="json-trop-imbrique"),
         {"etat_pointage": 3, "nb_pointages": 1},
         {"etat_pointage": "INVALIDE", "nb_pointages": 0},
         {"etat_pointage": "CLOTUREE", "nb_pointages": "invalide"},

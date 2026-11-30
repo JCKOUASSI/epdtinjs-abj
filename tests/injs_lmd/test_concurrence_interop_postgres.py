@@ -4732,3 +4732,253 @@ def test_acquittement_etranger_deja_admis_peut_suivre_quarantaine_historique(
     evenement = _seul_fil(lambda: SyncOutboxEvent.objects.get(pk=evenement_etranger_id))
     assert evenement.consomme_par_pull and evenement.statut_livraison == "DELIVERED"
     assert _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id).est_en_quarantaine)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "notifier",
+        "depublier_api",
+        "depublier_ui",
+        "publier_api",
+        "publier_ui",
+        "publier_groupe_api",
+        "publier_groupe_ui",
+        "patch_api",
+        "modifier_ui",
+        "supprimer_ui",
+    ],
+)
+def test_session_refuse_registre_devenu_mutualise_hors_perimetre_avant_son_verrou(seance_publiee_commise, operation):
+    """Une autorisation préalable ne suffit pas si une mutualisation est en cours."""
+    from django.contrib.auth.models import Group, Permission
+
+    seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    pret = threading.Event()
+    liberer = threading.Event()
+    pid_ajout = queue.Queue(maxsize=1)
+    pid_requete = queue.Queue(maxsize=1)
+    cle_session = queue.Queue(maxsize=1)
+
+    def preparer():
+        with transaction.atomic():
+            registre = SeancePublicationRegistry.objects.select_related("formation").get(pk=registre_id)
+            formation = registre.formation
+            utilisateur = get_user_model().objects.create_user("p" + uuid.uuid4().hex)
+            groupe_role, cree = Group.objects.get_or_create(name="GESTIONNAIRE_EDT")
+            utilisateur.groups.add(groupe_role)
+            utilisateur.user_permissions.add(
+                Permission.objects.get(content_type__app_label="seances", codename="change_seance")
+            )
+            formation.responsable = utilisateur
+            formation.save(update_fields=["responsable"])
+            autre = Formation.objects.create(
+                type_formation=formation.type_formation,
+                intitule="Formation étrangère fictive",
+                date_debut=formation.date_debut,
+                date_fin=formation.date_fin,
+            )
+            groupe = Groupe.objects.create(formation=autre, nom="Groupe étranger fictif")
+            return utilisateur.pk, groupe_role.pk, cree, autre.pk, groupe.pk
+
+    user_id, role_id, role_cree, formation_etrangere_id, groupe_etranger_id = _seul_fil(preparer)
+
+    def ajouter_groupe():
+        def executer():
+            with transaction.atomic():
+                reg = SeancePublicationRegistry.objects.select_for_update().get(pk=registre_id)
+                reg.groupes_mutualises.add(groupe_etranger_id)
+                pid_ajout.put(connection.connection.get_backend_pid())
+                pret.set()
+                if not liberer.wait(timeout=12):
+                    raise TimeoutError("Le test n'a pas libéré la mutualisation.")
+
+        return _dans_fil(executer)
+
+    def requete():
+        def executer():
+            client = Client()
+            client.force_login(get_user_model().objects.get(pk=user_id))
+            cle_session.put(client.session.session_key)
+            pid_requete.put(connection.connection.get_backend_pid())
+            if operation == "notifier":
+                return client.post(
+                    f"/api/interop/seances/{identifiant}/notifier-pointage/",
+                    data=json.dumps({"etat_pointage": "OUVERTE_EN_COURS", "nb_pointages": 0}),
+                    content_type="application/json",
+                ).status_code
+            if operation == "depublier_api":
+                return client.post(f"/api/interop/seances/{identifiant}/depublier/").status_code
+            if operation == "depublier_ui":
+                return client.post(reverse("injs_lmd:depublier_seance_ui", args=[identifiant])).status_code
+            if operation == "publier_api":
+                return client.post(f"/api/interop/seances/syget/{seance_id}/publier/").status_code
+            if operation == "publier_ui":
+                return client.post(reverse("injs_lmd:publier_seance_ui", args=[seance_id])).status_code
+            if operation in {"publier_groupe_api", "publier_groupe_ui"}:
+                groupe_id = Seance.objects.get(pk=seance_id).groupe_id
+                url = (
+                    f"/api/interop/groupes/{groupe_id}/publier/"
+                    if operation == "publier_groupe_api"
+                    else reverse("injs_lmd:publier_groupe_ui", args=[groupe_id])
+                )
+                return client.post(url).status_code
+            if operation == "patch_api":
+                return client.patch(
+                    reverse("api_seance_detail", args=[seance_id]),
+                    data=json.dumps({"heure_fin": "11:00"}),
+                    content_type="application/json",
+                ).status_code
+            if operation == "modifier_ui":
+                return client.post(
+                    reverse("seances:update", args=[seance_id]),
+                    {"module": _module_id, "date": "2035-01-05", "heure_debut": "08:00", "heure_fin": "11:00"},
+                ).status_code
+            return client.post(reverse("seances:delete", args=[seance_id])).status_code
+
+        return _dans_fil(executer)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            avenir_ajout = executeur.submit(ajouter_groupe)
+            try:
+                assert pret.wait(timeout=8)
+                bloqueur = pid_ajout.get(timeout=8)
+                avenir_requete = executeur.submit(requete)
+                bloque = pid_requete.get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "La requête n'attend pas le registre mutualisé."
+            finally:
+                liberer.set()
+            avenir_ajout.result(timeout=30)
+            assert avenir_requete.result(timeout=30) == 404
+
+        registre = SeancePublicationRegistry.objects.get(pk=registre_id)
+        assert (registre.statut, registre.etat_pointage, registre.version) == ("PUBLIEE", "AUCUN", 1)
+        assert not registre.instantanes_attendus.exists()
+        assert list(registre.evenements_sync.values_list("event_type", flat=True)) == ["SEANCE_PUBLIEE"]
+        seance = Seance.objects.get(pk=seance_id)
+        assert (seance.heure_debut, seance.heure_fin, seance.duree_minutes) == (
+            datetime.time(8),
+            datetime.time(10),
+            120,
+        )
+        assert not PlanningAuditLog.objects.filter(seance_id=seance_id).exists()
+    finally:
+
+        def nettoyer():
+            with transaction.atomic():
+                # Nettoyage ciblé des seules données fictives ; la table de
+                # liaison directe permet aussi de nettoyer après un échec.
+                SeancePublicationRegistry.groupes_mutualises.through.objects.filter(
+                    seancepublicationregistry_id=registre_id, groupe_id=groupe_etranger_id
+                ).delete()
+                Groupe.objects.filter(pk=groupe_etranger_id).delete()
+                Formation.objects.filter(pk=formation_etrangere_id).delete()
+                if not cle_session.empty():
+                    Session.objects.filter(session_key=cle_session.get_nowait()).delete()
+                get_user_model().objects.filter(pk=user_id).delete()
+                if role_cree:
+                    Group.objects.filter(pk=role_id).delete()
+
+        _seul_fil(nettoyer)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("interface", ["api", "ui"])
+def test_session_refuse_lot_si_premiere_publication_apparait_pendant_verrouillage(seance_publiee_commise, interface):
+    """Un nouveau registre n'est pas verrouillé après la séance déjà détenue par le lot."""
+    from django.contrib.auth.models import Group, Permission
+    from django.contrib.messages import get_messages
+
+    seance_id, module_id, registre_initial_id, _ = seance_publiee_commise
+    pret, liberer = threading.Event(), threading.Event()
+    pid_individuel, pid_lot, cle_session = (queue.Queue(maxsize=1) for _ in range(3))
+
+    def preparer():
+        with transaction.atomic():
+            ancienne = Seance.objects.select_related("groupe__formation").get(pk=seance_id)
+            utilisateur = get_user_model().objects.create_user("lot" + uuid.uuid4().hex)
+            role, cree = Group.objects.get_or_create(name="GESTIONNAIRE_EDT")
+            utilisateur.groups.add(role)
+            utilisateur.user_permissions.add(
+                Permission.objects.get(content_type__app_label="seances", codename="change_seance")
+            )
+            formation = ancienne.groupe.formation
+            formation.responsable = utilisateur
+            formation.save(update_fields=["responsable"])
+            nouvelle = Seance.objects.create(
+                groupe=ancienne.groupe,
+                module_id=module_id,
+                date=datetime.date(2035, 1, 12),
+                heure_debut=datetime.time(8),
+                heure_fin=datetime.time(10),
+                duree_minutes=120,
+            )
+            return utilisateur.pk, role.pk, cree, ancienne.groupe_id, nouvelle.pk
+
+    user_id, role_id, role_cree, groupe_id, nouvelle_id = _seul_fil(preparer)
+
+    def publier_individuellement():
+        def executer():
+            with transaction.atomic():
+                reg, evt = publier_seance(Seance.objects.get(pk=nouvelle_id))
+                pid_individuel.put(connection.connection.get_backend_pid())
+                pret.set()
+                if not liberer.wait(timeout=12):
+                    raise TimeoutError("Le test n'a pas libéré la publication individuelle.")
+                return reg.pk, evt.pk
+
+        return _dans_fil(executer)
+
+    def publier_lot():
+        def executer():
+            client = Client()
+            client.force_login(get_user_model().objects.get(pk=user_id))
+            cle_session.put(client.session.session_key)
+            pid_lot.put(connection.connection.get_backend_pid())
+            url = (
+                f"/api/interop/groupes/{groupe_id}/publier/"
+                if interface == "api"
+                else reverse("injs_lmd:publier_groupe_ui", args=[groupe_id])
+            )
+            response = client.post(url)
+            texte = (
+                response.json()["detail"]
+                if interface == "api"
+                else " ".join(map(str, get_messages(response.wsgi_request)))
+            )
+            return response.status_code, texte
+
+        return _dans_fil(executer)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executeur:
+            individuel = executeur.submit(publier_individuellement)
+            try:
+                assert pret.wait(timeout=8)
+                bloqueur = pid_individuel.get(timeout=8)
+                lot = executeur.submit(publier_lot)
+                bloque = pid_lot.get(timeout=8)
+                assert _attendre_blocage(bloque, bloqueur), "Le lot n'attend pas la séance publiée individuellement."
+            finally:
+                liberer.set()
+            registre_nouveau_id, evenement_id = individuel.result(timeout=30)
+            code, detail = lot.result(timeout=30)
+        assert code == (409 if interface == "api" else 302)
+        assert "publications du groupe ont changé" in detail
+        assert _seul_fil(lambda: SyncOutboxEvent.objects.filter(registre_id=registre_initial_id).count()) == 1
+        assert _seul_fil(
+            lambda: list(SyncOutboxEvent.objects.filter(registre_id=registre_nouveau_id).values_list("pk", flat=True))
+        ) == [evenement_id]
+        assert _seul_fil(lambda: InstantaneAttendusSeance.objects.filter(registre_id=registre_nouveau_id).count()) == 1
+    finally:
+
+        def nettoyer():
+            if not cle_session.empty():
+                Session.objects.filter(session_key=cle_session.get_nowait()).delete()
+            get_user_model().objects.filter(pk=user_id).delete()
+            if role_cree:
+                Group.objects.filter(pk=role_id).delete()
+
+        _seul_fil(nettoyer)

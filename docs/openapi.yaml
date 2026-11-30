@@ -5,7 +5,12 @@ info:
     API JSON pour l'emploi du temps CPFAE. Les routes historiques utilisent la
     session Django (connexion via `/login/`) ; les routes interop acceptent
     également le jeton de service configuré côté SYGET. Un jeton vide ne permet
-    pas l'accès par jeton. Les contrats inter-systèmes restent à valider.
+    pas l'accès par jeton ; le jeton unique valide autorise tout le périmètre
+    interop. Les sessions humaines restent soumises aux permissions et aux
+    périmètres décrits ci-dessous. Les méthodes interop non sûres via session
+    exigent un jeton CSRF Django. Un jeton interop invalide ne dispense pas de
+    ce contrôle : si une session autorisée existe, elle peut encore être utilisée
+    avec un CSRF valide. Les contrats inter-systèmes restent à valider.
   version: 1.0.0
 servers:
   - url: /
@@ -36,13 +41,32 @@ paths:
         Une séance non lisible entraîne le refus de toute la liste (409). La liste
         normale ne comprend pas les brouillons, même en quarantaine : elle ne remplace
         pas l'audit. Les résultats ne sont pas un instantané transactionnel global.
+        Une session à périmètre limité ne voit que les registres autorisés ; les
+        photos dont la formation, le module ou un groupe courant ou historique
+        est hors périmètre sont masquées. La sélection porte sur 500 registres
+        au maximum avant ce contrôle : la liste peut en contenir moins, sans
+        pagination permettant d'obtenir les registres suivants.
       security:
         - interopBearer: []
         - interopHeader: []
         - sessionAuth: []
+      parameters:
+        - name: date
+          in: query
+          schema: {type: string, format: date}
+          description: Date ISO valide ; une chaîne vide ne filtre pas.
+        - name: formation_id
+          in: query
+          schema: {type: string}
+          description: Identifiant décimal ASCII sur 19 chiffres maximum, entre 0 et 9223372036854775807 ; une chaîne vide ne filtre pas.
+        - name: statut
+          in: query
+          schema: {type: string}
+          description: Statut demandé ; TOUS exclut les brouillons.
       responses:
         "200":
           description: Séances publiées
+        "400": {description: Date ou identifiant de formation invalide.}
         "401": {description: Authentification requise.}
         "403": {description: Permission insuffisante.}
         "409":
@@ -122,8 +146,11 @@ paths:
       summary: Callback Présences QR verrouillant une séance ouverte, déjà pointée ou clôturée
       description: |
         Contrat local SYGET, pas encore validé avec le module Présences QR réel.
-        Pour un historique utilisable, un état moins protecteur ne remplace pas l'état
-        enregistré et le nombre signalé ne diminue pas. À la première ouverture ou au
+        Une session humaine doit posséder le droit de modification et un accès
+        complet à la formation et aux groupes courants du registre ; le jeton
+        de service conserve un accès global. Pour un historique utilisable, un
+        état moins protecteur ne remplace pas l'état enregistré et le nombre
+        signalé ne diminue pas. À la première ouverture ou au
         premier pointage, les attendus visibles sont figés ; une clôture directe les
         photographie à réception. Une clôture déjà enregistrée ne crée pas d'autre version.
 
@@ -225,7 +252,9 @@ paths:
         est partiel : un succès ne prouve ni l'absence de modification hors service
         ni la réception par Présences QR. Un conflit de rejeu ou d'une autre
         transition ne crée pas de notification de callback et ne suspend pas
-        automatiquement l'Outbox. Les transitions couvertes recontrôlent l'événement
+        automatiquement l'Outbox. Une session doit avoir un accès complet à la
+        formation et aux groupes courants du registre existant. Les transitions
+        couvertes recontrôlent l'événement
         courant ; un callback effectivement reçu peut conserver la contradiction
         en quarantaine et suspendre localement la livraison après son commit.
       security:
@@ -262,6 +291,8 @@ paths:
         publications précédentes du lot. Le nombre et les identifiants renvoyés
         incluent les événements existants réutilisés ; ils ne prouvent aucune
         réception distante ni nécessairement la création de nouveaux événements.
+        Une session doit avoir un accès complet à la formation et aux groupes
+        courants des registres concernés ; sinon le groupe est masqué en 404.
         Un conflit de rejeu ne suspend pas automatiquement l'Outbox.
       security:
         - interopBearer: []
@@ -303,6 +334,8 @@ paths:
         La réponse identifie la version et le statut de l'événement de dépublication
         enregistré localement, pas nécessairement l'état le plus récent après une
         autre opération concurrente et pas une preuve de réception distante.
+        Une session doit avoir un accès complet à la formation et aux groupes
+        courants du registre ; sinon celui-ci est masqué en 404.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -350,6 +383,8 @@ paths:
         un ordre de commit : un événement commis tardivement peut être manqué par
         un curseur apres. Aucun protocole fiable de reprise ni contrat distant n'est
         validé. Le statut d'acquittement est global et partagé avec le push.
+        Le flux est refusé en 403 aux sessions à périmètre limité ; il n'est pas
+        filtré artificiellement. Le jeton interop reste global.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -391,7 +426,8 @@ paths:
         Outbox constatée par callback, la frontière est le premier événement visible
         de toute l'Outbox. Les acquittements
         antérieurs ou déjà autorisés sur d'autres registres ne sont pas rétractés.
-        Le statut est partagé avec le push.
+        Le statut est partagé avec le push. Les sessions à périmètre limité
+        reçoivent 403 ; le jeton interop conserve son accès global.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -425,7 +461,8 @@ paths:
         encore être en vol. Aucun
         protocole de reprise, d'ordre strict ou de traitement distant n'est validé.
         Une invocation dans une transaction englobante avec URL push est refusée
-        avant transport ; les vues de relance évitent ATOMIC_REQUESTS.
+        avant transport ; les vues de relance évitent ATOMIC_REQUESTS. Les
+        sessions à périmètre limité reçoivent 403, car la relance est globale.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -449,8 +486,9 @@ paths:
       tags: [formations]
       summary: Liste des formations visibles
       description: |
-        Retourne les formations accessibles à l'utilisateur connecté
-        (périmètre gestionnaire : formations dont il est responsable).
+        Retourne les formations accessibles à l'utilisateur connecté : formations
+        dont il est responsable et formations contenant une unité dont il est RUP.
+        Les rôles se cumulent ; direction et administration disposent du périmètre global.
       security:
         - sessionAuth: []
       responses:
@@ -471,6 +509,9 @@ paths:
     get:
       tags: [formations, seances]
       summary: Séances d'une formation
+      description: |
+        Une session ne voit que les séances de ses formations complètes et,
+        pour les autres formations visibles en tant que RUP, celles de ses unités.
       parameters:
         - $ref: "#/components/parameters/FormationId"
       security:
@@ -521,8 +562,12 @@ paths:
         capacité, disponibilité site, collision salle (sur champs modifiés).
         Si la séance possède un registre interop, les garde-fous de pointage
         s'appliquent et une modification significative publiée produit une nouvelle
-        version et un événement Outbox. Une séance imminente ou en cours est refusée :
-        cette API ne propose pas de confirmation pour la fenêtre imminente.
+        version et un événement Outbox. Une session doit avoir un accès complet
+        à la formation et aux groupes courants du registre, sinon la séance est
+        masquée en 404. Les objets, tableaux, nombres et booléens ne sont pas
+        acceptés comme champs texte ; null conserve le sens historique d'effacement.
+        Une séance imminente ou en cours est refusée : cette API ne propose pas
+        de confirmation pour la fenêtre imminente.
       parameters:
         - $ref: "#/components/parameters/SeanceId"
       security:
@@ -653,19 +698,33 @@ components:
           example: "12:00"
         site_nom:
           type: string
+          nullable: true
+          maxLength: 100
         batiment_nom:
           type: string
+          nullable: true
+          maxLength: 100
         salle_nom:
           type: string
+          nullable: true
+          maxLength: 100
         formateur_nom:
           type: string
+          nullable: true
+          maxLength: 150
         formateur_prenom:
           type: string
+          nullable: true
+          maxLength: 150
         formateur_numero:
           type: string
+          nullable: true
+          maxLength: 30
         formateur_email:
           type: string
+          nullable: true
           format: email
+          maxLength: 254
     ErrorDetail:
       type: object
       properties:
@@ -673,13 +732,18 @@ components:
           type: string
     InteropConflit:
       type: object
-      required: [detail, seance_uuid]
+      description: |
+        Conflit de lecture. Avec le jeton interop global, `seance_uuid` identifie le
+        registre anormal. Avec une session humaine limitée, la réponse est générique
+        (`detail` seul) afin de ne pas révéler l'UUID d'une séance hors périmètre.
+      required: [detail]
       properties:
         detail:
           type: string
         seance_uuid:
           type: string
           format: uuid
+          description: Présent uniquement pour une lecture authentifiée par jeton global.
     InteropCallbackConflit:
       type: object
       required: [detail, seance_uuid]

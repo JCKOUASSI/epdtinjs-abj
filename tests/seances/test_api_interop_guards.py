@@ -97,6 +97,80 @@ def test_patch_date_ou_heure_impossible_ne_modifie_rien(admin_client, seance_api
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "champ",
+    [
+        "site_nom",
+        "batiment_nom",
+        "salle_nom",
+        "formateur_nom",
+        "formateur_prenom",
+        "formateur_numero",
+        "formateur_email",
+    ],
+)
+def test_patch_texte_trop_long_refuse_sans_version_ou_ecriture(admin_client, seance_api, champ):
+    registre, publication = sync_presences.publier_seance(seance_api)
+    longueur = Seance._meta.get_field(champ).max_length
+    avant = getattr(seance_api, champ)
+
+    response = _patch(admin_client, seance_api, {"heure_fin": "11:00", champ: "É" * (longueur + 1)})
+
+    assert response.status_code == 400
+    seance_api.refresh_from_db()
+    registre.refresh_from_db()
+    assert getattr(seance_api, champ) == avant
+    assert seance_api.heure_fin == datetime.time(10)
+    assert registre.version == 1 and list(registre.evenements_sync.values_list("pk", flat=True)) == [publication.pk]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "valeur", [{"non": "texte"}, ["non", "texte"], "texte\x00cache", "\ud800", 0, 42, -3, True, False, 1.5]
+)
+def test_patch_texte_non_exploitable_refuse_sans_mutation(admin_client, seance_api, valeur):
+    registre, publication = sync_presences.publier_seance(seance_api)
+
+    response = _patch(admin_client, seance_api, {"heure_fin": "11:00", "formateur_nom": valeur})
+
+    assert response.status_code == 400
+    seance_api.refresh_from_db()
+    registre.refresh_from_db()
+    assert seance_api.formateur_nom == "Initial" and seance_api.heure_fin == datetime.time(10)
+    assert registre.version == 1 and list(registre.evenements_sync.values_list("pk", flat=True)) == [publication.pk]
+
+
+@pytest.mark.django_db
+def test_patch_nom_complet_aux_limites_des_champs_conserve_snapshot(admin_client, seance_api):
+    registre, publication = sync_presences.publier_seance(seance_api)
+    # Les deux textes sont valides et ne doivent pas être tronqués dans le registre.
+    nom, prenom = "É" * 150, "B" * 150
+    response = _patch(admin_client, seance_api, {"formateur_nom": nom, "formateur_prenom": prenom})
+    assert response.status_code == 200
+    seance_api.refresh_from_db()
+    registre.refresh_from_db()
+    assert (seance_api.formateur_nom, seance_api.formateur_prenom) == (nom, prenom)
+    assert registre.snapshot_formateur_nom == nom + " " + prenom
+    assert registre.version == 2 and registre.evenements_sync.count() == 2
+    evenement = registre.evenements_sync.exclude(pk=publication.pk).get()
+    assert (evenement.payload["enseignant"]["nom"], evenement.payload["enseignant"]["prenom"]) == (nom, prenom)
+
+
+@pytest.mark.django_db
+def test_patch_texte_a_la_limite_et_valeur_nulle_compatibles(admin_client, seance_api):
+    registre, _ = sync_presences.publier_seance(seance_api)
+    longueur = Seance._meta.get_field("formateur_nom").max_length
+    assert _patch(admin_client, seance_api, {"formateur_nom": "É" * longueur}).status_code == 200
+    seance_api.refresh_from_db()
+    assert seance_api.formateur_nom == "É" * longueur
+    assert _patch(admin_client, seance_api, {"formateur_nom": None}).status_code == 200
+    seance_api.refresh_from_db()
+    registre.refresh_from_db()
+    assert seance_api.formateur_nom == ""
+    assert registre.version == 3 and registre.evenements_sync.count() == 3
+
+
+@pytest.mark.django_db
 def test_patch_refuse_photo_debut_orpheline_sans_modification(admin_client, seance_api):
     registre, _ = sync_presences.publier_seance(seance_api)
     InstantaneAttendusSeance.objects.create(

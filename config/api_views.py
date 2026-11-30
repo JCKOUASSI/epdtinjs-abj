@@ -6,12 +6,18 @@ import json
 from datetime import datetime
 
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404, HttpResponse, JsonResponse
 from django.utils.dateparse import parse_date, parse_time
 from django.views import View
 
-from shared.formations_scope import get_formation_pour_utilisateur, get_groupe_pour_utilisateur, queryset_formations
+from shared.formations_scope import (
+    get_formation_pour_utilisateur,
+    queryset_formations,
+    queryset_formations_entieres,
+    queryset_seances,
+)
 
 
 def _json_body(request) -> dict:
@@ -19,7 +25,8 @@ def _json_body(request) -> dict:
         return {}
     try:
         return json.loads(request.body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):
+        # Inclut l'UTF-8 ou le JSON invalides et les limites du décodeur.
         return {}
 
 
@@ -76,7 +83,10 @@ class FormationSeancesAPIView(LoginRequiredMixin, View):
         from apps.seances.models import Seance
 
         seances = (
-            Seance.objects.filter(groupe__formation_id=formation.pk)
+            queryset_seances(
+                request.user,
+                base=Seance.objects.filter(groupe__formation_id=formation.pk),
+            )
             .select_related("groupe", "module", "salle", "formateur_referentiel")
             .order_by("date", "heure_debut")
         )
@@ -86,18 +96,15 @@ class FormationSeancesAPIView(LoginRequiredMixin, View):
 class SeanceDetailAPIView(LoginRequiredMixin, View):
     """GET/PATCH /api/seances/<pk>/ — lecture et mise à jour limitée d'une séance."""
 
-    def _get_seance(self, request, pk: int):
+    def _get_seance(self, request, pk: int, *, ecriture: bool = False):
         from apps.seances.models import Seance
 
-        seance = (
-            Seance.objects.select_related("groupe", "module", "salle", "formateur_referentiel").filter(pk=pk).first()
-        )
+        qs = queryset_seances(request.user, base=Seance.objects.all())
+        if ecriture:
+            qs = qs.filter(groupe__formation_id__in=queryset_formations_entieres(request.user).values("pk"))
+        seance = qs.select_related("groupe", "module", "salle", "formateur_referentiel").filter(pk=pk).first()
         if seance is None:
             return None, JsonResponse({"detail": "Séance introuvable."}, status=404)
-        try:
-            get_groupe_pour_utilisateur(request.user, seance.groupe_id)
-        except Http404:
-            return None, JsonResponse({"detail": "Séance hors périmètre."}, status=404)
         return seance, None
 
     def get(self, request, pk: int):
@@ -111,11 +118,12 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
     def patch(self, request, pk: int):
         if not request.user.has_perm("seances.change_seance"):
             return JsonResponse({"detail": "Permission refusée."}, status=403)
-        _, err = self._get_seance(request, pk)
+        _, err = self._get_seance(request, pk, ecriture=True)
         if err:
             return err
 
         from apps.injs_lmd.models import SeancePublicationRegistry
+        from apps.injs_lmd.scope import queryset_registres_session
         from apps.injs_lmd.services.sync_presences import (
             LectureInteropConflit,
             SeanceVerrouilleeError,
@@ -146,12 +154,21 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
                 seance = Seance.objects.select_for_update().filter(pk=pk).first()
                 if seance is None:
                     return JsonResponse({"detail": "Séance introuvable."}, status=404)
-                try:
-                    get_groupe_pour_utilisateur(request.user, seance.groupe_id)
-                except Http404:
-                    return JsonResponse({"detail": "Séance hors périmètre."}, status=404)
+                # Le rôle ou le rattachement peuvent avoir changé après la
+                # première lecture ; revérifier avant toute écriture.
+                if (
+                    not queryset_seances(request.user)
+                    .filter(pk=pk, groupe__formation_id__in=queryset_formations_entieres(request.user).values("pk"))
+                    .exists()
+                ):
+                    return JsonResponse({"detail": "Séance introuvable."}, status=404)
                 if registre is None:
                     registre = registres.filter(seance_id=pk).first()
+                if (
+                    registre is not None
+                    and not queryset_registres_session(request.user, ecriture=True).filter(pk=registre.pk).exists()
+                ):
+                    return JsonResponse({"detail": "Séance introuvable."}, status=404)
                 verifier_seance_modifiable(registre or seance)
                 empreinte_avant = _empreinte_metier_seance(seance, registre)
                 return self._appliquer_patch(seance, registre, empreinte_avant, raw)
@@ -159,6 +176,8 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
             return JsonResponse({"detail": str(exc), "seance_uuid": exc.seance_uuid}, status=409)
         except SeanceVerrouilleeError as exc:
             return JsonResponse({"detail": " ; ".join(exc.messages)}, status=409)
+        except ValidationError as exc:
+            return JsonResponse({"detail": " ; ".join(exc.messages)}, status=400)
 
     def _appliquer_patch(self, seance, registre, empreinte_avant, raw):
         from apps.seances.api_validation import valider_patch_seance
@@ -166,6 +185,10 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
         parsed: dict = {}
         update_fields: list[str] = []
         for key, val in raw.items():
+            # Les structures ne sont pas des valeurs de champs et leur
+            # conversion implicite en texte peut masquer une erreur de client.
+            if isinstance(val, (dict, list)):
+                return JsonResponse({"detail": f"{key} invalide."}, status=400)
             if key == "date":
                 try:
                     parsed_date = parse_date(str(val))
@@ -187,10 +210,31 @@ class SeanceDetailAPIView(LoginRequiredMixin, View):
                 setattr(seance, key, parsed_t)
                 update_fields.append(key)
             else:
-                stripped = str(val or "").strip()
+                # Les chaînes vides et null conservent leur sens historique
+                # d'effacement ; les nombres/booléens ne sont pas des noms.
+                if val is not None and not isinstance(val, str):
+                    return JsonResponse({"detail": f"{key} invalide."}, status=400)
+                stripped = (val or "").strip()
+                try:
+                    stripped.encode("utf-8")
+                except UnicodeEncodeError:
+                    return JsonResponse({"detail": f"{key} invalide."}, status=400)
+                max_length = seance._meta.get_field(key).max_length
+                if "\x00" in stripped or len(stripped) > max_length:
+                    return JsonResponse({"detail": f"{key} invalide ou trop long."}, status=400)
                 parsed[key] = stripped
                 setattr(seance, key, stripped)
                 update_fields.append(key)
+
+        if registre is not None:
+            # Défense anticipée ; le synchroniseur revalide aussi cette limite
+            # après construction du nom complet, y compris pour les autres voies.
+            nom_snapshot = f"{seance.formateur_nom} {seance.formateur_prenom}".strip()
+            max_snapshot = registre._meta.get_field("snapshot_formateur_nom").max_length
+            if len(nom_snapshot) > max_snapshot:
+                return JsonResponse(
+                    {"detail": "Nom complet du formateur trop long pour le registre interop."}, status=400
+                )
 
         validation_errors = valider_patch_seance(seance, parsed)
         if validation_errors:

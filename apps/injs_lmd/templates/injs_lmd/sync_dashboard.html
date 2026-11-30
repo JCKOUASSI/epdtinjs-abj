@@ -24,7 +24,7 @@
       </p>
     </div>
     <div class="d-flex gap-2">
-      {% if perms.seances.change_seance %}
+      {% if perms.seances.change_seance and perimetre_interop_global %}
       <form method="post" action="{% url 'injs_lmd:relancer_outbox_ui' %}" class="m-0">
         {% csrf_token %}
         <button type="submit" class="btn btn-primary rounded-pill px-3">
@@ -32,12 +32,24 @@
         </button>
       </form>
       {% endif %}
+      {% if perimetre_interop_global %}
       <a href="/api/interop/evenements/" target="_blank" class="btn btn-outline-primary rounded-pill px-3">
         <i class="bi bi-braces me-1"></i>Flux JSON /api/interop/evenements/
       </a>
+      {% endif %}
     </div>
   </div>
 
+  {% if not perimetre_interop_global %}
+  <div class="alert alert-info" role="status">
+    Ce tableau et ses compteurs sont limités à votre périmètre. Le flux et la relance Outbox sont globaux.
+  </div>
+  {% endif %}
+  {% if barriere_globale_masquee %}
+  <div class="alert alert-warning" role="alert">
+    Une barrière de quarantaine suspend une partie de l'Outbox globale ; contactez un administrateur.
+  </div>
+  {% endif %}
   {% if barriere_quarantaine_outbox %}
   <div class="alert alert-warning" role="alert">
     {% if barriere_quarantaine_outbox.suspension_globale_collision_cle %}
@@ -146,7 +158,7 @@
               {% if e.statut_livraison == "DELIVERED" %}
               <span class="badge bg-success">DELIVERED</span>
               {% elif e.statut_livraison == "FAILED" %}
-              <span class="badge bg-danger" title="{{ e.derniere_erreur }}">FAILED</span>
+              <span class="badge bg-danger"{% if perimetre_interop_global %} title="{{ e.derniere_erreur }}"{% endif %}>FAILED</span>
               {% else %}
               <span class="badge bg-warning text-dark">PENDING</span>
               {% endif %}

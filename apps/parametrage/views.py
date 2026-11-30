@@ -21,7 +21,7 @@ from django.views import View
 from apps.referentiels.models import TypeFormation
 from apps.referentiels.repositories import ModuleRepository, TypeFormationRepository
 from apps.referentiels.services import TypeFormationService
-from shared.formations_scope import get_formation_pour_utilisateur
+from shared.formations_scope import get_formation_pour_utilisateur, utilisateur_voit_formation_entierement
 from shared.permissions import RoleProtectedMixin
 
 from .forms import (
@@ -529,7 +529,10 @@ class ParametreFormationUpdateView(RoleProtectedMixin, View):
             messages.error(request, "Formation invalide.")
             return redirect("parametrage:index")
 
-        get_formation_pour_utilisateur(request.user, formation_id)
+        formation = get_formation_pour_utilisateur(request.user, formation_id)
+        if not utilisateur_voit_formation_entierement(request.user, formation):
+            # Les paramètres de planification s'appliquent à toute la formation.
+            raise PermissionDenied
         params = ParametreFormationRepository().get_for_formation(formation_id)
         form = ParametreFormationForm(request.POST, instance=params)
         if form.is_valid():

@@ -18,9 +18,11 @@ from apps.formations.services import exporter_auditeurs_groupe_xlsx
 from apps.formations.models import Inscription
 from apps.parametrage.repositories import ParametreFormationRepository
 from shared.formations_scope import (
+    get_formation_entiere_pour_utilisateur,
     get_formation_pour_utilisateur,
     get_groupe_pour_utilisateur,
     queryset_formations,
+    queryset_formations_entieres,
     queryset_groupes,
     utilisateur_voit_formation_entierement,
 )
@@ -103,7 +105,10 @@ class GroupeCreateView(RoleProtectedMixin, View):
     permission_required = "groupes.add_groupe"
 
     def post(self, request, formation_pk: int):
-        get_formation_pour_utilisateur(request.user, formation_pk)
+        formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        if not utilisateur_voit_formation_entierement(request.user, formation):
+            # Créer un groupe modifie la structure de toute la formation.
+            raise PermissionDenied
         form = GroupeForm(request.POST)
         source_formation_id = _parse_source_formation_id(request.POST.get("source_formation"))
         if not form.is_valid():
@@ -242,7 +247,10 @@ class GroupeNormaliserNomsView(RoleProtectedMixin, View):
     permission_required = "groupes.change_groupe"
 
     def post(self, request, formation_pk: int):
-        get_formation_pour_utilisateur(request.user, formation_pk)
+        formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        if not utilisateur_voit_formation_entierement(request.user, formation):
+            # Le renommage porte sur tous les groupes de la formation.
+            raise PermissionDenied
         nb = _make_service().normaliser_noms_groupes_formation(formation_pk)
         if nb:
             messages.success(request, f"{nb} groupe(s) renommé(s) au format A4_GROUPE1.")
@@ -263,6 +271,10 @@ class GroupeAssurerHomologuesView(RoleProtectedMixin, View):
             messages.error(request, "Formation source invalide.")
             return redirect("groupes:list", formation_pk=formation_pk)
 
+        # Les deux formations doivent être intégralement accessibles : les noms de
+        # groupes de la cible révèlent la structure de la source.
+        get_formation_entiere_pour_utilisateur(request.user, formation_pk)
+        get_formation_entiere_pour_utilisateur(request.user, source_formation_id)
         crees = _make_service().assurer_groupes_homologues_depuis_source(formation_pk, source_formation_id)
         if crees:
             messages.success(
@@ -280,13 +292,13 @@ class GroupeReporterDepuisSourceView(RoleProtectedMixin, View):
     permission_required = ("groupes.add_groupe", "groupes.add_groupeauditeur")
 
     def post(self, request, formation_pk: int):
-        get_formation_pour_utilisateur(request.user, formation_pk)
+        get_formation_entiere_pour_utilisateur(request.user, formation_pk)
         source_formation_id = _parse_source_formation_id(request.POST.get("source_formation"))
         if not source_formation_id or source_formation_id == formation_pk:
             messages.error(request, "Formation source invalide.")
             return redirect("groupes:list", formation_pk=formation_pk)
 
-        if not queryset_formations(request.user).filter(pk=source_formation_id).exists():
+        if not queryset_formations_entieres(request.user).filter(pk=source_formation_id).exists():
             messages.error(request, "Formation source introuvable.")
             return redirect("groupes:list", formation_pk=formation_pk)
 
@@ -321,6 +333,9 @@ class GroupeRegenererPlanningFormationView(RoleProtectedMixin, View):
         from apps.seances.services import PlanningService
 
         formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        if not utilisateur_voit_formation_entierement(request.user, formation):
+            # La régénération réécrit le planning de tous les groupes.
+            raise PermissionDenied
         if not formation.groupes.exists():
             messages.warning(
                 request,
@@ -466,6 +481,10 @@ class MembreAddView(RoleProtectedMixin, View):
     ) -> dict:
         q = (request.GET.get("q") or "").strip()
         source_formation_id = _parse_source_formation_id(request.GET.get("source_formation"))
+        if source_formation_id and source_formation_id != groupe.formation_id:
+            # La source n'est pas seulement une étiquette : elle alimente le pool
+            # d'auditeurs et les noms de groupes affichés.
+            get_formation_entiere_pour_utilisateur(request.user, source_formation_id)
         filtrer_homologue = request.GET.get("homologue") == "1" and bool(source_formation_id)
         auditeurs_en_groupe = set(
             GroupeAuditeur.objects.filter(groupe__formation_id=groupe.formation_id).values_list(
@@ -529,6 +548,8 @@ class MembreAddView(RoleProtectedMixin, View):
         source_formation_id = _parse_source_formation_id(
             request.POST.get("source_formation") or request.GET.get("source_formation")
         )
+        if source_formation_id and source_formation_id != groupe.formation_id:
+            get_formation_entiere_pour_utilisateur(request.user, source_formation_id)
         auditeur_ids = request.POST.getlist("auditeur_ids")
         service = _make_service()
         if source_formation_id and request.user.has_perm("groupes.add_groupe"):
