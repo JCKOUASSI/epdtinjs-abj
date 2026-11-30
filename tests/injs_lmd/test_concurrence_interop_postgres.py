@@ -3913,6 +3913,105 @@ def test_inventaire_outbox_fonctionne_en_transaction_postgresql_read_only(evenem
 
 
 @pytest.mark.django_db
+def test_examen_cles_outbox_en_transaction_postgresql_read_only(evenement_commis):
+    """La recherche d'une clé incohérente ne nécessite aucune écriture."""
+    evenement_initial, _ = evenement_commis
+    registre_id = SyncOutboxEvent.objects.get(pk=evenement_initial).registre_id
+    suspect_id = _seul_fil(
+        lambda: SyncOutboxEvent.objects.create(
+            registre_id=registre_id,
+            event_type="SEANCE_MODIFIEE",
+            seance_version=1,
+            idempotency_key="cle-differente-fictive-" + uuid.uuid4().hex,
+            payload={"contenu": "ne doit pas sortir"},
+        ).pk
+    )
+
+    def operation():
+        with transaction.atomic():
+            with connection.cursor() as curseur:
+                curseur.execute("SET TRANSACTION READ ONLY")
+            sortie = StringIO()
+            with pytest.raises(CommandError, match="incohérences"):
+                call_command("examiner_cles_outbox_interop", database="default", max_affiches=5, stdout=sortie)
+            return json.loads(sortie.getvalue()), sortie.getvalue()
+
+    rapport, sortie = _seul_fil(operation)
+    assert rapport["evenements_examines"] == rapport["cles_verifiees"] == 2
+    assert rapport["details"] == [{"evenement_id": suspect_id, "anomalies": ["CLE_NON_CONFORME_AUX_METADONNEES"]}]
+    assert rapport["exhaustivite_garantie"] is False and "ne doit pas sortir" not in sortie
+
+
+@pytest.mark.django_db
+def test_examen_cles_outbox_peut_manquer_un_id_commis_apres_le_passage(evenement_commis):
+    """La pagination d'examen n'est pas une frontière de commit ni un inventaire exhaustif."""
+    evenement_initial, _ = evenement_commis
+    registre = SyncOutboxEvent.objects.get(pk=evenement_initial).registre
+    registre_id, registre_uuid = registre.pk, registre.seance_uuid
+    lent_en_attente = threading.Event()
+    liberer = threading.Event()
+    identifiants = queue.Queue(maxsize=1)
+
+    def transaction_lente():
+        def operation():
+            with transaction.atomic():
+                evt = SyncOutboxEvent.objects.create(
+                    registre_id=registre_id,
+                    event_type="SEANCE_ANNULEE",
+                    seance_version=1,
+                    idempotency_key="cle-tardive-fictive-" + uuid.uuid4().hex,
+                )
+                identifiants.put(evt.pk)
+                lent_en_attente.set()
+                if not liberer.wait(timeout=8):
+                    raise TimeoutError("Le test n'a pas libéré la transaction lente.")
+                return evt.pk
+
+        return _dans_fil(operation)
+
+    def creer_rapide():
+        return SyncOutboxEvent.objects.create(
+            registre_id=registre_id,
+            event_type="SEANCE_MODIFIEE",
+            seance_version=1,
+            idempotency_key=f"syget:{registre_uuid}:v1:SEANCE_MODIFIEE",
+        ).pk
+
+    def examiner(*, apres_id=None, anomalie=False):
+        sortie = StringIO()
+        if anomalie:
+            with pytest.raises(CommandError, match="incohérences"):
+                call_command("examiner_cles_outbox_interop", database="default", max_affiches=5, stdout=sortie)
+        else:
+            call_command(
+                "examiner_cles_outbox_interop", database="default", apres_id=apres_id, max_affiches=5, stdout=sortie
+            )
+        return json.loads(sortie.getvalue())
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(transaction_lente)
+        try:
+            assert lent_en_attente.wait(timeout=8)
+            lent_id = identifiants.get(timeout=8)
+            rapide_id = _seul_fil(creer_rapide)
+            assert evenement_initial < lent_id < rapide_id
+            premier = _seul_fil(lambda: examiner(apres_id=evenement_initial))
+            assert premier["evenements_examines"] == 1 and premier["dernier_id_examine"] == rapide_id
+            assert premier["evenements_en_anomalie"] == 0 and premier["autres_lignes_visibles"] is False
+        finally:
+            liberer.set()
+        assert avenir.result(timeout=30) == lent_id
+
+    suivant = _seul_fil(lambda: examiner(apres_id=rapide_id))
+    assert suivant["evenements_examines"] == 0 and suivant["exhaustivite_garantie"] is False
+    reprise_depuis_le_debut = _seul_fil(lambda: examiner(anomalie=True))
+    assert reprise_depuis_le_debut["evenements_examines"] == 3
+    assert reprise_depuis_le_debut["details"] == [
+        {"evenement_id": lent_id, "anomalies": ["CLE_NON_CONFORME_AUX_METADONNEES"]}
+    ]
+
+
+@pytest.mark.django_db
 def test_collision_de_cle_intercalee_apres_lecture_annule_cloture_et_met_en_quarantaine(
     seance_publiee_commise, monkeypatch
 ):
