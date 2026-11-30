@@ -73,7 +73,7 @@ class SeanceVerrouilleeError(ValidationError):
 
 
 class LectureInteropConflit(Exception):
-    """L'interop ne peut pas utiliser une photographie cohérente."""
+    """L'interop ne peut pas utiliser un historique ou une photographie cohérente."""
 
     def __init__(self, seance_uuid, message):
         self.seance_uuid = str(seance_uuid)
@@ -118,6 +118,16 @@ class CleOutboxDejaUtilisee(LectureInteropConflit):
         super().__init__(
             seance_uuid,
             "Émission Outbox refusée : la clé de cette transition est déjà utilisée ; vérification nécessaire.",
+        )
+
+
+class HistoriquePublicationIncoherent(LectureInteropConflit):
+    """Un rejeu de publication active ne possède pas un événement courant utilisable."""
+
+    def __init__(self, seance_uuid):
+        super().__init__(
+            seance_uuid,
+            "Rejeu de publication refusé : historique Outbox indisponible ou incohérent ; vérification nécessaire.",
         )
 
 
@@ -499,6 +509,22 @@ def _cle_logique_disponible(seance: Seance, rang: int) -> str:
     return cle
 
 
+def _verrouiller_registre_courant(seance: Seance) -> SeancePublicationRegistry | None:
+    """Relire le registre sous verrou, ou verrouiller sa séance avant une création.
+
+    À appeler dans une transaction. La seconde lecture couvre les créations
+    concurrentes qui passent par ce protocole ; elle ne verrouille pas une ligne
+    absente contre les écritures qui contournent les services.
+    """
+    registres = SeancePublicationRegistry.objects.select_for_update()
+    reg = registres.filter(seance_id=seance.pk).first()
+    if reg is None:
+        if not Seance.objects.select_for_update().filter(pk=seance.pk).exists():
+            raise ValidationError("La séance n'existe plus ; recommencez l'opération.")
+        reg = registres.filter(seance_id=seance.pk).first()
+    return reg
+
+
 @transaction.atomic
 def synchroniser_snapshot_registre(
     seance: Seance,
@@ -512,20 +538,12 @@ def synchroniser_snapshot_registre(
     aucun registre n'existe, verrouille la séance puis cherche à nouveau : cela
     sérialise les créations qui utilisent ce même chemin sur PostgreSQL.
     """
-    registres = SeancePublicationRegistry.objects.select_for_update()
     if registre_existant is not None:
-        reg = registres.filter(pk=registre_existant.pk).first()
+        reg = SeancePublicationRegistry.objects.select_for_update().filter(pk=registre_existant.pk).first()
         if reg is None or reg.seance_id not in (None, seance.pk):
             raise ValidationError("Le registre de la séance a changé ; recommencez l'opération.")
     else:
-        reg = registres.filter(seance_id=seance.pk).first()
-        if reg is None:
-            # Il n'y a pas de ligne de registre à verrouiller. La ligne parent
-            # existe déjà ; la relecture après son verrou évite deux créations
-            # simultanées pour la même séance par ce service.
-            if not Seance.objects.select_for_update().filter(pk=seance.pk).exists():
-                raise ValidationError("La séance n'existe plus ; recommencez l'opération.")
-            reg = registres.filter(seance_id=seance.pk).first()
+        reg = _verrouiller_registre_courant(seance)
     if reg and reg.est_en_quarantaine:
         raise PointageEnQuarantaine(reg.seance_uuid)
     if reg and reg.est_protegee_hors_quarantaine:
@@ -1037,6 +1055,70 @@ def _emettre_evenement_outbox(
     return evt
 
 
+def _evenement_rejeu_publication(registre: SeancePublicationRegistry) -> SyncOutboxEvent:
+    """Contrôler l'événement courant avant de le réutiliser, sans rien réparer.
+
+    Pour une écriture, l'appelant détient le verrou du registre. L'audit peut
+    aussi appeler ce contrôle en lecture seule, sans instantané global. Les
+    métadonnées et le dernier payload sont vérifiés, pas toute la validité du
+    contenu métier, les versions antérieures ou la réception distante.
+    """
+    erreur = HistoriquePublicationIncoherent(registre.seance_uuid)
+    types_admis = {
+        SeancePublicationRegistry.StatutPublication.PUBLIEE: {
+            SyncOutboxEvent.EventType.SEANCE_PUBLIEE,
+            SyncOutboxEvent.EventType.SEANCE_REPROGRAMMEE,
+        },
+        SeancePublicationRegistry.StatutPublication.MODIFIEE: {SyncOutboxEvent.EventType.SEANCE_MODIFIEE},
+    }
+    if (
+        registre.pk is None
+        or registre.statut not in types_admis
+        or not registre.est_publiee_au_moins_une_fois
+        or registre.version < 1
+        or registre.etat_pointage not in SeancePublicationRegistry.EtatPointageExterne.values
+    ):
+        raise erreur
+    evenements = registre.evenements_sync
+    courants = list(evenements.filter(seance_version=registre.version).order_by("pk")[:2])
+    if (
+        len(courants) != 1
+        or evenements.filter(seance_version__gt=registre.version).exists()
+        or evenements.filter(event_type=SyncOutboxEvent.EventType.SEANCE_CLOTUREE).exists()
+        or registre.instantanes_attendus.filter(motif="CLOTURE").exists()
+    ):
+        raise erreur
+    evenement = courants[0]
+    payload = evenement.payload
+    cle = f"syget:{registre.seance_uuid}:v{registre.version}:{evenement.event_type}"
+    if (
+        evenement.event_type not in types_admis[registre.statut]
+        or evenement.idempotency_key != cle
+        or not isinstance(payload, dict)
+        or payload.get("idempotency_key") != cle
+        or payload.get("source") != "SYGET-INJS"
+        or payload.get("event_type") != evenement.event_type
+        or payload.get("seance_uuid") != str(registre.seance_uuid)
+        or type(payload.get("version")) is not int
+        or payload.get("version") != registre.version
+        or payload.get("statut") != registre.statut
+        or payload.get("etat_pointage") not in SeancePublicationRegistry.EtatPointageExterne.values
+        or "seance_syget_id" not in payload
+    ):
+        raise erreur
+    try:
+        # Une égalité Python seule confond notamment True et 1. Comparer les
+        # représentations JSON normalisées préserve cette distinction, sans
+        # prétendre retrouver les octets envoyés historiquement.
+        options = {"sort_keys": True, "separators": (",", ":"), "allow_nan": False}
+        identiques = json.dumps(payload, **options) == json.dumps(registre.dernier_payload, **options)
+    except (TypeError, ValueError, RecursionError):
+        raise erreur from None
+    if not identiques:
+        raise erreur
+    return evenement
+
+
 @transaction.atomic
 def publier_seance(
     seance: Seance,
@@ -1046,29 +1128,36 @@ def publier_seance(
 ) -> tuple[SeancePublicationRegistry, SyncOutboxEvent]:
     """
     Publie une séance SYGET vers Présences QR (S01, S02, S09).
-    - Si déjà publiée sans changement depuis la dernière publication -> idempotent (S10).
-    - Si republiée après dépublication (`DEPUBLIEE`) -> incrémente `version` et émet `SEANCE_PUBLIEE` (S09).
-    - Si liée à une `seance_origine` annulée -> émet `SEANCE_REPROGRAMMEE` (S09).
+    - Si déjà active, réutilise son événement courant après des contrôles partiels (S10), sans resynchroniser.
+      Ce rejeu ne garantit pas l'absence de changement hors protocole ni une réception distante.
+    - Après dépublication (`DEPUBLIEE`), incrémente la version et réémet (S09).
+    - Si liée à une `seance_origine` annulée, émet `SEANCE_REPROGRAMMEE`, sinon `SEANCE_PUBLIEE`.
     """
-    # Le callback et la publication doivent lire le même état sous le même
-    # verrou avant de modifier le snapshot ou de décider d'une republication.
-    existant = SeancePublicationRegistry.objects.select_for_update().filter(seance_id=seance.pk).first()
+    # Relire aussi après l'attente de la séance si le registre était absent :
+    # une première publication concurrente peut l'avoir créé entre-temps. Le
+    # rejeu doit alors être décidé avant toute synchronisation du snapshot.
+    existant = _verrouiller_registre_courant(seance)
     if existant and existant.est_en_quarantaine:
         raise PointageEnQuarantaine(existant.seance_uuid)
     if existant and existant.est_protegee_hors_quarantaine:
         if _est_cloture(existant):
             raise SeanceVerrouilleeError("Séance déjà clôturée : republication interdite.")
-        # Un rejeu sur une publication active peut retourner l'événement déjà
-        # émis, mais il ne doit pas resynchroniser ni réécrire son registre.
         resoudre_auditeurs_attendus(existant)
-        if existant.statut in {
+        if existant.statut not in {
             SeancePublicationRegistry.StatutPublication.PUBLIEE,
             SeancePublicationRegistry.StatutPublication.MODIFIEE,
         }:
-            evt = existant.evenements_sync.filter(seance_version=existant.version).order_by("-id").first()
-            if evt is not None:
-                return existant, evt
-        raise SeanceVerrouilleeError("Séance ouverte ou pointée : republication interdite.")
+            raise SeanceVerrouilleeError("Séance ouverte ou pointée : republication interdite.")
+    if existant and existant.statut in {
+        SeancePublicationRegistry.StatutPublication.PUBLIEE,
+        SeancePublicationRegistry.StatutPublication.MODIFIEE,
+    }:
+        if (
+            not existant.est_protegee_hors_quarantaine
+            and existant.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists()
+        ):
+            raise InstantaneAttendusIndisponible(existant.seance_uuid)
+        return existant, _evenement_rejeu_publication(existant)
     reg = synchroniser_snapshot_registre(seance, rang=rang, registre_existant=existant)
     return _publier_registre_synchronise(reg, actor=actor)
 
@@ -1087,10 +1176,9 @@ def _publier_registre_synchronise(
         SeancePublicationRegistry.StatutPublication.PUBLIEE,
         SeancePublicationRegistry.StatutPublication.MODIFIEE,
     }:
-        # Idempotence S10 : retourner l'événement existant de la version courante sans doublon
-        existing_evt = reg.evenements_sync.filter(seance_version=reg.version).order_by("-id").first()
-        if existing_evt is not None:
-            return reg, existing_evt
+        # Ne jamais fabriquer une transition de remplacement si l'historique
+        # nécessaire au rejeu est absent ou contradictoire.
+        return reg, _evenement_rejeu_publication(reg)
 
     if reg.est_publiee_au_moins_une_fois:
         reg.version += 1

@@ -9,11 +9,13 @@ from django.db import connections
 
 from apps.injs_lmd.models import NotificationPointageEnQuarantaine, SeancePublicationRegistry, SyncOutboxEvent
 from apps.injs_lmd.services.sync_presences import (
+    HistoriquePublicationIncoherent,
     InstantaneAttendusIndisponible,
     InstantaneClotureIndisponible,
     PointageEnQuarantaine,
     _brouillon_sans_historique,
     _est_cloture,
+    _evenement_rejeu_publication,
     _snapshot_depuis_evenement_cloture,
     resoudre_auditeurs_attendus,
 )
@@ -32,6 +34,13 @@ def _conflits(registre: SeancePublicationRegistry) -> list[str]:
         erreurs.append("REGISTRE_JAMAIS_PUBLIE_NON_VIDE")
     if registre.statut == "BROUILLON" and registre.est_publiee_au_moins_une_fois:
         erreurs.append("BROUILLON_DEJA_PUBLIE")
+    if registre.statut in {"PUBLIEE", "MODIFIEE"}:
+        try:
+            _evenement_rejeu_publication(registre)
+        except HistoriquePublicationIncoherent:
+            # Pas de payload ni de clé dans le diagnostic. Sans instantané
+            # global, une transition intercalée peut produire un faux conflit.
+            erreurs.append("EVENEMENT_REJEU_PUBLICATION_INDISPONIBLE_OU_INCOHERENT")
     en_quarantaine = registre.quarantaine_pointage_at is not None
     signaux = registre.notifications_pointage_quarantaine
     notifications = signaux.exists()

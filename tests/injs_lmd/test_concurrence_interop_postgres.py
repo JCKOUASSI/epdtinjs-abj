@@ -990,6 +990,8 @@ def test_deux_premieres_publications_reutilisent_le_meme_registre(seance_publiee
     pid_premier = queue.Queue(maxsize=1)
     pid_second = queue.Queue(maxsize=1)
     emettre_original = sync_presences._emettre_evenement_outbox
+    synchroniser_original = sync_presences.synchroniser_snapshot_registre
+    synchronisations = []
 
     def suspendre_publication(registre, event_type):
         if registre.seance_id == cible_id and event_type == "SEANCE_PUBLIEE":
@@ -998,7 +1000,13 @@ def test_deux_premieres_publications_reutilisent_le_meme_registre(seance_publiee
                 raise TimeoutError("Le test n'a pas libéré la première publication.")
         return emettre_original(registre, event_type)
 
+    def surveiller_synchronisation(seance, **kwargs):
+        if seance.pk == cible_id:
+            synchronisations.append(threading.get_ident())
+        return synchroniser_original(seance, **kwargs)
+
     monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", suspendre_publication)
+    monkeypatch.setattr(sync_presences, "synchroniser_snapshot_registre", surveiller_synchronisation)
 
     def publier(file_pid):
         def executer():
@@ -1023,6 +1031,9 @@ def test_deux_premieres_publications_reutilisent_le_meme_registre(seance_publiee
         second = avenir_second.result(timeout=30)
 
     assert premier == second
+    # Après l'attente du parent, le second appel a vu le registre publié et n'a
+    # pas resynchronisé ce qui était déjà un rejeu.
+    assert len(synchronisations) == 1
     assert SeancePublicationRegistry.objects.filter(seance_id=cible_id).count() == 1
     assert SyncOutboxEvent.objects.filter(registre_id=premier[0], event_type="SEANCE_PUBLIEE").count() == 1
     assert InstantaneAttendusSeance.objects.filter(registre_id=premier[0], motif="PUBLICATION").count() == 1
@@ -1097,7 +1108,20 @@ def test_publications_concurrentes_de_seances_distinctes_attribuent_des_cles_dis
 @pytest.mark.django_db
 def test_publication_groupe_et_publication_individuelle_sans_interblocage(seance_publiee_commise, monkeypatch):
     """Une publication du groupe et celle d'une séance absente partagent les verrous."""
-    seance_id, module_id, _, _ = seance_publiee_commise
+    seance_id, module_id, registre_initial_id, _ = seance_publiee_commise
+
+    def preparer_premiere_publication_coherente():
+        # La fixture générique de livraison utilise volontairement une clé et un
+        # payload simplifiés. Ce test exerce un vrai rejeu lors du lot : repartir
+        # de son brouillon fictif et faire émettre l'événement par le service.
+        with transaction.atomic():
+            SyncOutboxEvent.objects.filter(registre_id=registre_initial_id).delete()
+            SeancePublicationRegistry.objects.filter(pk=registre_initial_id).update(
+                statut="BROUILLON", est_publiee_au_moins_une_fois=False, dernier_payload={}
+            )
+            publier_seance(Seance.objects.get(pk=seance_id))
+
+    _seul_fil(preparer_premiere_publication_coherente)
 
     def creer_cibles():
         groupe_id = Seance.objects.get(pk=seance_id).groupe_id
@@ -1151,7 +1175,11 @@ def test_publication_groupe_et_publication_individuelle_sans_interblocage(seance
     with ThreadPoolExecutor(max_workers=2) as executeur:
         avenir_groupe = executeur.submit(publier_groupe)
         try:
-            assert premier_calcul.wait(timeout=8)
+            if not premier_calcul.wait(timeout=8):
+                # Faire remonter une erreur du premier fil plutôt que masquer
+                # son diagnostic derrière un simple timeout de synchronisation.
+                avenir_groupe.result(timeout=1)
+                pytest.fail("La publication du groupe n'a pas atteint le calcul attendu.")
             bloqueur = pid_groupe.get(timeout=8)
             avenir_individuel = executeur.submit(publier_individuellement)
             bloque = pid_individuel.get(timeout=8)
@@ -4149,3 +4177,201 @@ def test_acquittement_deja_admis_peut_suivre_une_suspension_globale_pour_collisi
     assert collision.consomme_par_pull and collision.statut_livraison == "DELIVERED"
     assert collision.payload == {"donnee_fictive": "a conserver"}
     assert _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id).est_en_quarantaine)
+
+
+def _creer_publication_rejeu_commise(seance_id, module_id):
+    """Construire une vraie publication fictive, distincte de la fixture de livraison simplifiée."""
+
+    def creer():
+        seance = Seance.objects.get(pk=seance_id)
+        cible = Seance.objects.create(
+            groupe_id=seance.groupe_id,
+            module_id=module_id,
+            date=datetime.date(2035, 1, 9),
+            heure_debut=datetime.time(8),
+            heure_fin=datetime.time(10),
+            duree_minutes=120,
+            salle_nom="Salle initiale fictive",
+        )
+        registre, evenement = publier_seance(cible)
+        return cible.pk, registre.pk, evenement.pk
+
+    return _seul_fil(creer)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("premiere_operation", ["rejeu", "modification"])
+def test_rejeu_et_modification_partagent_le_verrou_et_le_resultat_de_levenement(
+    seance_publiee_commise, premiere_operation
+):
+    seance_id, module_id, _registre_id, _identifiant = seance_publiee_commise
+    cible_id, registre_id, publication_id = _creer_publication_rejeu_commise(seance_id, module_id)
+    premier_termine = threading.Event()
+    liberer = threading.Event()
+    pids = {nom: queue.Queue(maxsize=1) for nom in ("rejeu", "modification")}
+
+    def rejouer():
+        def operation():
+            with transaction.atomic():
+                pids["rejeu"].put(connection.connection.get_backend_pid())
+                registre, evenement = publier_seance(Seance.objects.get(pk=cible_id))
+                if premiere_operation == "rejeu":
+                    premier_termine.set()
+                    if not liberer.wait(timeout=8):
+                        raise TimeoutError("Le test n'a pas libéré le rejeu.")
+                return registre.version, evenement.pk
+
+        return _dans_fil(operation)
+
+    def modifier():
+        def operation():
+            with transaction.atomic():
+                pids["modification"].put(connection.connection.get_backend_pid())
+                SeancePublicationRegistry.objects.select_for_update().get(pk=registre_id)
+                cible = Seance.objects.get(pk=cible_id)
+                cible.salle_nom = "Salle modifiée fictive"
+                cible.save(update_fields=["salle_nom"])
+                evenement = enregistrer_modification_seance(cible, confirmer_seance_proche=True)
+                if premiere_operation == "modification":
+                    premier_termine.set()
+                    if not liberer.wait(timeout=8):
+                        raise TimeoutError("Le test n'a pas libéré la modification.")
+                return evenement.pk
+
+        return _dans_fil(operation)
+
+    fonctions = {"rejeu": rejouer, "modification": modifier}
+    seconde_operation = "modification" if premiere_operation == "rejeu" else "rejeu"
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier = executeur.submit(fonctions[premiere_operation])
+        try:
+            assert premier_termine.wait(timeout=8)
+            bloqueur = pids[premiere_operation].get(timeout=8)
+            second = executeur.submit(fonctions[seconde_operation])
+            bloque = pids[seconde_operation].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "La seconde opération n'attend pas le registre."
+        finally:
+            liberer.set()
+        resultat_premier = premier.result(timeout=30)
+        resultat_second = second.result(timeout=30)
+
+    resultat_rejeu = resultat_premier if premiere_operation == "rejeu" else resultat_second
+    modification_id = resultat_second if premiere_operation == "rejeu" else resultat_premier
+    assert resultat_rejeu == ((1, publication_id) if premiere_operation == "rejeu" else (2, modification_id))
+    registre = _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id))
+    assert (registre.statut, registre.version) == ("MODIFIEE", 2)
+    assert _seul_fil(lambda: list(registre.evenements_sync.values_list("pk", flat=True))) == [
+        publication_id,
+        modification_id,
+    ]
+
+
+@pytest.mark.django_db
+def test_ecriture_directe_peut_alterer_evenement_apres_validation_du_rejeu(seance_publiee_commise, monkeypatch):
+    """Une écriture hors protocole ne prend pas forcément le verrou du registre."""
+    seance_id, module_id, _registre_id, _identifiant = seance_publiee_commise
+    cible_id, registre_id, evenement_id = _creer_publication_rejeu_commise(seance_id, module_id)
+    validation_terminee = threading.Event()
+    liberer = threading.Event()
+    originale = sync_presences._evenement_rejeu_publication
+
+    def intercaler(registre):
+        evenement = originale(registre)
+        if registre.pk == registre_id:
+            validation_terminee.set()
+            if not liberer.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré le rejeu.")
+        return evenement
+
+    monkeypatch.setattr(sync_presences, "_evenement_rejeu_publication", intercaler)
+
+    def rejouer():
+        def operation():
+            _registre, evenement = publier_seance(Seance.objects.get(pk=cible_id))
+            return evenement.pk, evenement.payload
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(rejouer)
+        try:
+            assert validation_terminee.wait(timeout=8)
+            nombre = _seul_fil(
+                lambda: SyncOutboxEvent.objects.filter(pk=evenement_id).update(payload={"alteration_directe": True})
+            )
+            assert nombre == 1
+        finally:
+            liberer.set()
+        identifiant, ancienne_charge = avenir.result(timeout=30)
+
+    assert identifiant == evenement_id and ancienne_charge["event_type"] == "SEANCE_PUBLIEE"
+    assert _seul_fil(lambda: SyncOutboxEvent.objects.get(pk=evenement_id).payload) == {"alteration_directe": True}
+
+    def nouveau_rejeu():
+        try:
+            publier_seance(Seance.objects.get(pk=cible_id))
+        except sync_presences.HistoriquePublicationIncoherent:
+            return "refuse"
+        return "accepte"
+
+    assert _seul_fil(nouveau_rejeu) == "refuse"
+    assert not _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id).est_en_quarantaine)
+
+
+@pytest.mark.django_db
+def test_audit_rejeu_en_lecture_seule_peut_observer_deux_versions(seance_publiee_commise, monkeypatch):
+    """Le rapport n'a pas d'instantané global ; une transition normale peut s'intercaler."""
+    from apps.injs_lmd.management.commands import auditer_historiques_interop as audit
+
+    seance_id, module_id, _registre_id, _identifiant = seance_publiee_commise
+    cible_id, registre_id, _evenement_id = _creer_publication_rejeu_commise(seance_id, module_id)
+    registre_lu = threading.Event()
+    liberer = threading.Event()
+    originale = audit._evenement_rejeu_publication
+
+    def intercaler(registre):
+        if registre.pk == registre_id and not registre_lu.is_set():
+            assert registre.version == 1
+            registre_lu.set()
+            if not liberer.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré l'audit.")
+        return originale(registre)
+
+    monkeypatch.setattr(audit, "_evenement_rejeu_publication", intercaler)
+
+    def auditer():
+        def operation():
+            sortie = StringIO()
+            with transaction.atomic():
+                with connection.cursor() as curseur:
+                    curseur.execute("SET TRANSACTION READ ONLY")
+                try:
+                    call_command("auditer_historiques_interop", database="default", stdout=sortie)
+                except CommandError:
+                    pass
+            return json.loads(sortie.getvalue())
+
+        return _dans_fil(operation)
+
+    def modifier():
+        with transaction.atomic():
+            SeancePublicationRegistry.objects.select_for_update().get(pk=registre_id)
+            cible = Seance.objects.get(pk=cible_id)
+            cible.salle_nom = "Salle modifiée entre les lectures"
+            cible.save(update_fields=["salle_nom"])
+            return enregistrer_modification_seance(cible, confirmer_seance_proche=True).pk
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(auditer)
+        try:
+            assert registre_lu.wait(timeout=8)
+            modification_id = _seul_fil(modifier)
+        finally:
+            liberer.set()
+        rapport = avenir.result(timeout=30)
+
+    identifiant = str(_seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id).seance_uuid))
+    ligne = next(item for item in rapport["details"] if item["seance_uuid"] == identifiant)
+    assert "EVENEMENT_REJEU_PUBLICATION_INDISPONIBLE_OU_INCOHERENT" in ligne["anomalies"]
+    assert _seul_fil(lambda: audit._conflits(SeancePublicationRegistry.objects.get(pk=registre_id))) == []
+    assert _seul_fil(lambda: SyncOutboxEvent.objects.get(pk=modification_id).seance_version) == 2

@@ -215,9 +215,13 @@ paths:
       tags: [interop-injs-presences-qr]
       summary: Publier une séance SYGET dans l'Outbox locale
       description: |
-        Un rejeu peut retourner un événement existant. Un succès ne prouve pas
-        sa réception par Présences QR ; une séance protégée ne doit pas être
-        resynchronisée et un historique contradictoire est refusé.
+        Un rejeu d'une publication active peut retourner l'événement courant
+        existant sans resynchroniser le registre. Des incohérences de version,
+        de type ou de métadonnées sont refusées en 409 sans réparation. Ce contrôle
+        est partiel : un succès ne prouve ni l'absence de modification hors service
+        ni la réception par Présences QR. Un conflit de rejeu ne suspend pas
+        automatiquement l'Outbox, ne crée pas de quarantaine et ne bloque pas
+        nécessairement les autres transitions de la séance.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -248,9 +252,11 @@ paths:
       tags: [interop-injs-presences-qr]
       summary: Publier les séances d'un groupe dans l'Outbox locale
       description: |
-        Le lot est transactionnel. Le nombre et les identifiants renvoyés
+        Le lot est transactionnel : un rejeu contradictoire annule aussi les
+        publications précédentes du lot. Le nombre et les identifiants renvoyés
         incluent les événements existants réutilisés ; ils ne prouvent aucune
         réception distante ni nécessairement la création de nouveaux événements.
+        Un conflit de rejeu ne suspend pas automatiquement l'Outbox.
       security:
         - interopBearer: []
         - interopHeader: []
