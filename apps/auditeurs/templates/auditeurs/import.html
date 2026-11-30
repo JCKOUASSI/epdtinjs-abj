@@ -7,13 +7,13 @@
     <div class="card-body">
       <p class="text-muted mb-3">
         Choisissez d’abord la <strong>formation</strong> : seuls les <strong>nouveaux</strong> matricules du fichier
-        sont créés puis inscrits aux modules de cette formation (compatibilité des grades).
+        sont créés puis inscrits aux modules de cette formation (compatibilité des niveaux).
         Les matricules déjà présents dans l’application sont ignorés (pas d’inscription automatique pour eux).
       </p>
       <p class="text-muted mb-3">
         Colonnes obligatoires (libellés français acceptés, ex. SYGEP) :
         <strong>N° d’inscription</strong> (ou matricule), <strong>NOM</strong>, <strong>PRÉNOM(S)</strong>.
-        Une ligne de titre au-dessus des en-têtes est acceptée. Optionnels : genre, catégorie, grade, concours, etc.
+        Une ligne de titre au-dessus des en-têtes est acceptée. Optionnels : genre, catégorie, niveau (colonne <code>grade</code> ou <code>niveau</code>), concours, etc.
       </p>
       <form method="post" enctype="multipart/form-data">
         {% csrf_token %}

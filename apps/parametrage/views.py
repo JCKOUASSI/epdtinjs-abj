@@ -172,7 +172,7 @@ class GradeCreateView(RoleProtectedMixin, View):
                     libelle=form.cleaned_data["libelle"],
                     ordre=next_ordre,
                 )
-                messages.success(request, "Grade ajouté avec succès.")
+                messages.success(request, "Niveau administratif ajouté avec succès.")
             except ValueError as e:
                 messages.error(request, str(e))
         else:
@@ -189,7 +189,7 @@ class GradeDeleteView(RoleProtectedMixin, View):
         """Supprime le grade identifié par pk."""
         try:
             GradeService(GradeRepository()).supprimer(pk)
-            messages.success(request, "Grade supprimé.")
+            messages.success(request, "Niveau administratif supprimé.")
         except (ValueError, Grade.DoesNotExist) as e:
             messages.error(request, str(e))
         return redirect("parametrage:index")
@@ -694,7 +694,9 @@ class ModuleAssocierView(RoleProtectedMixin, View):
                             )
                         )
                 if grades == [""]:
-                    messages.success(request, "Association historique enregistrée pour tous les grades.")
+                    messages.success(
+                        request, "Association historique enregistrée pour tous les niveaux administratifs."
+                    )
                 else:
                     messages.success(
                         request, f"Association historique enregistrée pour les grades : {', '.join(grades)}."

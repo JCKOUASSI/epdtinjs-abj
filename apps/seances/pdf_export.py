@@ -424,7 +424,7 @@ def _page_module_synthese(
     grade = _grade_principal(groupe)
     if not grade and fm and fm.grade_cible:
         grade = fm.grade_cible.upper()
-    grade_str = f" / GRADE {grade}" if grade else ""
+    grade_str = f" / NIVEAU {grade}" if grade else ""
     categorie = _categorie_fm(fm)
     volume_defaut = fm.volume_horaire if fm and fm.volume_horaire else 0
     formateur_defaut = _formateur_defaut_fm(fm)

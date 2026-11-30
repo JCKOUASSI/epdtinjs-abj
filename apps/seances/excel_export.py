@@ -102,7 +102,7 @@ class ExportSeancesService:
             "Téléphone",
             "Organisation",
             "Spécialité",
-            "Grade",
+            "Niveau",
             "Groupe",
             "Date",
             "module_titre",
@@ -327,7 +327,7 @@ class ExportSeancesService:
                     "Date fin",
                     "Volume horaire (h)",
                     "Catégorie",
-                    "Grade",
+                    "Niveau",
                     "Groupe",
                     "Vague",
                 ]
@@ -432,7 +432,7 @@ class ExportSeancesService:
                 "Date fin",
                 "Volume horaire (h)",
                 "Catégorie",
-                "Grade",
+                "Niveau",
                 "Groupe",
                 "Vague",
             ]

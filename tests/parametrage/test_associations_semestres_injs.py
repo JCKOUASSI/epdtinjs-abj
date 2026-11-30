@@ -162,7 +162,7 @@ def test_semestres_persistes_mis_a_jour_et_supprimes_independamment_des_regles_e
         (s2.pk, None, 12),
     }
     html = response.content.decode()
-    assert "L1 / S1" in html and "L1 / S2" in html and "Niveau L2" in html and "Grade A3" in html
+    assert "L1 / S1" in html and "L1 / S2" in html and "Niveau L2" in html and "Niveau administratif A3" in html
     associer(admin_client, module_referentiel, type_formation, niveaux=[l1.pk], semestres=[s1.pk], volume=16)
     assert regles.count() == 2 and regles.get(semestre=s1).volume_horaire_defaut == 16
     assert regles.get(semestre=s2).volume_horaire_defaut == 12

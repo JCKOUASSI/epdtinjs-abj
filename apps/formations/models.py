@@ -140,13 +140,13 @@ class FormationModule(models.Model):
         null=True,
         blank=True,
         validators=[MinValueValidator(1)],
-        help_text="Volume fixe en heures ; vide = volume du paramétrage selon le niveau INJS ou le grade du groupe.",
+        help_text="Volume fixe en heures ; vide = volume du paramétrage selon le niveau INJS ou le niveau administratif du groupe.",
     )
     grade_cible = models.CharField(
         max_length=500,
         blank=True,
         default="",
-        help_text="Grade concerné par ce module (ex: A4, A3, B, C, D)",
+        help_text="Niveau administratif concerné par ce module (ex: A4, A3, B, C, D)",
     )
     creneau_mode = models.CharField(
         max_length=20,

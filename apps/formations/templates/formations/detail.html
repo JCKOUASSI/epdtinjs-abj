@@ -415,7 +415,7 @@
               <tr>
                 <th>Module</th>
                 <th>Période</th>
-                <th>Grade</th>
+                <th>Niveau</th>
                 <th>Lieu</th>
                 <th class="text-center">Créneaux</th>
                 <th class="text-center">Début</th>
@@ -434,7 +434,7 @@
                 </td>
                 <td>
                   <span class="badge bg-primary-subtle text-primary">
-                    {{ fm.grade_cible|default:"Tous les grades" }}
+                    {{ fm.grade_cible|default:"Tous les niveaux administratifs" }}
                   </span>
                 </td>
                 <td class="small">
@@ -464,7 +464,7 @@
                   <span class="badge bg-info bg-opacity-10 text-info">{{ fm.volume_horaire }}h</span>
                   {% else %}
                   <span class="badge bg-secondary bg-opacity-10 text-secondary"
-                        title="Volume selon le paramétrage du niveau INJS ou du grade administratif au planning.">Selon paramétrage</span>
+                        title="Volume selon le paramétrage du niveau INJS ou du niveau administratif au planning.">Selon paramétrage</span>
                   {% endif %}
                 </td>
                 <td class="text-end">
@@ -499,7 +499,7 @@
             {% csrf_token %}
             <p class="small text-muted mb-2">
               Les modules sont filtrés selon le niveau INJS de la formation et le semestre de la période choisie.
-              Les grades ci-dessous sont des critères administratifs distincts.
+              Les niveaux ci-dessous sont des critères administratifs distincts.
               {% if niveau_associations_sans_qualification %}
               Renseignez le niveau de la formation ou le semestre de la période pour voir les modules ciblés.
               {% endif %}
@@ -507,7 +507,7 @@
             {% if semestre_associations_sans_periode %}
             <div class="alert alert-info py-2 px-3 small">
               Certaines associations exigent un semestre INJS : renseignez-le dans la période concernée pour afficher ces modules.
-              Les règles par niveau ou par grade déjà enregistrées restent utilisables.
+              Les règles par niveau académique ou administratif déjà enregistrées restent utilisables.
             </div>
             {% endif %}
             {% if module_form.non_field_errors %}
@@ -528,7 +528,7 @@
             {% endif %}
             <div class="row g-2 align-items-end">
               <div class="col-12 col-md-3">
-                <label class="form-label small fw-semibold mb-1">Grades administratifs</label>
+                <label class="form-label small fw-semibold mb-1">Niveaux administratifs</label>
                 <div id="grade-checkboxes" class="border rounded p-2" style="max-height:150px;overflow:auto;">
                   {% for choice in module_form.grade_cible %}
                   <div class="form-check mb-1">
@@ -544,7 +544,7 @@
                 <div class="text-danger small">{{ module_form.modules.errors }}</div>
                 {% endif %}
                 <div id="module-checkboxes" class="border rounded p-2" style="max-height:150px;overflow:auto;">
-                  <div class="text-muted small" id="module-checkboxes-placeholder">Sélectionnez d'abord un grade.</div>
+                  <div class="text-muted small" id="module-checkboxes-placeholder">Sélectionnez d'abord un niveau.</div>
                 </div>
               </div>
               <div class="col-12 col-md-2">
@@ -780,7 +780,7 @@
 
       modulesWrap.innerHTML = "";
       if (!hasAll && grades.length === 0) {
-        modulesWrap.innerHTML = '<div class="text-muted small">Sélectionnez au moins un grade.</div>';
+        modulesWrap.innerHTML = '<div class="text-muted small">Sélectionnez au moins un niveau.</div>';
         updateVolumeHint();
         return;
       }
@@ -866,7 +866,7 @@
 
       if (hasAll) {
         if (generic) {
-          volumeHint.textContent = `Volume estimé : ${generic.volume_horaire_defaut}h (règle générique tous grades).`;
+          volumeHint.textContent = `Volume estimé : ${generic.volume_horaire_defaut}h (règle générique tous niveaux).`;
           volumeHint.className = "small mt-1 text-primary fw-semibold";
           return;
         }
@@ -875,12 +875,12 @@
           .map((item) => Number(item.volume_horaire_defaut));
         const uniqSpecific = Array.from(new Set(specificVolumes));
         if (uniqSpecific.length === 1) {
-          volumeHint.textContent = `Volume estimé : ${uniqSpecific[0]}h (règles grades harmonisées).`;
+          volumeHint.textContent = `Volume estimé : ${uniqSpecific[0]}h (règles niveaux harmonisées).`;
           volumeHint.className = "small mt-1 text-primary fw-semibold";
           return;
         }
         volumeHint.textContent =
-          "Volumes différents par grade : laissez le volume vide sur la ligne — au planning, chaque groupe utilisera le volume du paramétrage pour son grade.";
+          "Volumes différents par niveau : laissez le volume vide sur la ligne — au planning, chaque groupe utilisera le volume du paramétrage pour son niveau.";
         volumeHint.className = "small mt-1 text-primary fw-semibold";
         return;
       }
@@ -910,7 +910,7 @@
           continue;
         }
         volumeHint.textContent =
-          `Aucune règle de volume trouvée pour le grade ${grade}.`;
+          `Aucune règle de volume trouvée pour le niveau ${grade}.`;
         volumeHint.className = "small mt-1 text-danger fw-semibold";
         return;
       }
@@ -920,7 +920,7 @@
         volumeHint.className = "small mt-1 text-success fw-semibold";
         return;
       }
-      volumeHint.textContent = "Volumes différents selon les grades sélectionnés.";
+      volumeHint.textContent = "Volumes différents selon les niveaux sélectionnés.";
       volumeHint.className = "small mt-1 text-warning fw-semibold";
     }
 

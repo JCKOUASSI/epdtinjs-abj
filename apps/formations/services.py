@@ -936,7 +936,7 @@ def _exporter_auditeurs_xlsx(
         "Nom",
         "Prénoms",
         "Genre",
-        "Grade",
+        "Niveau",
         "Catégorie",
         "Type concours",
         "Libellé concours",
@@ -946,7 +946,7 @@ def _exporter_auditeurs_xlsx(
         "Date de naissance",
         "Lieu de naissance",
         "Groupe",
-        "Grade-Groupe",
+        "Niveau-Groupe",
         "Formation(s)",
         "Vague",
     ]

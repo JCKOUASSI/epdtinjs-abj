@@ -506,7 +506,7 @@ class GroupeService:
                 )
                 raise RegenerationAutomatiqueRefusee(
                     f"Impossible de réaffecter {len(membres_absents)} étudiant(s) précédemment affecté(s). "
-                    "Vérifiez leurs inscriptions et leurs grades."
+                    "Vérifiez leurs inscriptions et leurs niveaux."
                 )
 
         if reset:

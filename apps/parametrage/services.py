@@ -174,7 +174,7 @@ class GradeService:
         Lève ValueError si le libellé existe déjà.
         """
         if Grade.objects.filter(libelle__iexact=libelle).exists():
-            raise ValueError(f"Le grade '{libelle}' existe déjà.")
+            raise ValueError(f"Le niveau administratif '{libelle}' existe déjà.")
         return self._repo.save(Grade(libelle=libelle.strip().upper(), ordre=ordre))
 
     @transaction.atomic
@@ -187,16 +187,16 @@ class GradeService:
 
         grade = Grade.objects.filter(pk=pk).first()
         if grade is None:
-            raise ValueError(f"Grade {pk} introuvable.")
+            raise ValueError(f"Niveau administratif {pk} introuvable.")
         if Auditeur.objects.filter(grade=grade.libelle).exists():
-            raise ValueError("Ce grade est utilisé par des étudiants et ne peut pas être supprimé.")
+            raise ValueError("Ce niveau administratif est utilisé par des étudiants et ne peut pas être supprimé.")
         self._repo.delete(pk)
 
     def toggle_actif(self, pk: int) -> Grade:
         """Active ou désactive un grade."""
         grade = self._repo.get_by_id(pk)
         if grade is None:
-            raise ValueError(f"Grade {pk} introuvable.")
+            raise ValueError(f"Niveau administratif {pk} introuvable.")
         grade.actif = not grade.actif
         return self._repo.save(grade)
 

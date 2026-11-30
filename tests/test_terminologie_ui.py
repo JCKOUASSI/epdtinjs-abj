@@ -346,3 +346,110 @@ def test_migrations_de_libelles_preservent_donnees_relations_et_semestres(parcou
         # Ne jamais laisser la base des autres tests sur un état de migrations ancien.
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())
+
+
+@pytest.mark.django_db
+def test_libelles_niveau_remplacent_grade_dans_les_listes(admin_terminologie, parcours_historique):
+    """Le vocabulaire affiché est « Niveau », sans renommer les champs techniques."""
+    from apps.parametrage.models import Grade
+
+    formation, groupe, auditeur, _, _, _ = parcours_historique
+    Grade.objects.update_or_create(libelle="A3", defaults={"ordre": 1, "actif": True})
+    auditeur.grade = "A3"
+    auditeur.save(update_fields=["grade"])
+
+    html = admin_terminologie.get(reverse("auditeurs:list")).content.decode()
+    assert "<th>Niveau</th>" in html and "<th>Grade</th>" not in html
+
+    html = admin_terminologie.get(reverse("auditeurs:detail", args=[auditeur.pk])).content.decode()
+    assert "NIVEAU-GROUPE" in html and "GRADE" not in html
+
+    html = admin_terminologie.get(reverse("auditeurs:create")).content.decode()
+    assert ">Niveau</label>" in html and ">Grade</label>" not in html
+
+    html = admin_terminologie.get(reverse("groupes:list", args=[formation.pk])).content.decode()
+    assert "<th>Niveau</th>" in html and "<th>Grade</th>" not in html
+    assert "Mixage des niveaux (par catégorie)" in html
+
+    html = admin_terminologie.get(reverse("groupes:membre_add", args=[groupe.pk])).content.decode()
+    assert "<th>Niveau</th>" in html and "<th>Grade</th>" not in html
+
+    html = admin_terminologie.get(reverse("formations:detail", args=[formation.pk])).content.decode()
+    assert ">Niveaux administratifs</label>" in html and ">Grades administratifs</label>" not in html
+    assert "<th>Niveau</th>" in html
+
+    # Les identifiants techniques et les valeurs historiques ne changent pas.
+    assert Auditeur._meta.get_field("grade").column == "grade"
+    assert Groupe.objects.get(pk=groupe.pk).nom == groupe.nom
+
+
+@pytest.mark.django_db
+def test_parametrage_distingue_niveau_administratif_et_niveau_academique(
+    admin_terminologie, module_referentiel, type_formation
+):
+    from apps.parametrage.models import Grade, ModuleTypeFormation
+
+    Grade.objects.update_or_create(libelle="A3", defaults={"ordre": 1, "actif": True})
+    for grade_cible, volume in (("", 20), ("A3", 16)):
+        ModuleTypeFormation.objects.update_or_create(
+            module=module_referentiel,
+            type_formation=type_formation,
+            grade_cible=grade_cible,
+            defaults={"volume_horaire_defaut": volume},
+        )
+    ModuleTypeFormationNiveau.objects.update_or_create(
+        module=module_referentiel, type_formation=type_formation, volume_horaire_defaut=20
+    )
+
+    html = " ".join(admin_terminologie.get(reverse("parametrage:index")).content.decode().split())
+    assert "Niveau administratif — tous (historique) : 20h" in html
+    assert "Niveau administratif A3 (historique) : 16h" in html
+    assert "Niveau — tous : 20h" in html
+    assert f"{type_formation.code} / Niveau administratif — tous (historique)" in html
+    assert f"{type_formation.code} / Niveau — tous" in html
+    assert "Grade — tous" not in html and "Grade A3" not in html
+    assert "Gérer les niveaux administratifs historiques" in html
+    assert "Niveaux administratifs</legend>" in html
+
+
+@pytest.mark.django_db
+def test_exports_planning_et_etudiants_utilisent_les_intitules_niveau(admin_terminologie, parcours_historique):
+    from apps.parametrage.models import Grade
+
+    formation, groupe, auditeur, _, formateur, _ = parcours_historique
+    Grade.objects.update_or_create(libelle="A3", defaults={"ordre": 1, "actif": True})
+    auditeur.grade = "A3"
+    auditeur.save(update_fields=["grade"])
+
+    response = admin_terminologie.get(f"{reverse('seances:formation_export', args=[formation.pk])}?format=formateurs")
+    assert response.status_code == 200
+    sheet = load_workbook(BytesIO(response.content), data_only=True)["Formateurs"]
+    entetes = [cell.value for cell in sheet[1]]
+    assert "Niveau" in entetes and "Grade" not in entetes
+    assert any(row[0] == formateur.numero for row in sheet.iter_rows(min_row=2, values_only=True))
+
+    response = admin_terminologie.get(reverse("formations:export_auditeurs", args=[formation.pk]))
+    sheet = load_workbook(BytesIO(response.content), data_only=True)["Auditeurs"]
+    entetes = [cell.value for cell in sheet[3]]
+    assert "Niveau" in entetes and "Niveau-Groupe" in entetes
+    assert "Grade" not in entetes and "Grade-Groupe" not in entetes
+
+
+@pytest.mark.django_db
+def test_import_accepte_la_colonne_niveau_comme_alias_de_grade(admin_terminologie, parcours_historique):
+    """Une colonne « NIVEAU » est acceptée ; d'anciens fichiers « GRADE » restent acceptés."""
+    from apps.parametrage.models import Grade
+
+    formation = parcours_historique[0]
+    Grade.objects.update_or_create(libelle="A3", defaults={"ordre": 1, "actif": True})
+    fichier = xlsx_upload(
+        "auditeurs-niveau.xlsx",
+        ["N° INSCRIPTION", "NOM", "PRÉNOM(S)", "NIVEAU"],
+        ["NIV-001", "ALIAS", "Béatrice", "A3"],
+    )
+    response = admin_terminologie.post(
+        reverse("auditeurs:import"), {"formation": formation.pk, "fichier": fichier}, follow=True
+    )
+    assert response.status_code == 200
+    assert "1 étudiant(s) créé(s)" in response.content.decode()
+    assert Auditeur.objects.get(matricule="NIV-001").grade == "A3"

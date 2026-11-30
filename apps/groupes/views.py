@@ -232,7 +232,7 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
             messages.warning(
                 request,
                 "Aucun groupe généré : le remplacement en base par cette opération a été annulé. "
-                "Vérifiez les modules, les inscriptions et les grades des étudiants.",
+                "Vérifiez les modules, les inscriptions et les niveaux des étudiants.",
             )
             logger.warning(
                 "GROUPES_AUTO_HTTP_RESULT formation_id=%s created=0",

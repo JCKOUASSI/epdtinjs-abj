@@ -12,7 +12,7 @@ from apps.groupes.repositories import (
 
 
 class Command(BaseCommand):
-    help = "Renomme les groupes au format GRADE_GROUPEn (ex. A4_GROUPE1)."
+    help = "Renomme les groupes au format NIVEAU_GROUPEn (ex. A4_GROUPE1)."
 
     def add_arguments(self, parser):
         parser.add_argument(

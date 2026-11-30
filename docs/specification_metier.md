@@ -141,7 +141,7 @@ Ces données ne sont pas stockées sur l'auditeur mais calculées à partir de s
 | Champ dérivé | Source | Règle de calcul |
 |---|---|---|
 | **Groupe** | `MembreGroupe` → `Groupe.nom` | Nom du / des groupe(s) auxquels l'auditeur appartient (ex. « Groupe 1 A3 »). |
-| **Grade-Groupe** (`grade_groupe`) | propriété calculée | Concaténation `{grade}-{nom_groupe}` pour le premier groupe rattaché ; sinon `grade` seul, sinon « — ». |
+| **Niveau-Groupe** (`grade_groupe`) | propriété calculée | Concaténation `{niveau}-{nom_groupe}` pour le premier groupe rattaché ; sinon le niveau seul, sinon « — ». La propriété et le champ conservent leur nom technique historique. |
 | **Vague** | `Formation.vague` | Vague de la / des formation(s) où l'auditeur est inscrit. |
 | **Formation(s)** | `Inscription` → `FormationModule.formation` | Liste distincte des formations actives de l'auditeur (intitulé + type). |
 | **Site** | `Seance.salle.batiment.site` | Site(s) effectivement utilisé(s) pour les séances de l'auditeur (via son groupe). |

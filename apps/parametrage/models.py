@@ -31,8 +31,8 @@ class Grade(models.Model):
     actif = models.BooleanField(default=True)
 
     class Meta:
-        verbose_name = "Grade"
-        verbose_name_plural = "Grades"
+        verbose_name = "Niveau administratif"
+        verbose_name_plural = "Niveaux administratifs"
         ordering = ["ordre", "libelle"]
 
     def __str__(self) -> str:
@@ -415,7 +415,7 @@ class ModuleTypeFormation(models.Model):
         max_length=20,
         blank=True,
         default="",
-        help_text="Grade ciblé (laisser vide pour tous les grades)",
+        help_text="Niveau administratif ciblé (laisser vide pour tous les niveaux administratifs)",
     )
     volume_horaire_defaut = models.PositiveIntegerField(
         validators=[MinValueValidator(1)],

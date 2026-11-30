@@ -147,7 +147,7 @@ def test_niveaux_et_grades_des_associations_restent_distincts(admin_client):
     assert grade.libelle not in choix
     historique = ModuleTypeFormationGradeHistoriqueForm()
     assert grade.libelle in [value for value, _ in historique.fields["grade_cible"].choices]
-    assert "grades administratifs restent distincts" in admin_client.get(reverse("parametrage:index")).content.decode()
+    assert "niveaux administratifs restent distincts" in admin_client.get(reverse("parametrage:index")).content.decode()
 
 
 @pytest.mark.django_db

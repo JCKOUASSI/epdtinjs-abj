@@ -26,7 +26,7 @@ class Auditeur(models.Model):
     type_concours = models.CharField(max_length=100, blank=True, verbose_name="Type concours")
     libelle_concours = models.CharField(max_length=200, blank=True, verbose_name="Libellé concours")
     categorie = models.CharField(max_length=50, blank=True, verbose_name="Catégorie")
-    grade = models.CharField(max_length=20, blank=True, verbose_name="Grade")
+    grade = models.CharField(max_length=20, blank=True, verbose_name="Niveau")
     email = models.EmailField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -45,7 +45,7 @@ class Auditeur(models.Model):
 
     @property
     def grade_groupe(self) -> str:
-        """Retourne la combinaison Grade-Groupe pour le premier groupe de formation."""
+        """Retourne la combinaison Niveau-Groupe pour le premier groupe de formation."""
         premier_groupe = self.groupes.select_related("groupe").first()
         if premier_groupe:
             nom_groupe = premier_groupe.groupe.nom

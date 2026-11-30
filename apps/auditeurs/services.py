@@ -188,8 +188,8 @@ class AuditeurService:
 
         if not inscriptions:
             warn = (
-                "Aucune inscription n'a été créée : vérifiez les grades des lignes importées "
-                "et les grades cibles des modules de la formation."
+                "Aucune inscription n'a été créée : vérifiez les niveaux des lignes importées "
+                "et les niveaux cibles des modules de la formation."
             )
             return 0, [warn] if auditeurs else []
 
@@ -275,6 +275,8 @@ class AuditeurService:
             "categorie_corps": "categorie",
             "cat_corps": "categorie",
             "grade": "grade",
+            "niveau": "grade",
+            "niveaux": "grade",
             "concours": "libelle_concours",
             "libelle_concours": "libelle_concours",
             "type_concours": "type_concours",
@@ -382,7 +384,7 @@ class AuditeurService:
 
             grade = _val(row, "grade").upper()
             if grade and grade not in grades_valides:
-                report.erreurs.append(f"Ligne {idx_label + 2} : grade '{grade}' non reconnu.")
+                report.erreurs.append(f"Ligne {idx_label + 2} : niveau '{grade}' non reconnu.")
                 report.nb_ignores += 1
                 continue
 

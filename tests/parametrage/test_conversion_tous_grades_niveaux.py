@@ -66,11 +66,11 @@ def test_libelles_distinguent_tous_niveaux_des_grades_et_semestres(admin_client,
     page = admin_client.get(reverse("parametrage:index"))
     assert page.status_code == 200
     html = " ".join(page.content.decode().split())
-    assert "Grade — tous (historique) : 20h" in html
-    assert "Grade A3 (historique) : 16h" in html
+    assert "Niveau administratif — tous (historique) : 20h" in html
+    assert "Niveau administratif A3 (historique) : 16h" in html
     assert "Niveau — tous : 20h" in html
     assert "Niveau L1 / S1 : 12h" in html
-    assert f"{type_formation.code} / Grade — tous (historique)" in html
+    assert f"{type_formation.code} / Niveau administratif — tous (historique)" in html
     assert f"{type_formation.code} / Niveau — tous" in html
     assert f"{type_formation.code} / Niveau L1 / S1" in html
     assert "y compris ceux ajoutés plus tard" in html
@@ -124,7 +124,7 @@ def test_convertit_un_seul_couple_archive_et_restaure_sans_toucher_aux_autres(
     assert ModuleTypeFormation.objects.filter(pk=autre.pk).values().get() == avant_autre
     html = " ".join(admin_client.get(reverse("parametrage:index")).content.decode().split())
     assert "Niveau — tous : 20h" in html and f"{type_formation.code} / Niveau — tous" in html
-    assert "Grade — tous (historique) : 20h" not in html
+    assert "Niveau administratif — tous (historique) : 20h" not in html
     assert resultat["empreinte_archive"] == hashlib.sha256(chemin.read_bytes()).hexdigest()
     assert chemin.stat().st_mode & 0o777 == 0o600
     donnees = json.loads(chemin.read_text())

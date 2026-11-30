@@ -282,7 +282,7 @@ def _build_document(
         add_run_styled(p_titre, f"SYNTHESE UP {module_titre.upper()} FAB SESSION {annee}", size=14, bold=True)
 
         # --- Catégorie / Grade ---
-        grade_str = f" / GRADE {grade}" if grade else ""
+        grade_str = f" / NIVEAU {grade}" if grade else ""
         p_cat = doc.add_paragraph()
         p_cat.alignment = WD_ALIGN_PARAGRAPH.CENTER
         add_run_styled(p_cat, f"EMPLOI DU TEMPS CATÉGORIE {categorie}{grade_str}", size=12, bold=True)

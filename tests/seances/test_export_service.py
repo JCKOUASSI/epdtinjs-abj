@@ -84,7 +84,7 @@ def test_export_seances_format_import_attendu(formation, specialite_generale):
         "Date fin",
         "Volume horaire (h)",
         "Catégorie",
-        "Grade",
+        "Niveau",
         "Groupe",
         "Vague",
     ]
@@ -275,7 +275,7 @@ def test_export_formateurs_contient_formateur_et_module(formation, specialite_ge
         "Téléphone",
         "Organisation",
         "Spécialité",
-        "Grade",
+        "Niveau",
         "Groupe",
         "Date",
         "module_titre",
@@ -295,7 +295,7 @@ def test_export_formateurs_contient_formateur_et_module(formation, specialite_ge
 
 @pytest.mark.django_db
 def test_export_formateurs_colonne_groupe_sans_grade_redondant(formation, specialite_generale):
-    """Même logique que l'export « cours » : « Groupe 10 A3 » -> colonne Groupe « Groupe 10 », Grade « A3 »."""
+    """Même logique que l'export « cours » : « Groupe 10 A3 » -> colonne Groupe « Groupe 10 », Niveau « A3 »."""
     groupe = Groupe.objects.create(formation=formation, nom="Groupe 10 A3", max_auditeurs=25)
     auditeur = Auditeur.objects.create(
         matricule="A3EXP902",

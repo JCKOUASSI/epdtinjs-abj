@@ -58,7 +58,7 @@ class ImportAuditeursForm(forms.Form):
         queryset=Formation.objects.select_related("type_formation").order_by("-date_debut", "intitule"),
         required=True,
         label="Formation d'inscription",
-        help_text="Les étudiants créés seront inscrits aux modules de cette formation compatibles avec leur grade.",
+        help_text="Les étudiants créés seront inscrits aux modules de cette formation compatibles avec leur niveau.",
         widget=forms.Select(attrs={"class": "form-select"}),
     )
     fichier = forms.FileField(

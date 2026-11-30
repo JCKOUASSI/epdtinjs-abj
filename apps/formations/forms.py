@@ -182,7 +182,7 @@ class FormationModuleForm(forms.ModelForm):
         choices=[],
         required=True,
         widget=forms.CheckboxSelectMultiple(),
-        label="Grades concernés",
+        label="Niveaux concernés",
     )
     modules = forms.ModelMultipleChoiceField(
         queryset=Module.objects.none(),
@@ -203,7 +203,7 @@ class FormationModuleForm(forms.ModelForm):
         if formation is not None and periodes_qs.exists() and not self.is_bound:
             self.fields["periode"].initial = periodes_qs.first().pk
         grades = list(Grade.objects.filter(actif=True).order_by("ordre", "libelle").values_list("libelle", flat=True))
-        self.fields["grade_cible"].choices = [("__ALL__", "Tous les grades")] + [(g, g) for g in grades]
+        self.fields["grade_cible"].choices = [("__ALL__", "Tous les niveaux administratifs")] + [(g, g) for g in grades]
 
         # Sites toujours visibles.
         self.fields["sites"].queryset = Site.objects.filter(actif=True).order_by("nom")
@@ -283,7 +283,9 @@ class FormationModuleForm(forms.ModelForm):
         """Valide la sélection des grades (un, plusieurs ou tous)."""
         grades = [g.strip().upper() for g in self.cleaned_data.get("grade_cible", []) if g.strip()]
         if not grades:
-            raise forms.ValidationError("Sélectionnez au moins un grade ou 'Tous les grades'.")
+            raise forms.ValidationError(
+                "Sélectionnez au moins un niveau administratif ou « Tous les niveaux administratifs »."
+            )
         if "__ALL__" in grades:
             return ["__ALL__"]
         return grades

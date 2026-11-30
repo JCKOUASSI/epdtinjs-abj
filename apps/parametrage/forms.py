@@ -253,8 +253,8 @@ class ModuleTypeFormationGradeHistoriqueForm(forms.ModelForm):
         choices=[],
         required=False,
         widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
-        label="Grades concernés",
-        help_text="Cochez « Tous grades » ou un ou plusieurs grades spécifiques.",
+        label="Niveaux concernés",
+        help_text="Cochez « Tous les niveaux administratifs » ou un ou plusieurs niveaux administratifs.",
     )
 
     class Meta:
@@ -278,7 +278,9 @@ class ModuleTypeFormationGradeHistoriqueForm(forms.ModelForm):
         self.fields["type_formation"].queryset = TypeFormation.objects.all().order_by("code")
         self.fields["type_formation"].empty_label = "— Choisir un type de formation —"
         grades = list(Grade.objects.filter(actif=True).order_by("ordre", "libelle").values_list("libelle", flat=True))
-        self.fields["grade_cible"].choices = [(self.TOUS_GRADES_SENTINEL, "Tous grades")] + [(g, g) for g in grades]
+        self.fields["grade_cible"].choices = [(self.TOUS_GRADES_SENTINEL, "Tous les niveaux administratifs")] + [
+            (g, g) for g in grades
+        ]
 
     def clean_grade_cible(self):
         """Renvoie la liste des grades retenus.

@@ -11,6 +11,37 @@ L'interface emploie **Étudiants** et **Enseignants**, y compris dans les listes
 
 Les profils `AuditeurProfilLMD`, `FormateurProfilLMD` et les correspondances `ExternalEntityMapping` ne sont ni créés ni modifiés par le changement d'intitulé. Une correspondance éventuelle doit utiliser des identifiants stables et être vérifiée : **un nom et un prénom ne suffisent pas**. Les limites de longueur des identifiants diffèrent entre les systèmes examinés ; aucune conversion ou troncature automatique n'est effectuée ici.
 
+## Niveau / Niveaux
+
+Le vocabulaire affiché « Grade » / « Grades » est remplacé par **Niveau** / **Niveaux** dans les
+listes, les formulaires, les tableaux de bord, les messages, les en-têtes d'export Excel, PDF et
+DOCX, ainsi que dans l'administration et les guides d'interface.
+
+| Interface | Identifiants conservés |
+|---|---|
+| Niveau (étudiant, colonne d'export, filtre de groupe, `Niveau-Groupe`) | `Auditeur.grade`, propriété `grade_groupe`, colonne `grade` |
+| Niveau administratif (règles historiques du paramétrage) | modèle `parametrage.Grade`, champ `grade_cible`, permissions `*.grade`, URLs `/parametrage/grades/…` |
+| Niveau académique INJS | `injs_lmd.NiveauRef`, `ModuleTypeFormationNiveau`, `FormationProfilLMD.niveau` |
+
+Trois points de compatibilité sont volontairement préservés :
+
+- **Distinction historique / académique.** Là où les deux notions coexistent (paramétrage),
+  la règle ancienne s'affiche `Niveau administratif … (historique)` et la règle académique
+  `Niveau …`. Cette formulation remplace `Grade … (historique)` sans rendre les deux règles
+  indiscernables : voir le risque **R-15**.
+- **Import Excel des étudiants.** La colonne de données reste `grade` mais une colonne
+  `niveau` (ou `niveaux`) est désormais acceptée comme alias ; les fichiers anciens restent
+  valides et aucun en-tête n'est renommé dans les modèles fournis.
+- **Exports.** Les feuilles historiques (`Auditeurs`, `Formateurs`) et les noms de fichiers ne
+  changent pas, mais les en-têtes de colonnes affichent désormais `Niveau`, `Niveau-Groupe` et
+  `NIVEAU` (PDF/DOCX). Un consommateur qui lit ces fichiers **par libellé d'en-tête** doit être
+  prévenu ; un consommateur qui lit par position n'est pas affecté.
+
+Les migrations `auditeurs.0005`, `formations.0039` et `parametrage.0023` ne modifient que des
+métadonnées de présentation (`verbose_name`, `help_text`) : aucun schéma, aucune donnée ni aucune
+valeur `grade_cible` n'est réécrit. Les identifiants, URLs, permissions, clés d'API et valeurs
+stockées (`A3`, `A4`, …) restent inchangés.
+
 ## Compatibilité à préserver
 
 - Les URLs et namespaces historiques restent valides, par exemple `/auditeurs/`, `/formations/formateurs/` et les routes nommées `auditeurs:list`, `formations:formateurs_list`.

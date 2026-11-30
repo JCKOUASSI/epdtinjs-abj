@@ -153,7 +153,7 @@ def test_enregistre_met_a_jour_et_affiche_les_niveaux_sans_toucher_aux_grades(
     historique.refresh_from_db()
     assert historique.grade_cible == "A3" and historique.volume_horaire_defaut == 11
     html = response.content.decode()
-    assert "Niveau L1" in html and "Niveau M1" in html and "Grade A3" in html
+    assert "Niveau L1" in html and "Niveau M1" in html and "Niveau administratif A3" in html
     assert reverse("parametrage:module_niveau_dissocier", args=[associations.first().pk]) in html
 
     associer(admin_client, module_referentiel, type_formation, [l1.pk], 32)
