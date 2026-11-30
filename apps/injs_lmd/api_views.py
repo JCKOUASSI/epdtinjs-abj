@@ -74,11 +74,14 @@ def _reponse_lecture_interop_conflictuelle(exc: LectureInteropConflit) -> JsonRe
 def _reponse_outbox_suspendue(
     barriere: BarriereQuarantaineOutbox, *, modification_concurrente: bool = False
 ) -> JsonResponse:
-    detail = (
-        "La barrière Outbox a changé pendant la lecture ; recommencez et examinez la quarantaine."
-        if modification_concurrente
-        else "Flux Outbox suspendu à partir d'un événement en quarantaine ; vérification nécessaire."
-    )
+    if modification_concurrente:
+        detail = "La barrière Outbox a changé pendant la lecture ; recommencez et examinez la quarantaine."
+    elif barriere.suspension_globale_collision_cle:
+        detail = (
+            "Outbox suspendue localement dès son premier événement après collision de clé ; vérification nécessaire."
+        )
+    else:
+        detail = "Flux Outbox suspendu à partir d'un événement en quarantaine ; vérification nécessaire."
     return JsonResponse(
         {"detail": detail, "suspendue_par_quarantaine": True, "barriere_quarantaine": barriere.as_dict()}, status=409
     )

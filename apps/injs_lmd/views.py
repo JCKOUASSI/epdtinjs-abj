@@ -436,12 +436,19 @@ class RelancerOutboxUIView(RoleProtectedMixin, View):
             messages.error(request, f"Livraison push impossible : {exc}")
             return redirect("injs_lmd:sync_dashboard")
         if stats.get("suspendue_par_quarantaine"):
+            barriere = stats["barriere_quarantaine"]
+            if barriere.get("suspension_globale_collision_cle"):
+                prefixe = (
+                    f"Suspension globale locale dès le premier événement #{barriere['evenement_id']} "
+                    f"après collision de clé pour la séance {barriere['seance_uuid']} "
+                    "(l'événement frontière n'est pas nécessairement la cause)"
+                )
+            else:
+                prefixe = f"Outbox suspendue à l'événement #{barriere['evenement_id']}"
             messages.warning(
                 request,
-                "Outbox suspendue à l'événement "
-                f"#{stats['barriere_quarantaine']['evenement_id']} : {stats['delivered']} livré(s), "
-                f"{stats['failed']} en échec avant suspension. Examinez la quarantaine ; "
-                "des échanges déjà autorisés peuvent être en vol.",
+                f"{prefixe} : {stats['delivered']} livré(s), {stats['failed']} en échec avant suspension. "
+                "Examinez la quarantaine ; des échanges déjà autorisés peuvent être en vol.",
             )
         elif diagnostiquer_livraison_presences_qr()["mode"] == "pull":
             messages.info(

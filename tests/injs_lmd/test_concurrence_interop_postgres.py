@@ -3715,3 +3715,437 @@ def test_callbacks_concurrents_preservent_lobservation_de_notification_initialem
     assert "QUARANTAINE_SANS_NOTIFICATION" not in codes
     assert registre.est_verrouillee_par_pointage
     assert list(registre.evenements_sync.values_list("payload", flat=True)) == [{"version": 1}]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("commit_lent", [True, False])
+def test_relecture_non_consommes_sans_curseur_retrouve_un_commit_tardif_sous_hypotheses(
+    seance_publiee_commise, settings, commit_lent
+):
+    """Deux vrais callbacks : un simple scan ne prouve ni ordre ni application distante."""
+    _seance_id, module_id, registre_id, identifiant_lent = seance_publiee_commise
+    formation_id = SeancePublicationRegistry.objects.get(pk=registre_id).formation_id
+    initial_id = SyncOutboxEvent.objects.get(registre_id=registre_id).pk
+    settings.SYGET_INTEROP_API_TOKEN = "jeton-relecture-fictif"
+    headers = {"HTTP_AUTHORIZATION": "Bearer jeton-relecture-fictif"}
+
+    def preparer():
+        groupe = Groupe.objects.create(formation_id=formation_id, nom="RELECTURE-" + uuid.uuid4().hex)
+        seance = Seance.objects.create(
+            groupe=groupe,
+            module_id=module_id,
+            date=datetime.date(2035, 1, 6),
+            heure_debut=datetime.time(8),
+            heure_fin=datetime.time(10),
+            duree_minutes=120,
+        )
+        registre, publication = publier_seance(seance)
+        client = Client()
+        # Ces deux événements fictifs servent uniquement à vider le préfixe du scénario.
+        for pk in (initial_id, publication.pk):
+            assert client.post(f"/api/interop/evenements/{pk}/acquitter/", **headers).status_code == 200
+        return groupe.pk, seance.pk, registre.pk, str(registre.seance_uuid), publication.pk
+
+    groupe_id, seance_id, autre_registre_id, identifiant_rapide, publication_id = _seul_fil(preparer)
+    lente_pret = threading.Event()
+    liberer = threading.Event()
+    ids = queue.Queue(maxsize=1)
+
+    def cloture_lente():
+        def operation():
+            try:
+                with transaction.atomic():
+                    notifier_etat_pointage_depuis_presences_qr(identifiant_lent, etat_pointage="CLOTUREE")
+                    evenement = SyncOutboxEvent.objects.get(registre_id=registre_id, event_type="SEANCE_CLOTUREE")
+                    ids.put(evenement.pk)
+                    lente_pret.set()
+                    if not liberer.wait(timeout=8):
+                        raise TimeoutError("Le test n'a pas libéré le callback lent.")
+                    if not commit_lent:
+                        raise RuntimeError("rollback fictif")
+                    return evenement.pk
+            except RuntimeError as exc:
+                assert not commit_lent and str(exc) == "rollback fictif"
+                return None
+
+        return _dans_fil(operation)
+
+    def cloture_rapide():
+        notifier_etat_pointage_depuis_presences_qr(identifiant_rapide, etat_pointage="CLOTUREE")
+        return SyncOutboxEvent.objects.get(registre_id=autre_registre_id, event_type="SEANCE_CLOTUREE").pk
+
+    def lire(query):
+        response = Client().get(f"/api/interop/evenements/?{query}", **headers)
+        assert response.status_code == 200
+        return [event["id"] for event in response.json()["evenements"]]
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executeur:
+            avenir = executeur.submit(cloture_lente)
+            try:
+                assert lente_pret.wait(timeout=8)
+                lent_id = ids.get(timeout=8)
+                rapide_id = _seul_fil(cloture_rapide)
+                assert publication_id < lent_id < rapide_id
+                assert _seul_fil(lambda: lire("non_consommes=1")) == [rapide_id]
+                assert _seul_fil(lambda: lire("non_consommes=1")) == [rapide_id]  # pas de revendication
+                ack = _seul_fil(lambda: Client().post(f"/api/interop/evenements/{rapide_id}/acquitter/", **headers))
+                assert ack.status_code == 200
+            finally:
+                liberer.set()
+            assert avenir.result(timeout=30) == (lent_id if commit_lent else None)
+        # Même avec le filtre non_consommes, un curseur déjà avancé manque l'ID inférieur.
+        assert _seul_fil(lambda: lire(f"non_consommes=1&apres={rapide_id}")) == []
+        attendu = [lent_id] if commit_lent else []
+        assert _seul_fil(lambda: lire("non_consommes=1")) == attendu
+        if commit_lent:
+            lent = SyncOutboxEvent.objects.get(pk=lent_id)
+            assert not lent.consomme_par_pull and lent.statut_livraison == "PENDING"
+    finally:
+
+        def nettoyer():
+            with transaction.atomic():
+                NotificationPointageEnQuarantaine.objects.filter(registre_id=autre_registre_id).delete()
+                SeancePublicationRegistry.objects.filter(pk=autre_registre_id).delete()
+                Seance.objects.filter(pk=seance_id).delete()
+                Groupe.objects.filter(pk=groupe_id).delete()
+
+        _seul_fil(nettoyer)
+
+
+@pytest.mark.django_db
+def test_inventaire_outbox_annonce_ses_lectures_non_instantanees(evenement_commis, monkeypatch):
+    """Une insertion commise entre les deux requêtes peut figurer seulement dans l'échantillon."""
+    from django.db.models import QuerySet
+
+    evenement_initial, _ = evenement_commis
+    registre_id = SyncOutboxEvent.objects.get(pk=evenement_initial).registre_id
+    premier_compte_lu = threading.Event()
+    liberer = threading.Event()
+    aggregate_original = QuerySet.aggregate
+
+    def aggregate_suspendu(queryset, *args, **kwargs):
+        resultat = aggregate_original(queryset, *args, **kwargs)
+        if queryset.model is SyncOutboxEvent:
+            premier_compte_lu.set()
+            if not liberer.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré l'inventaire.")
+        return resultat
+
+    monkeypatch.setattr(QuerySet, "aggregate", aggregate_suspendu)
+
+    def inventorier():
+        def operation():
+            sortie = StringIO()
+            call_command("inventorier_outbox_interop", database="default", max_affiches=5, stdout=sortie)
+            return json.loads(sortie.getvalue())
+
+        return _dans_fil(operation)
+
+    def ajouter():
+        return SyncOutboxEvent.objects.create(
+            registre_id=registre_id,
+            event_type="SEANCE_MODIFIEE",
+            seance_version=2,
+            idempotency_key="inventaire-intercale-" + uuid.uuid4().hex,
+            payload={"donnee": "fictive"},
+        ).pk
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(inventorier)
+        try:
+            assert premier_compte_lu.wait(timeout=8)
+            intercale = _seul_fil(ajouter)
+        finally:
+            liberer.set()
+        rapport = avenir.result(timeout=30)
+    assert rapport["lecture_non_instantanee"] is True
+    assert rapport["comptes"]["evenements"] == 1
+    assert [ligne["id"] for ligne in rapport["details"]] == [evenement_initial, intercale]
+
+
+@pytest.mark.django_db
+def test_inventaire_outbox_fonctionne_en_transaction_postgresql_read_only(evenement_commis):
+    """La commande ne requiert aucune écriture pour lire les deux jeux de résultats."""
+    evenement_initial, _ = evenement_commis
+
+    def operation():
+        with transaction.atomic():
+            with connection.cursor() as curseur:
+                curseur.execute("SET TRANSACTION READ ONLY")
+            sortie = StringIO()
+            call_command("inventorier_outbox_interop", database="default", max_affiches=5, stdout=sortie)
+            return json.loads(sortie.getvalue())
+
+    rapport = _seul_fil(operation)
+    assert rapport["comptes"]["evenements"] == 1
+    assert [item["id"] for item in rapport["details"]] == [evenement_initial]
+    assert rapport["observabilite"]["reception_distante"] == "INCONNUE"
+
+
+@pytest.mark.django_db
+def test_collision_de_cle_intercalee_apres_lecture_annule_cloture_et_met_en_quarantaine(
+    seance_publiee_commise, monkeypatch
+):
+    """Une insertion directe étrangère gagne une clé après le premier SELECT du callback.
+
+    La collision est construite artificiellement : cet essai ne démontre pas
+    qu'elle soit atteignable par les services normaux. PostgreSQL, ses connexions
+    et les lignes utilisées sont ceux du cluster jetable exclusivement.
+    """
+    from django.db.models import QuerySet
+
+    seance_id, _, registre_id, identifiant = seance_publiee_commise
+    registre = _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id))
+    autre_id = _seul_fil(lambda: SeancePublicationRegistry.objects.create(formation_id=registre.formation_id).pk)
+    cle = f"syget:{identifiant}:v{registre.version + 1}:SEANCE_CLOTUREE"
+    etat_initial = _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).values().get())
+    photos_initiales = _seul_fil(
+        lambda: list(InstantaneAttendusSeance.objects.filter(registre_id=registre_id).values())
+    )
+    evenements_initiaux = _seul_fil(lambda: list(SyncOutboxEvent.objects.order_by("pk").values()))
+    initial_seance = _seul_fil(lambda: Seance.objects.filter(pk=seance_id).values().get())
+
+    avant_insertion = threading.Event()
+    continuer = threading.Event()
+    conflit_unique_vu = threading.Event()
+    ecritures_provisoires = queue.Queue(maxsize=1)
+    fil_local = threading.local()
+    create_original = QuerySet.create
+
+    def create_suspendu(queryset, **kwargs):
+        if (
+            getattr(fil_local, "callback", False)
+            and queryset.model is SyncOutboxEvent
+            and kwargs.get("idempotency_key") == cle
+        ):
+            # get_or_create vient de manquer la clé. Les écritures ci-dessous
+            # sont visibles sur cette connexion, mais ne sont pas encore commises.
+            provisoire = SeancePublicationRegistry.objects.get(pk=registre_id)
+            ecritures_provisoires.put(
+                (
+                    provisoire.statut,
+                    provisoire.etat_pointage,
+                    provisoire.version,
+                    provisoire.nb_pointages_signales,
+                    InstantaneAttendusSeance.objects.filter(registre_id=registre_id, motif="CLOTURE").count(),
+                )
+            )
+            avant_insertion.set()
+            if not continuer.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré l'émission.")
+            try:
+                return create_original(queryset, **kwargs)
+            except IntegrityError:
+                conflit_unique_vu.set()
+                raise
+        return create_original(queryset, **kwargs)
+
+    monkeypatch.setattr(QuerySet, "create", create_suspendu)
+
+    def callback():
+        def operation():
+            fil_local.callback = True
+            try:
+                return notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE", nb_pointages=5)
+            finally:
+                fil_local.callback = False
+
+        return _dans_fil(operation)
+
+    def inserer_collision():
+        return SyncOutboxEvent.objects.create(
+            registre_id=autre_id,
+            event_type="SEANCE_MODIFIEE",
+            seance_version=registre.version + 1,
+            idempotency_key=cle,
+            payload={"donnee_fictive": "ne pas remplacer"},
+        ).pk
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(callback)
+        try:
+            assert avant_insertion.wait(timeout=8)
+            assert ecritures_provisoires.get(timeout=8) == ("CLOTUREE", "CLOTUREE", registre.version + 1, 5, 1)
+            assert not _seul_fil(lambda: SyncOutboxEvent.objects.filter(idempotency_key=cle).exists())
+            collision_id = _seul_fil(inserer_collision)
+            ligne_collision = _seul_fil(lambda: SyncOutboxEvent.objects.filter(pk=collision_id).values().get())
+        finally:
+            continuer.set()
+        resultat = avenir.result(timeout=30)
+
+    assert conflit_unique_vu.is_set()  # pas seulement une collision visible avant la première lecture
+    assert isinstance(resultat, sync_presences.CallbackEnQuarantaine)
+    apres = _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).values().get())
+    assert apres.pop("quarantaine_pointage_at") is not None
+    etat_initial.pop("quarantaine_pointage_at")
+    apres.pop("updated_at")
+    etat_initial.pop("updated_at")
+    assert apres == etat_initial
+    assert _seul_fil(lambda: Seance.objects.filter(pk=seance_id).values().get()) == initial_seance
+    assert _seul_fil(lambda: list(InstantaneAttendusSeance.objects.filter(registre_id=registre_id).values())) == (
+        photos_initiales
+    )
+    assert _seul_fil(lambda: list(SyncOutboxEvent.objects.order_by("pk").values())) == [
+        *evenements_initiaux,
+        ligne_collision,
+    ]
+    signal = _seul_fil(lambda: NotificationPointageEnQuarantaine.objects.get(registre_id=registre_id))
+    assert (signal.etat_pointage, signal.nb_pointages, signal.motif) == ("CLOTUREE", 5, "CLE_OUTBOX_DEJA_UTILISEE")
+    assert _seul_fil(lambda: sync_presences.premiere_barriere_quarantaine_outbox().evenement_id) == (
+        evenements_initiaux[0]["id"]
+    )
+    assert isinstance(
+        _seul_fil(
+            lambda: notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE", nb_pointages=5)
+        ),
+        sync_presences.CallbackEnQuarantaine,
+    )
+    assert _seul_fil(lambda: NotificationPointageEnQuarantaine.objects.filter(registre_id=registre_id).count()) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("commit_quarantaine", [True, False])
+def test_collision_conserve_le_verrou_jusquau_commit_ou_rollback(seance_publiee_commise, commit_quarantaine):
+    """La dépublication attend même après le rollback du point de sauvegarde."""
+    _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    registre = _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id))
+
+    def creer_collision():
+        autre = SeancePublicationRegistry.objects.create(formation_id=registre.formation_id)
+        return SyncOutboxEvent.objects.create(
+            registre=autre,
+            event_type="SEANCE_MODIFIEE",
+            seance_version=registre.version + 1,
+            idempotency_key=f"syget:{identifiant}:v{registre.version + 1}:SEANCE_CLOTUREE",
+            payload={"donnee_fictive": "a conserver"},
+        ).pk
+
+    collision_id = _seul_fil(creer_collision)
+    avant_collision = _seul_fil(lambda: SyncOutboxEvent.objects.filter(pk=collision_id).values().get())
+    notification_ecrite = threading.Event()
+    liberer = threading.Event()
+    pids = [queue.Queue(maxsize=1), queue.Queue(maxsize=1)]
+
+    def callback():
+        def operation():
+            try:
+                with transaction.atomic():
+                    pids[0].put(connection.connection.get_backend_pid())
+                    resultat = notifier_etat_pointage_depuis_presences_qr(
+                        identifiant, etat_pointage="CLOTUREE", nb_pointages=5
+                    )
+                    assert isinstance(resultat, sync_presences.CallbackEnQuarantaine)
+                    notification_ecrite.set()
+                    if not liberer.wait(timeout=8):
+                        raise TimeoutError("Le test n'a pas libéré le callback.")
+                    if not commit_quarantaine:
+                        raise RuntimeError("rollback fictif")
+            except RuntimeError as exc:
+                assert not commit_quarantaine and str(exc) == "rollback fictif"
+                return "rollback"
+            return "commit"
+
+        return _dans_fil(operation)
+
+    def depublier():
+        def operation():
+            pids[1].put(connection.connection.get_backend_pid())
+            try:
+                depublier_seance(SeancePublicationRegistry.objects.get(pk=registre_id), confirmer_seance_proche=True)
+            except SeanceVerrouilleeError:
+                return "refuse"
+            return "autorise"
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier = executeur.submit(callback)
+        try:
+            assert notification_ecrite.wait(timeout=8)
+            bloqueur = pids[0].get(timeout=8)
+            second = executeur.submit(depublier)
+            bloque = pids[1].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "La dépublication n'attend pas le verrou conservé."
+        finally:
+            liberer.set()
+        assert premier.result(timeout=30) == ("commit" if commit_quarantaine else "rollback")
+        assert second.result(timeout=30) == ("refuse" if commit_quarantaine else "autorise")
+
+    apres = _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id))
+    assert apres.est_en_quarantaine is commit_quarantaine
+    assert _seul_fil(lambda: NotificationPointageEnQuarantaine.objects.filter(registre_id=registre_id).count()) == int(
+        commit_quarantaine
+    )
+    assert (apres.statut, apres.etat_pointage, apres.version) == (
+        ("PUBLIEE", "AUCUN", registre.version) if commit_quarantaine else ("DEPUBLIEE", "AUCUN", registre.version + 1)
+    )
+    assert _seul_fil(lambda: SyncOutboxEvent.objects.filter(pk=collision_id).values().get()) == avant_collision
+    assert not _seul_fil(
+        lambda: InstantaneAttendusSeance.objects.filter(registre_id=registre_id, motif="CLOTURE").exists()
+    )
+
+
+@pytest.mark.django_db
+def test_acquittement_deja_admis_peut_suivre_une_suspension_globale_pour_collision(
+    seance_publiee_commise, settings, monkeypatch
+):
+    """Le verrou d'un registre étranger ne sérialise pas le callback de la cible."""
+    _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    registre = _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id))
+    settings.SYGET_INTEROP_API_TOKEN = "jeton-collision-postgres-fictif"
+
+    def creer_collision():
+        autre = SeancePublicationRegistry.objects.create(formation_id=registre.formation_id)
+        return SyncOutboxEvent.objects.create(
+            registre=autre,
+            event_type="SEANCE_MODIFIEE",
+            seance_version=registre.version + 1,
+            idempotency_key=f"syget:{identifiant}:v{registre.version + 1}:SEANCE_CLOTUREE",
+            payload={"donnee_fictive": "a conserver"},
+        ).pk
+
+    collision_id = _seul_fil(creer_collision)
+    barriere_lue = threading.Event()
+    liberer = threading.Event()
+    originale = interop_api.premiere_barriere_quarantaine_outbox
+
+    def barriere_suspendue():
+        resultat = originale()
+        assert resultat is None
+        barriere_lue.set()
+        if not liberer.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas libéré l'acquittement.")
+        return resultat
+
+    monkeypatch.setattr(interop_api, "premiere_barriere_quarantaine_outbox", barriere_suspendue)
+
+    def acquitter():
+        def operation():
+            response = Client().post(
+                f"/api/interop/evenements/{collision_id}/acquitter/",
+                HTTP_AUTHORIZATION="Bearer jeton-collision-postgres-fictif",
+            )
+            return response.status_code
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(acquitter)
+        try:
+            assert barriere_lue.wait(timeout=8)
+            resultat = _seul_fil(
+                lambda: notifier_etat_pointage_depuis_presences_qr(
+                    identifiant, etat_pointage="CLOTUREE", nb_pointages=5
+                )
+            )
+            assert isinstance(resultat, sync_presences.CallbackEnQuarantaine)
+            barriere = _seul_fil(sync_presences.premiere_barriere_quarantaine_outbox)
+            assert barriere.suspension_globale_collision_cle and barriere.seance_uuid == identifiant
+        finally:
+            liberer.set()
+        assert avenir.result(timeout=30) == 200
+    collision = _seul_fil(lambda: SyncOutboxEvent.objects.get(pk=collision_id))
+    assert collision.consomme_par_pull and collision.statut_livraison == "DELIVERED"
+    assert collision.payload == {"donnee_fictive": "a conserver"}
+    assert _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id).est_en_quarantaine)

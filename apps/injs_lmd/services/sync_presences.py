@@ -42,7 +42,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import URLValidator
 from django.db import connection, transaction
-from django.db.models import Case, F, IntegerField, When
+from django.db.models import Case, F, IntegerField, Q, Subquery, When
 from django.utils import timezone
 
 from apps.formations.models import FormationModule
@@ -108,6 +108,16 @@ class HistoriqueBrouillonIncoherent(LectureInteropConflit):
         super().__init__(
             seance_uuid,
             "Opération sur le brouillon refusée : un historique ou un état contradictoire exige une vérification.",
+        )
+
+
+class CleOutboxDejaUtilisee(LectureInteropConflit):
+    """Une nouvelle transition réclame une clé d'événement déjà occupée."""
+
+    def __init__(self, seance_uuid):
+        super().__init__(
+            seance_uuid,
+            "Émission Outbox refusée : la clé de cette transition est déjà utilisée ; vérification nécessaire.",
         )
 
 
@@ -996,18 +1006,22 @@ def lire_attendus_interop(registre: SeancePublicationRegistry):
     return _lecture_interop_coherente(registre, courant, cloture)
 
 
+@transaction.atomic
 def _emettre_evenement_outbox(
     registre: SeancePublicationRegistry,
     event_type: str,
 ) -> SyncOutboxEvent:
-    """Émet de façon strictement idempotente un événement dans `SyncOutboxEvent`."""
-    payload = construire_payload_synchronisation(registre, event_type=event_type)
-    registre.dernier_payload = payload
-    registre.save(update_fields=["dernier_payload", "updated_at"])
+    """Émettre l'événement d'une nouvelle transition, jamais réutiliser sa clé.
 
-    idem_key = payload["idempotency_key"]
-    evt, _ = SyncOutboxEvent.objects.get_or_create(
-        idempotency_key=idem_key,
+    Les rejeux publics sont décidés avant cette fonction. Une clé occupée, même
+    par un événement apparemment identique, ne prouve pas que la transition
+    courante a été appliquée : refuser sans remplacer l'événement ni le dernier
+    payload. L'unicité en base et get_or_create couvrent aussi une insertion
+    concurrente qui gagne la clé ; l'appelant doit annuler toute sa transition.
+    """
+    payload = construire_payload_synchronisation(registre, event_type=event_type)
+    evt, cree = SyncOutboxEvent.objects.get_or_create(
+        idempotency_key=payload["idempotency_key"],
         defaults={
             "registre": registre,
             "event_type": event_type,
@@ -1016,6 +1030,10 @@ def _emettre_evenement_outbox(
             "statut_livraison": SyncOutboxEvent.DeliveryStatus.PENDING,
         },
     )
+    if not cree:
+        raise CleOutboxDejaUtilisee(registre.seance_uuid)
+    registre.dernier_payload = payload
+    registre.save(update_fields=["dernier_payload", "updated_at"])
     return evt
 
 
@@ -1445,45 +1463,59 @@ def notifier_etat_pointage_depuis_presences_qr(
         # verrouiller, sans reconstituer la photo ni modifier le dernier payload.
         return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "ATTENDUS_INCOHERENTS")
 
-    if debut_pointage:
-        InstantaneAttendusSeance.objects.create(
-            registre=reg,
-            version_seance=reg.version,
-            motif="DEBUT_POINTAGE",
-            effectif=len(attendus),
-            attendus_json=attendus,
+    try:
+        # Isoler TOUTE la transition dans un point de sauvegarde. Une collision
+        # peut n'apparaître qu'à l'émission (y compris après une insertion
+        # concurrente sur un autre registre) ; on doit annuler la photo et les
+        # changements d'état avant d'enregistrer le callback en quarantaine.
+        with transaction.atomic():
+            if debut_pointage:
+                InstantaneAttendusSeance.objects.create(
+                    registre=reg,
+                    version_seance=reg.version,
+                    motif="DEBUT_POINTAGE",
+                    effectif=len(attendus),
+                    attendus_json=attendus,
+                )
+
+            etat_cible = etats.CLOTUREE if deja_cloturee else max((reg.etat_pointage, etat_pointage), key=ordre.get)
+            nb_cible = max(reg.nb_pointages_signales, nb_pointages)
+
+            champs_modifies = []
+            if reg.etat_pointage != etat_cible:
+                reg.etat_pointage = etat_cible
+                champs_modifies.append("etat_pointage")
+            if reg.nb_pointages_signales != nb_cible:
+                reg.nb_pointages_signales = nb_cible
+                champs_modifies.append("nb_pointages_signales")
+            if (premiere_cloture or deja_cloturee) and reg.statut != reg.StatutPublication.CLOTUREE:
+                reg.statut = reg.StatutPublication.CLOTUREE
+                champs_modifies.append("statut")
+
+            if premiere_cloture:
+                reg.version += 1
+                champs_modifies.append("version")
+
+            if champs_modifies:
+                reg.save(update_fields=[*champs_modifies, "updated_at"])
+
+            if premiere_cloture:
+                InstantaneAttendusSeance.objects.create(
+                    registre=reg,
+                    version_seance=reg.version,
+                    motif="CLOTURE",
+                    effectif=len(attendus),
+                    attendus_json=attendus,
+                )
+                _emettre_evenement_outbox(reg, SyncOutboxEvent.EventType.SEANCE_CLOTUREE)
+    except CleOutboxDejaUtilisee:
+        # Le rollback du point de sauvegarde ne restaure pas l'objet Python.
+        # Le verrou obtenu avant le point de sauvegarde reste détenu jusqu'à la
+        # fin de la transaction PostgreSQL englobante.
+        reg.refresh_from_db()
+        return _mettre_callback_en_quarantaine(
+            reg, etat_pointage, nb_pointages, NotificationPointageEnQuarantaine.MOTIF_COLLISION_CLE_OUTBOX
         )
-
-    etat_cible = etats.CLOTUREE if deja_cloturee else max((reg.etat_pointage, etat_pointage), key=ordre.get)
-    nb_cible = max(reg.nb_pointages_signales, nb_pointages)
-
-    champs_modifies = []
-    if reg.etat_pointage != etat_cible:
-        reg.etat_pointage = etat_cible
-        champs_modifies.append("etat_pointage")
-    if reg.nb_pointages_signales != nb_cible:
-        reg.nb_pointages_signales = nb_cible
-        champs_modifies.append("nb_pointages_signales")
-    if (premiere_cloture or deja_cloturee) and reg.statut != SeancePublicationRegistry.StatutPublication.CLOTUREE:
-        reg.statut = SeancePublicationRegistry.StatutPublication.CLOTUREE
-        champs_modifies.append("statut")
-
-    if premiere_cloture:
-        reg.version += 1
-        champs_modifies.append("version")
-
-    if champs_modifies:
-        reg.save(update_fields=[*champs_modifies, "updated_at"])
-
-    if premiere_cloture:
-        InstantaneAttendusSeance.objects.create(
-            registre=reg,
-            version_seance=reg.version,
-            motif="CLOTURE",
-            effectif=len(attendus),
-            attendus_json=attendus,
-        )
-        _emettre_evenement_outbox(reg, SyncOutboxEvent.EventType.SEANCE_CLOTUREE)
     return reg
 
 
@@ -1668,25 +1700,37 @@ class InteropTransactionLivraisonError(RuntimeError):
 
 @dataclass(frozen=True)
 class BarriereQuarantaineOutbox:
-    """Premier événement d'un registre en quarantaine, quel que soit son statut."""
+    """Frontière locale et séance en quarantaine à examiner.
+
+    En suspension globale après collision de clé, l'événement frontière est
+    simplement le premier de l'Outbox : il ne désigne pas forcément cette séance.
+    """
 
     evenement_id: int
     seance_uuid: str
+    suspension_globale_collision_cle: bool = False
 
     def as_dict(self) -> dict[str, Any]:
-        return {"evenement_id": self.evenement_id, "seance_uuid": self.seance_uuid}
+        resultat = {"evenement_id": self.evenement_id, "seance_uuid": self.seance_uuid}
+        if self.suspension_globale_collision_cle:
+            resultat["suspension_globale_collision_cle"] = True
+        return resultat
 
 
 def premiere_barriere_quarantaine_outbox() -> BarriereQuarantaineOutbox | None:
-    """Repérer le premier événement suspect sans filtrer sur le statut ni le curseur.
+    """Déterminer une frontière locale sans filtrer par statut ni par curseur.
 
-    Une notification orpheline sans horodatage de quarantaine est elle aussi
-    une anomalie à examiner. Les requêtes s'exécutent avec l'isolation de la
-    connexion courante et ne voient pas les quarantaines non encore commises.
+    Normalement c'est le premier événement d'un registre en quarantaine, même
+    lorsque seule une notification orpheline est présente. Si une collision de
+    clé a été constatée lors d'un callback, suspendre dès le premier événement
+    de toute l'Outbox : la ligne en collision peut appartenir à un autre registre
+    et précéder les événements de la séance cible. Cela n'annule aucun échange
+    déjà autorisé. Les sous-requêtes partagent une même instruction SQL ; elles
+    ne voient pas les quarantaines non encore commises et leur coût reste à mesurer.
     """
-    # Identifier les registres suspects par sous-requête plutôt qu'exécuter une
-    # recherche corrélée pour chaque événement. UNION ALL accepte les doublons
-    # sans les charger en mémoire ; le plan réel reste à mesurer en exploitation.
+    # UNION ALL accepte les doublons sans les charger en mémoire. La sous-requête
+    # de collision n'est pas corrélée à l'événement : si plusieurs signaux sont
+    # présents, celui de plus petit PK désigne une cause à examiner, pas l'unique.
     avec_date = (
         SeancePublicationRegistry.objects.filter(quarantaine_pointage_at__isnull=False)
         .order_by()
@@ -1694,13 +1738,25 @@ def premiere_barriere_quarantaine_outbox() -> BarriereQuarantaineOutbox | None:
     )
     avec_notification = NotificationPointageEnQuarantaine.objects.order_by().values_list("registre_id", flat=True)
     suspects = avec_date.union(avec_notification, all=True)
-    ligne = (
-        SyncOutboxEvent.objects.filter(registre_id__in=suspects)
+    collision = (
+        NotificationPointageEnQuarantaine.objects.filter(
+            motif=NotificationPointageEnQuarantaine.MOTIF_COLLISION_CLE_OUTBOX
+        )
         .order_by("pk")
-        .values_list("pk", "registre__seance_uuid")
+        .values("registre__seance_uuid")[:1]
+    )
+    ligne = (
+        SyncOutboxEvent.objects.annotate(collision_cible=Subquery(collision))
+        .filter(Q(registre_id__in=suspects) | Q(collision_cible__isnull=False))
+        .order_by("pk")
+        .values_list("pk", "registre__seance_uuid", "collision_cible")
         .first()
     )
-    return BarriereQuarantaineOutbox(ligne[0], str(ligne[1])) if ligne else None
+    if not ligne:
+        return None
+    if ligne[2] is not None:
+        return BarriereQuarantaineOutbox(ligne[0], str(ligne[2]), suspension_globale_collision_cle=True)
+    return BarriereQuarantaineOutbox(ligne[0], str(ligne[1]))
 
 
 def _suspendre_livraison_outbox(stats: dict[str, Any], barriere: BarriereQuarantaineOutbox) -> dict[str, Any]:
@@ -1779,8 +1835,9 @@ def livrer_evenements_outbox_vers_presences_qr(
     """
     Sélectionne les événements PENDING ou FAILED par identifiant croissant.
 
-    Une quarantaine arrête le lot au premier événement concerné, même s'il a
-    déjà été livré : les événements ultérieurs ne sont pas silencieusement sautés.
+    Une quarantaine arrête le lot à la frontière locale, qui est normalement le
+    premier événement du registre suspect et peut devenir le premier de toute
+    l'Outbox après collision de clé. Une ligne déjà livrée compte pour la frontière.
     Les essais antérieurs du lot peuvent avoir abouti. Avant chaque tentative,
     le registre est verrouillé et la barrière relue dans une courte transaction.
     Une tentative admise avant la quarantaine peut toujours être en vol ensuite.

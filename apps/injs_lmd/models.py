@@ -992,6 +992,7 @@ class NotificationPointageEnQuarantaine(models.Model):
     """
 
     MOTIF_ABSENCE_NOTIFICATION_OBSERVEE = "QUARANTAINE_SANS_NOTIFICATION"
+    MOTIF_COLLISION_CLE_OUTBOX = "CLE_OUTBOX_DEJA_UTILISEE"
 
     registre = models.ForeignKey(
         SeancePublicationRegistry,
@@ -1042,8 +1043,10 @@ class SyncOutboxEvent(models.Model):
     Boîte d'envoi transactionnelle (Outbox Pattern) vers Présences QR et INJS-LMD.
 
     Exposée en Pull et en Push Webhook signé. Une barrière locale freine les
-    événements à partir du premier registre en quarantaine, sans révoquer les
-    échanges déjà autorisés. Un identifiant n'est pas un ordre de commit : le
+    événements à partir du premier événement d'un registre en quarantaine ;
+    après collision de clé constatée par callback, elle commence au premier
+    événement de toute l'Outbox. Elle ne révoque pas les échanges déjà autorisés.
+    Un identifiant n'est pas un ordre de commit : le
     curseur `apres` peut manquer un événement. Déduplication, reprise et ordre
     distants restent à établir ; le pull et le push partagent le statut.
     """

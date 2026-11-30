@@ -130,10 +130,13 @@ paths:
         Tout signal valide sur un registre déclaré jamais publié (même AUCUN/0), sur
         un brouillon marqué déjà publié, déjà en quarantaine (y compris une notification
         sans date associée), ou présentant certaines incohérences d'état ou de photographie,
-        reçoit 409 et déclenche une protection conservatoire. Le couple état/compteur
-        normalisé est conservé, sans appliquer la transition ni réécrire les traces
-        existantes ou inventer une date manquante. Les couples identiques sont dédupliqués
-        faute d'identifiant distant.
+        reçoit 409 et déclenche une protection conservatoire. Lors d'une première
+        clôture, une clé Outbox déjà occupée constatée à l'émission annule aussi la
+        transition et met le signal en quarantaine ; le flux local est alors suspendu
+        dès son premier événement. Ce n'est pas un contrôle exhaustif des historiques.
+        Le couple état/compteur normalisé est conservé, sans appliquer la transition ni
+        réécrire les traces existantes ou inventer une date manquante. Les couples
+        identiques sont dédupliqués faute d'identifiant distant.
         La réponse mise_en_quarantaine=true et resume_enregistre=true indique ce chemin,
         pas une clôture appliquée ni un pointage avéré ; un autre conflit 409 peut ne pas
         avoir ces propriétés. La protection ne devient durable qu'au commit de la
@@ -325,6 +328,9 @@ paths:
         préfixe est épuisé, à la barrière ou au-delà, 409 sans événements ; un
         changement de barrière en cours de construction est aussi refusé. Les
         événements déjà livrés ou acquittés comptent pour cette barrière.
+        Après une collision de clé constatée lors d'un callback, la suspension
+        locale commence dès le premier événement de toute l'Outbox, y compris
+        les autres registres ; un indicateur distingue cette frontière globale.
 
         Ce comportement ne révoque pas une réponse déjà autorisée. L'ID n'est pas
         un ordre de commit : un événement commis tardivement peut être manqué par
@@ -366,9 +372,11 @@ paths:
       tags: [interop-injs-presences-qr]
       summary: Acquittement pull local d'un événement
       description: |
-        Acquittement interdit à partir du premier événement en quarantaine, même
-        pour un autre registre. Les acquittements antérieurs ou déjà autorisés sur
-        d'autres registres ne sont pas rétractés. Le statut est partagé avec le push.
+        Acquittement interdit à partir de la frontière de quarantaine, même pour
+        un autre registre. Après une collision de clé constatée par callback, la
+        frontière est le premier événement de toute l'Outbox. Les acquittements
+        antérieurs ou déjà autorisés sur d'autres registres ne sont pas rétractés.
+        Le statut est partagé avec le push.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -394,9 +402,11 @@ paths:
       tags: [interop-injs-presences-qr]
       summary: Relancer la livraison push locale
       description: |
-        Une quarantaine peut arrêter le lot au premier événement concerné ; les
-        compteurs du 409 incluent les tentatives déjà effectuées avant l'arrêt.
-        Les envois admis avant la quarantaine peuvent encore être en vol. Aucun
+        Une quarantaine peut arrêter le lot au premier événement concerné ; une
+        collision de clé constatée par callback suspend localement dès le premier
+        événement de toute l'Outbox. Les compteurs du 409 incluent les tentatives
+        déjà effectuées avant l'arrêt. Les envois admis avant la quarantaine peuvent
+        encore être en vol. Aucun
         protocole de reprise, d'ordre strict ou de traitement distant n'est validé.
         Une invocation dans une transaction englobante avec URL push est refusée
         avant transport ; les vues de relance évitent ATOMIC_REQUESTS.
@@ -674,9 +684,18 @@ components:
     InteropBarriereQuarantaine:
       type: object
       required: [evenement_id, seance_uuid]
+      description: |
+        Frontière locale et séance en quarantaine à examiner. Normalement l'ID
+        appartient à cette séance. En suspension globale pour collision, l'ID
+        est seulement le premier de l'Outbox, pas nécessairement lié à la séance.
+        Plusieurs collisions peuvent exister : l'UUID indique une cause à examiner.
       properties:
         evenement_id: {type: integer, minimum: 1}
         seance_uuid: {type: string, format: uuid}
+        suspension_globale_collision_cle:
+          type: boolean
+          enum: [true]
+          description: Présent uniquement si une collision de clé constatée par callback suspend toute l'Outbox locale.
     InteropBarriereConflit:
       type: object
       required: [detail, suspendue_par_quarantaine, barriere_quarantaine]
