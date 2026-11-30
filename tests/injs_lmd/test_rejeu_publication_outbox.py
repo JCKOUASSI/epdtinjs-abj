@@ -442,14 +442,8 @@ def test_conflit_de_rejeu_ne_cree_pas_de_barriere_outbox(publication_fictive, cl
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("operation", ["modification", "depublication", "callback_cloture"])
-def test_un_refus_de_rejeu_nempeche_pas_une_autre_transition_ni_un_audit_ulterieur_sans_conflit(
-    publication_fictive, operation
-):
-    """Limite caractérisée, pas un comportement à prendre pour une reprise sûre.
-
-    Une perte artificielle de l'événement de publication reste détectable au
-    rejeu, mais les autres transitions testées ne font pas ce même contrôle.
-    """
+def test_apres_refus_de_rejeu_une_transition_ne_masque_plus_la_perte_courante(publication_fictive, operation):
+    """La perte fictive reproduite précédemment reste visible après ces chemins."""
     seance, registre, publication = publication_fictive
     ancienne_charge = copy.deepcopy(registre.dernier_payload)
     publication.delete()
@@ -458,26 +452,27 @@ def test_un_refus_de_rejeu_nempeche_pas_une_autre_transition_ni_un_audit_ulterie
         publier_seance(seance)
     assert _etat_local() == avant_rejeu
 
-    if operation == "modification":
-        with transaction.atomic():
-            seance.salle_nom = "Modification fictive après refus"
-            seance.save(update_fields=["salle_nom"])
-            evenement = enregistrer_modification_seance(seance, confirmer_seance_proche=True)
-        type_attendu = "SEANCE_MODIFIEE"
-    elif operation == "depublication":
-        evenement = depublier_seance(registre, confirmer_seance_proche=True)
-        type_attendu = "SEANCE_DEPUBLIEE"
-    else:
+    if operation == "callback_cloture":
+        from apps.injs_lmd.services.sync_presences import CallbackEnQuarantaine
+
         resultat = notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE")
-        assert isinstance(resultat, SeancePublicationRegistry)
-        evenement = SyncOutboxEvent.objects.get(registre=registre, event_type="SEANCE_CLOTUREE")
-        type_attendu = "SEANCE_CLOTUREE"
+        assert isinstance(resultat, CallbackEnQuarantaine)
+        assert registre.notifications_pointage_quarantaine.get().motif == "HISTORIQUE_OUTBOX_INCOHERENT"
+    else:
+        with pytest.raises(LectureInteropConflit), transaction.atomic():
+            if operation == "modification":
+                seance.salle_nom = "Modification fictive après refus"
+                seance.save(update_fields=["salle_nom"])
+                enregistrer_modification_seance(seance, confirmer_seance_proche=True)
+            else:
+                depublier_seance(registre, confirmer_seance_proche=True)
+        assert _etat_local() == avant_rejeu
+        assert not registre.notifications_pointage_quarantaine.exists()
 
     registre.refresh_from_db()
-    assert evenement.event_type == type_attendu and evenement.seance_version == registre.version == 2
-    assert registre.dernier_payload != ancienne_charge and registre.dernier_payload == evenement.payload
-    assert not registre.est_en_quarantaine and not registre.notifications_pointage_quarantaine.exists()
-    assert not SyncOutboxEvent.objects.filter(registre=registre, event_type="SEANCE_PUBLIEE").exists()
+    assert (registre.statut, registre.version, registre.dernier_payload) == ("PUBLIEE", 1, ancienne_charge)
+    assert not registre.evenements_sync.exists()
     sortie = StringIO()
-    call_command("auditer_historiques_interop", database="default", stdout=sortie)
-    assert json.loads(sortie.getvalue())["registres_en_conflit"] == 0
+    with pytest.raises(CommandError, match="incohérences interop"):
+        call_command("auditer_historiques_interop", database="default", stdout=sortie)
+    assert json.loads(sortie.getvalue())["registres_en_conflit"] == 1

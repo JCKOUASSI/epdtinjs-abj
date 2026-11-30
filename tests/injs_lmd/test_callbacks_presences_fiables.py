@@ -32,11 +32,19 @@ def registre(db):
         date_debut=datetime.date(2027, 1, 1),
         date_fin=datetime.date(2027, 2, 1),
     )
-    return SeancePublicationRegistry.objects.create(
+    registre = SeancePublicationRegistry.objects.create(
         formation=formation,
         statut=SeancePublicationRegistry.StatutPublication.PUBLIEE,
         est_publiee_au_moins_une_fois=True,
     )
+    # Cette fixture reste volontairement détachée d'une séance, mais les
+    # callbacks normaux doivent partir d'un événement courant cohérent.
+    sync_presences._emettre_evenement_outbox(registre, SyncOutboxEvent.EventType.SEANCE_PUBLIEE)
+    return registre
+
+
+def _publication_seule(registre):
+    return list(registre.evenements_sync.values_list("event_type", flat=True)) == ["SEANCE_PUBLIEE"]
 
 
 @pytest.fixture
@@ -92,6 +100,8 @@ def test_rejeu_cloture_ne_cree_ni_version_ni_evenement_ni_instantane_supplementa
 @pytest.mark.django_db
 def test_depublication_recharge_la_version_dun_registre_perime(registre):
     SeancePublicationRegistry.objects.filter(pk=registre.pk).update(statut="MODIFIEE", version=7)
+    courant = SeancePublicationRegistry.objects.get(pk=registre.pk)
+    sync_presences._emettre_evenement_outbox(courant, SyncOutboxEvent.EventType.SEANCE_MODIFIEE)
     evenement = depublier_seance(registre)
     registre.refresh_from_db()
     assert (registre.statut, registre.version) == ("DEPUBLIEE", 8)
@@ -210,7 +220,7 @@ def test_echec_outbox_annule_cloture_et_instantane(registre, monkeypatch):
         0,
     )
     assert not registre.instantanes_attendus.exists()
-    assert not registre.evenements_sync.exists()
+    assert _publication_seule(registre)
 
 
 @pytest.mark.django_db
@@ -219,12 +229,14 @@ def test_registre_deja_cloture_incoherent_reste_verrouille_sans_rejouer_cloture(
     registre.statut = statut
     registre.etat_pointage = etat
     registre.save(update_fields=["statut", "etat_pointage"])
-    notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE")
+    resultat = notifier_etat_pointage_depuis_presences_qr(str(registre.seance_uuid), etat_pointage="CLOTUREE")
+    assert isinstance(resultat, CallbackEnQuarantaine)
     registre.refresh_from_db()
-    assert (registre.statut, registre.etat_pointage, registre.version) == ("CLOTUREE", "CLOTUREE", 1)
+    assert (registre.statut, registre.etat_pointage, registre.version) == (statut, etat, 1)
     assert not registre.instantanes_attendus.exists()
-    assert not registre.evenements_sync.exists()
+    assert _publication_seule(registre)
     assert registre.est_verrouillee_par_pointage
+    assert registre.notifications_pointage_quarantaine.get().motif == "HISTORIQUE_OUTBOX_INCOHERENT"
 
 
 @pytest.mark.django_db
@@ -249,7 +261,7 @@ def test_callback_sans_autorisation_ne_modifie_rien(registre, client, settings):
     registre.refresh_from_db()
     assert (registre.statut, registre.etat_pointage, registre.version) == ("PUBLIEE", "AUCUN", 1)
     assert not registre.instantanes_attendus.exists()
-    assert not registre.evenements_sync.exists()
+    assert _publication_seule(registre)
 
 
 @pytest.mark.django_db
@@ -279,7 +291,7 @@ def test_callback_invalide_rejete_sans_mutation(registre, appeler, client, paylo
     registre.refresh_from_db()
     assert (registre.version, registre.statut, registre.etat_pointage, registre.nb_pointages_signales) == avant
     assert not registre.instantanes_attendus.exists()
-    assert not registre.evenements_sync.exists()
+    assert _publication_seule(registre)
 
 
 @pytest.mark.django_db
@@ -292,7 +304,7 @@ def test_service_refuse_nombre_invalide_sans_mutation(registre, nombre):
     registre.refresh_from_db()
     assert registre.statut == "PUBLIEE"
     assert registre.version == 1
-    assert not registre.evenements_sync.exists()
+    assert _publication_seule(registre)
 
 
 @pytest.mark.django_db
@@ -306,4 +318,4 @@ def test_etat_historique_inconnu_est_preserve_et_callback_en_quarantaine(registr
     assert registre.est_verrouillee_par_pointage
     assert registre.notifications_pointage_quarantaine.get().motif == "ETAT_ENREGISTRE_INVALIDE"
     assert not registre.instantanes_attendus.exists()
-    assert not registre.evenements_sync.exists()
+    assert _publication_seule(registre)

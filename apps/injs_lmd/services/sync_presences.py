@@ -67,6 +67,18 @@ from apps.seances.models import Seance
 FENETRE_OUVERTURE_ANTICIPEE_MINUTES = 10
 FENETRE_TOLERANCE_CLOTURE_MINUTES = 15
 
+# Pour les registres déjà publiés, chacun de ces états doit avoir un événement
+# courant. Le brouillon possède un contrôle distinct et plus prudent.
+_STATUTS_AVEC_EVENEMENT_COURANT = frozenset(
+    {
+        SeancePublicationRegistry.StatutPublication.PUBLIEE,
+        SeancePublicationRegistry.StatutPublication.MODIFIEE,
+        SeancePublicationRegistry.StatutPublication.DEPUBLIEE,
+        SeancePublicationRegistry.StatutPublication.ANNULEE,
+        SeancePublicationRegistry.StatutPublication.CLOTUREE,
+    }
+)
+
 
 class SeanceVerrouilleeError(ValidationError):
     """Levée lorsqu'une opération tente d'altérer une séance proche, en cours, pointée ou clôturée."""
@@ -122,12 +134,12 @@ class CleOutboxDejaUtilisee(LectureInteropConflit):
 
 
 class HistoriquePublicationIncoherent(LectureInteropConflit):
-    """Un rejeu de publication active ne possède pas un événement courant utilisable."""
+    """Un registre publié ne possède pas un événement courant utilisable."""
 
     def __init__(self, seance_uuid):
         super().__init__(
             seance_uuid,
-            "Rejeu de publication refusé : historique Outbox indisponible ou incohérent ; vérification nécessaire.",
+            "Opération refusée : historique Outbox indisponible ou incohérent ; vérification nécessaire.",
         )
 
 
@@ -556,6 +568,13 @@ def synchroniser_snapshot_registre(
     # la photo de début contredit l'état non protégé ; l'historique est suspect.
     if reg and reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
         raise InstantaneAttendusIndisponible(reg.seance_uuid)
+    # Avant d'écraser le snapshot ou d'émettre un événement successeur, vérifier
+    # l'événement courant sous le même verrou que les autres transitions. Ce
+    # contrôle est partiel : il ne valide ni les versions anciennes ni les
+    # écritures directes qui ne prennent pas ce verrou.
+    if reg and reg.statut != reg.StatutPublication.BROUILLON:
+        # Un statut inconnu ne doit pas contourner ce contrôle.
+        _evenement_rejeu_publication(reg)
     # Relire après l'éventuelle attente du verrou, et non depuis l'instance
     # passée par l'appelant qui peut être périmée.
     seance_full = Seance.objects.select_related("groupe__formation", "module", "salle", "formateur_referentiel").get(
@@ -1056,12 +1075,14 @@ def _emettre_evenement_outbox(
 
 
 def _evenement_rejeu_publication(registre: SeancePublicationRegistry) -> SyncOutboxEvent:
-    """Contrôler l'événement courant avant de le réutiliser, sans rien réparer.
+    """Contrôler l'événement courant d'un registre publié, sans rien réparer.
 
-    Pour une écriture, l'appelant détient le verrou du registre. L'audit peut
-    aussi appeler ce contrôle en lecture seule, sans instantané global. Les
-    métadonnées et le dernier payload sont vérifiés, pas toute la validité du
-    contenu métier, les versions antérieures ou la réception distante.
+    La fonction sert au rejeu des publications actives et, avant d'autres
+    transitions, aux registres actifs, dépubliés, annulés ou clôturés. Pour une
+    écriture, l'appelant détient le verrou du registre. L'audit peut aussi
+    appeler ce contrôle en lecture seule, sans instantané global. Les métadonnées
+    et le dernier payload sont vérifiés, pas toute la validité du contenu métier,
+    les versions antérieures ou la réception distante.
     """
     erreur = HistoriquePublicationIncoherent(registre.seance_uuid)
     types_admis = {
@@ -1070,6 +1091,9 @@ def _evenement_rejeu_publication(registre: SeancePublicationRegistry) -> SyncOut
             SyncOutboxEvent.EventType.SEANCE_REPROGRAMMEE,
         },
         SeancePublicationRegistry.StatutPublication.MODIFIEE: {SyncOutboxEvent.EventType.SEANCE_MODIFIEE},
+        SeancePublicationRegistry.StatutPublication.DEPUBLIEE: {SyncOutboxEvent.EventType.SEANCE_DEPUBLIEE},
+        SeancePublicationRegistry.StatutPublication.ANNULEE: {SyncOutboxEvent.EventType.SEANCE_ANNULEE},
+        SeancePublicationRegistry.StatutPublication.CLOTUREE: {SyncOutboxEvent.EventType.SEANCE_CLOTUREE},
     }
     if (
         registre.pk is None
@@ -1077,14 +1101,18 @@ def _evenement_rejeu_publication(registre: SeancePublicationRegistry) -> SyncOut
         or not registre.est_publiee_au_moins_une_fois
         or registre.version < 1
         or registre.etat_pointage not in SeancePublicationRegistry.EtatPointageExterne.values
+        or (
+            registre.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE
+            and registre.etat_pointage != SeancePublicationRegistry.EtatPointageExterne.CLOTUREE
+        )
     ):
         raise erreur
     evenements = registre.evenements_sync
     courants = list(evenements.filter(seance_version=registre.version).order_by("pk")[:2])
-    if (
-        len(courants) != 1
-        or evenements.filter(seance_version__gt=registre.version).exists()
-        or evenements.filter(event_type=SyncOutboxEvent.EventType.SEANCE_CLOTUREE).exists()
+    if len(courants) != 1 or evenements.filter(seance_version__gt=registre.version).exists():
+        raise erreur
+    if registre.statut != SeancePublicationRegistry.StatutPublication.CLOTUREE and (
+        evenements.filter(event_type=SyncOutboxEvent.EventType.SEANCE_CLOTUREE).exists()
         or registre.instantanes_attendus.filter(motif="CLOTURE").exists()
     ):
         raise erreur
@@ -1116,6 +1144,11 @@ def _evenement_rejeu_publication(registre: SeancePublicationRegistry) -> SyncOut
         raise erreur from None
     if not identiques:
         raise erreur
+    if registre.statut == SeancePublicationRegistry.StatutPublication.CLOTUREE:
+        try:
+            _snapshot_depuis_evenement_cloture(registre)
+        except InstantaneClotureIndisponible:
+            raise erreur from None
     return evenement
 
 
@@ -1309,6 +1342,9 @@ def depublier_seance(
         SeancePublicationRegistry.StatutPublication.MODIFIEE,
     }:
         raise ValidationError("Seule une séance actuellement publiée peut être dépubliée.")
+    if isinstance(seance_or_registre, SeancePublicationRegistry):
+        # Le chemin avec une Seance a déjà fait ce contrôle dans le synchroniseur.
+        _evenement_rejeu_publication(reg)
 
     reg.version += 1
     reg.statut = SeancePublicationRegistry.StatutPublication.DEPUBLIEE
@@ -1423,6 +1459,9 @@ def reprogrammer_seance_annulee(
             raise ValidationError("La séance de reprogrammation doit être un brouillon non utilisé.")
 
     verifier_nouvelle_cible(cible)
+    # Ne pas créer une nouvelle identité reliée à une annulation dont
+    # l'événement courant est déjà contradictoire, après les contrôles habituels.
+    _evenement_rejeu_publication(origine)
     nouveau_reg = synchroniser_snapshot_registre(nouvelle_seance, registre_existant=cible)
     # Si une cible est apparue depuis la première lecture, vérifier aussi l'état
     # que le synchroniseur vient de relire sous verrou avant d'écrire l'origine.
@@ -1435,7 +1474,13 @@ def reprogrammer_seance_annulee(
 
 
 def _mettre_callback_en_quarantaine(
-    reg, etat_pointage: str, nb_pointages: int, motif: str, *, conserver_date_manquante: bool = False
+    reg,
+    etat_pointage: str,
+    nb_pointages: int,
+    motif: str,
+    *,
+    conserver_date_manquante: bool = False,
+    historique_outbox_incoherent: bool = False,
 ) -> CallbackEnQuarantaine:
     """Sous le verrou du registre, conserver le signal sans appliquer sa transition.
 
@@ -1444,16 +1489,21 @@ def _mettre_callback_en_quarantaine(
     distant, le rejeu du même couple état/compteur ne crée pas de nouvelle ligne.
     Si une notification orpheline préexiste, préserver l'absence de date afin que
     l'audit ne perde pas cette incohérence ; seule la nouvelle trace est ajoutée.
+    Le marqueur Outbox peut être ajouté à un couple déjà reçu, sans remplacer
+    son motif ni prétendre que cette observation datait de sa première réception.
     """
     if reg.quarantaine_pointage_at is None and not conserver_date_manquante:
         reg.quarantaine_pointage_at = timezone.now()
         reg.save(update_fields=["quarantaine_pointage_at", "updated_at"])
-    NotificationPointageEnQuarantaine.objects.get_or_create(
+    notification, _ = NotificationPointageEnQuarantaine.objects.get_or_create(
         registre=reg,
         etat_pointage=etat_pointage,
         nb_pointages=nb_pointages,
-        defaults={"motif": motif},
+        defaults={"motif": motif, "historique_outbox_incoherent_observe": historique_outbox_incoherent},
     )
+    if historique_outbox_incoherent and not notification.historique_outbox_incoherent_observe:
+        notification.historique_outbox_incoherent_observe = True
+        notification.save(update_fields=["historique_outbox_incoherent_observe"])
     return CallbackEnQuarantaine(str(reg.seance_uuid))
 
 
@@ -1493,6 +1543,25 @@ def notifier_etat_pointage_depuis_presences_qr(
     # Sur PostgreSQL, ce verrou sérialise les notifications concurrentes de la
     # même séance jusqu'à la fin de la transaction (SQLite ne le garantit pas).
     reg = SeancePublicationRegistry.objects.select_for_update().get(seance_uuid=seance_uuid)
+    historique_incoherent = False
+    if reg.est_publiee_au_moins_une_fois or reg.statut in _STATUTS_AVEC_EVENEMENT_COURANT:
+        try:
+            if _est_cloture(reg) and reg.statut != reg.StatutPublication.CLOTUREE:
+                raise HistoriquePublicationIncoherent(reg.seance_uuid)
+            _evenement_rejeu_publication(reg)
+        except HistoriquePublicationIncoherent:
+            historique_incoherent = True
+
+    def mettre_en_quarantaine(motif, *, conserver_date_manquante=False):
+        return _mettre_callback_en_quarantaine(
+            reg,
+            etat_pointage,
+            nb_pointages,
+            motif,
+            conserver_date_manquante=conserver_date_manquante,
+            historique_outbox_incoherent=historique_incoherent,
+        )
+
     if reg.est_en_quarantaine:
         motif = "QUARANTAINE_EXISTANTE"
         if reg.quarantaine_pointage_at is not None and not reg.notifications_pointage_quarantaine.exists():
@@ -1500,24 +1569,18 @@ def notifier_etat_pointage_depuis_presences_qr(
             # Consigner l'observation sur CE signal, sans inventer le précédent.
             # Les callbacks participants tiennent le verrou du registre ici.
             motif = NotificationPointageEnQuarantaine.MOTIF_ABSENCE_NOTIFICATION_OBSERVEE
-        return _mettre_callback_en_quarantaine(
-            reg,
-            etat_pointage,
-            nb_pointages,
-            motif,
-            conserver_date_manquante=reg.quarantaine_pointage_at is None,
-        )
+        return mettre_en_quarantaine(motif, conserver_date_manquante=reg.quarantaine_pointage_at is None)
     # Même AUCUN/0 sur un registre jamais publié est contradictoire : l'UUID ne
     # devrait pas encore être connu du destinataire. Ne pas en déduire qu'un
     # pointage est avéré, ni effacer des traces déjà présentes.
     if not reg.est_publiee_au_moins_une_fois:
-        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "REGISTRE_JAMAIS_PUBLIE")
+        return mettre_en_quarantaine("REGISTRE_JAMAIS_PUBLIE")
     if reg.statut == SeancePublicationRegistry.StatutPublication.BROUILLON:
-        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "BROUILLON_DEJA_PUBLIE")
+        return mettre_en_quarantaine("BROUILLON_DEJA_PUBLIE")
     if reg.etat_pointage not in ordre:
-        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "ETAT_ENREGISTRE_INVALIDE")
+        return mettre_en_quarantaine("ETAT_ENREGISTRE_INVALIDE")
     if reg.statut not in SeancePublicationRegistry.StatutPublication.values:
-        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "STATUT_ENREGISTRE_INVALIDE")
+        return mettre_en_quarantaine("STATUT_ENREGISTRE_INVALIDE")
 
     deja_cloturee = _est_cloture(reg)
     # La quarantaine (avec ou sans horodatage) a déjà été contrôlée sous verrou.
@@ -1526,9 +1589,9 @@ def notifier_etat_pointage_depuis_presences_qr(
         reg.instantanes_attendus.filter(motif="CLOTURE").exists()
         or reg.evenements_sync.filter(event_type=SyncOutboxEvent.EventType.SEANCE_CLOTUREE).exists()
     ):
-        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "CLOTURE_SANS_ETAT")
+        return mettre_en_quarantaine("CLOTURE_SANS_ETAT")
     if not deja_protegee and reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
-        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "PHOTO_DEBUT_ORPHELINE")
+        return mettre_en_quarantaine("PHOTO_DEBUT_ORPHELINE")
 
     premiere_cloture = etat_pointage == etats.CLOTUREE and not deja_cloturee
     debut_pointage = (
@@ -1549,7 +1612,32 @@ def notifier_etat_pointage_depuis_presences_qr(
     except InstantaneAttendusIndisponible:
         # La lecture échoue avant toute autre écriture : consigner le signal et
         # verrouiller, sans reconstituer la photo ni modifier le dernier payload.
-        return _mettre_callback_en_quarantaine(reg, etat_pointage, nb_pointages, "ATTENDUS_INCOHERENTS")
+        return mettre_en_quarantaine("ATTENDUS_INCOHERENTS")
+
+    if reg.statut in _STATUTS_AVEC_EVENEMENT_COURANT:
+        # Un défaut déjà observé reste conservatoire même si une écriture hors
+        # protocole le rend invisible entre les deux contrôles. À l'inverse, une
+        # seconde lecture peut détecter une contradiction apparue depuis la
+        # première, sans constituer une protection contre les écritures directes.
+        if not historique_incoherent:
+            try:
+                if deja_cloturee and reg.statut != reg.StatutPublication.CLOTUREE:
+                    raise HistoriquePublicationIncoherent(reg.seance_uuid)
+                _evenement_rejeu_publication(reg)
+            except HistoriquePublicationIncoherent:
+                historique_incoherent = True
+        if historique_incoherent:
+            # Préserver le diagnostic de collision lorsque la clé de clôture
+            # est déjà occupée ; l'ancienne vérification de clôture orpheline
+            # et celle des attendus conservent, elles aussi, leur priorité.
+            cle_cloture = f"syget:{reg.seance_uuid}:v{reg.version + 1}:SEANCE_CLOTUREE"
+            if premiere_cloture and SyncOutboxEvent.objects.filter(idempotency_key=cle_cloture).exists():
+                motif = NotificationPointageEnQuarantaine.MOTIF_COLLISION_CLE_OUTBOX
+            else:
+                motif = NotificationPointageEnQuarantaine.MOTIF_HISTORIQUE_OUTBOX_INCOHERENT
+            # Il s'agit d'un callback réellement reçu, pas d'une notification
+            # inventée pour une exception issue d'une autre transition.
+            return mettre_en_quarantaine(motif)
 
     try:
         # Isoler TOUTE la transition dans un point de sauvegarde. Une collision
@@ -1601,9 +1689,7 @@ def notifier_etat_pointage_depuis_presences_qr(
         # Le verrou obtenu avant le point de sauvegarde reste détenu jusqu'à la
         # fin de la transaction PostgreSQL englobante.
         reg.refresh_from_db()
-        return _mettre_callback_en_quarantaine(
-            reg, etat_pointage, nb_pointages, NotificationPointageEnQuarantaine.MOTIF_COLLISION_CLE_OUTBOX
-        )
+        return mettre_en_quarantaine(NotificationPointageEnQuarantaine.MOTIF_COLLISION_CLE_OUTBOX)
     return reg
 
 
@@ -1672,25 +1758,32 @@ def preparer_regeneration_groupe(groupe_id: int) -> tuple[list[Seance], _Registr
             cles_vues.add(cle)
         lignes.append((seance, reg, cle))
 
+    # Contrôler tout le lot AVANT le premier détachement. Si un appelant
+    # intercepte un conflit à l'intérieur de sa transaction, les lignes
+    # précédentes ne sont ainsi pas laissées dans un état partiellement préparé.
+    # L'appelant doit toujours partager une transaction avec la réconciliation
+    # et laisser les autres erreurs annuler l'opération complète.
+    for _seance, reg, _cle in lignes:
+        if reg and reg.est_en_quarantaine:
+            raise PointageEnQuarantaine(reg.seance_uuid)
+        if reg is None or reg.est_protegee_hors_quarantaine:
+            continue
+        if not reg.est_publiee_au_moins_une_fois or reg.statut == reg.StatutPublication.BROUILLON:
+            _verifier_brouillon_sans_historique(reg)
+        if reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
+            raise InstantaneAttendusIndisponible(reg.seance_uuid)
+        if reg.statut != reg.StatutPublication.BROUILLON:
+            _evenement_rejeu_publication(reg)
+
     sanctuarisees: list[Seance] = []
     preparation = _RegistresRegeneration()
     ids_a_supprimer: list[int] = []
     for seance, reg, cle in lignes:
-        # Une quarantaine nécessite un arbitrage, pas une réconciliation
-        # heuristique de la séance ou une régénération partielle du lot.
-        if reg and reg.est_en_quarantaine:
-            raise PointageEnQuarantaine(reg.seance_uuid)
         if reg and reg.est_protegee_hors_quarantaine:
             sanctuarisees.append(seance)
             preparation.cles_reservees.add(cle)
             continue
         if reg is not None:
-            # Ne pas détacher un registre non protégé dont l'historique est déjà
-            # suspect, même si aucune séance régénérée ne reprend ensuite sa clé.
-            if not reg.est_publiee_au_moins_une_fois or reg.statut == reg.StatutPublication.BROUILLON:
-                _verifier_brouillon_sans_historique(reg)
-            if reg.instantanes_attendus.filter(motif="DEBUT_POINTAGE").exists():
-                raise InstantaneAttendusIndisponible(reg.seance_uuid)
             empreinte = _empreinte_metier_seance(seance, reg)
             reg.cle_logique = cle
             reg.seance = None
@@ -1790,18 +1883,21 @@ class InteropTransactionLivraisonError(RuntimeError):
 class BarriereQuarantaineOutbox:
     """Frontière locale et séance en quarantaine à examiner.
 
-    En suspension globale après collision de clé, l'événement frontière est
+    En suspension globale après un callback, l'événement frontière est
     simplement le premier de l'Outbox : il ne désigne pas forcément cette séance.
     """
 
     evenement_id: int
     seance_uuid: str
     suspension_globale_collision_cle: bool = False
+    suspension_globale_historique_outbox: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         resultat = {"evenement_id": self.evenement_id, "seance_uuid": self.seance_uuid}
         if self.suspension_globale_collision_cle:
             resultat["suspension_globale_collision_cle"] = True
+        if self.suspension_globale_historique_outbox:
+            resultat["suspension_globale_historique_outbox"] = True
         return resultat
 
 
@@ -1809,16 +1905,17 @@ def premiere_barriere_quarantaine_outbox() -> BarriereQuarantaineOutbox | None:
     """Déterminer une frontière locale sans filtrer par statut ni par curseur.
 
     Normalement c'est le premier événement d'un registre en quarantaine, même
-    lorsque seule une notification orpheline est présente. Si une collision de
-    clé a été constatée lors d'un callback, suspendre dès le premier événement
-    de toute l'Outbox : la ligne en collision peut appartenir à un autre registre
-    et précéder les événements de la séance cible. Cela n'annule aucun échange
-    déjà autorisé. Les sous-requêtes partagent une même instruction SQL ; elles
-    ne voient pas les quarantaines non encore commises et leur coût reste à mesurer.
+    lorsque seule une notification orpheline est présente. Après un callback
+    associé à une collision de clé ou à l'événement courant d'un registre publié
+    incohérent, suspendre dès le premier événement de toute l'Outbox :
+    l'événement manquant ou mal attribué peut ne pas appartenir au registre.
+    Cela n'annule aucun échange déjà autorisé. Les sous-requêtes partagent une
+    même instruction SQL ; elles ne voient pas les quarantaines non commises et
+    leur coût reste à mesurer. Sans callback, un refus ne crée pas cette barrière.
     """
     # UNION ALL accepte les doublons sans les charger en mémoire. La sous-requête
-    # de collision n'est pas corrélée à l'événement : si plusieurs signaux sont
-    # présents, celui de plus petit PK désigne une cause à examiner, pas l'unique.
+    # des causes globales n'est pas corrélée à l'événement : si plusieurs signaux
+    # sont présents, celui de plus petit PK désigne une cause à examiner, pas l'unique.
     avec_date = (
         SeancePublicationRegistry.objects.filter(quarantaine_pointage_at__isnull=False)
         .order_by()
@@ -1826,24 +1923,37 @@ def premiere_barriere_quarantaine_outbox() -> BarriereQuarantaineOutbox | None:
     )
     avec_notification = NotificationPointageEnQuarantaine.objects.order_by().values_list("registre_id", flat=True)
     suspects = avec_date.union(avec_notification, all=True)
-    collision = (
-        NotificationPointageEnQuarantaine.objects.filter(
-            motif=NotificationPointageEnQuarantaine.MOTIF_COLLISION_CLE_OUTBOX
+    causes_globales = NotificationPointageEnQuarantaine.objects.filter(
+        Q(
+            motif__in=[
+                NotificationPointageEnQuarantaine.MOTIF_COLLISION_CLE_OUTBOX,
+                NotificationPointageEnQuarantaine.MOTIF_HISTORIQUE_OUTBOX_INCOHERENT,
+            ]
         )
-        .order_by("pk")
-        .values("registre__seance_uuid")[:1]
-    )
+        | Q(historique_outbox_incoherent_observe=True)
+    ).order_by("pk")
     ligne = (
-        SyncOutboxEvent.objects.annotate(collision_cible=Subquery(collision))
-        .filter(Q(registre_id__in=suspects) | Q(collision_cible__isnull=False))
+        SyncOutboxEvent.objects.annotate(
+            cible_globale=Subquery(causes_globales.values("registre__seance_uuid")[:1]),
+            motif_global=Subquery(causes_globales.values("motif")[:1]),
+            historique_observe=Subquery(causes_globales.values("historique_outbox_incoherent_observe")[:1]),
+        )
+        .filter(Q(registre_id__in=suspects) | Q(cible_globale__isnull=False))
         .order_by("pk")
-        .values_list("pk", "registre__seance_uuid", "collision_cible")
+        .values_list("pk", "registre__seance_uuid", "cible_globale", "motif_global", "historique_observe")
         .first()
     )
     if not ligne:
         return None
     if ligne[2] is not None:
-        return BarriereQuarantaineOutbox(ligne[0], str(ligne[2]), suspension_globale_collision_cle=True)
+        return BarriereQuarantaineOutbox(
+            ligne[0],
+            str(ligne[2]),
+            suspension_globale_collision_cle=ligne[3] == NotificationPointageEnQuarantaine.MOTIF_COLLISION_CLE_OUTBOX,
+            suspension_globale_historique_outbox=(
+                bool(ligne[4]) or ligne[3] == NotificationPointageEnQuarantaine.MOTIF_HISTORIQUE_OUTBOX_INCOHERENT
+            ),
+        )
     return BarriereQuarantaineOutbox(ligne[0], str(ligne[1]))
 
 

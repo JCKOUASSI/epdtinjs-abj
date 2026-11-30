@@ -118,6 +118,12 @@ def test_collision_de_cloture_conserve_toutes_les_traces_et_protege_la_seance(
         if proprietaire == "meme_registre" and ancien_type == "SEANCE_CLOTUREE"
         else "CLE_OUTBOX_DEJA_UTILISEE"
     )
+    # Un événement futur sur le même registre constitue aussi une incohérence
+    # du courant. Les deux indicateurs peuvent alors coexister sur un signal.
+    barriere = sync_presences.premiere_barriere_quarantaine_outbox()
+    assert signal.historique_outbox_incoherent_observe is (proprietaire == "meme_registre")
+    assert barriere.suspension_globale_historique_outbox is (proprietaire == "meme_registre")
+    assert barriere.suspension_globale_collision_cle is (signal.motif == "CLE_OUTBOX_DEJA_UTILISEE")
     with pytest.raises(SeanceVerrouilleeError):
         verifier_seance_modifiable(registre, confirmer_seance_proche=True)
     assert _poster(client, registre, acces).status_code == 409

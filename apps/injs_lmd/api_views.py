@@ -80,6 +80,11 @@ def _reponse_outbox_suspendue(
         detail = (
             "Outbox suspendue localement dès son premier événement après collision de clé ; vérification nécessaire."
         )
+    elif barriere.suspension_globale_historique_outbox:
+        detail = (
+            "Outbox suspendue localement dès son premier événement après constat d'un historique incohérent "
+            "lors d'un callback ; vérification nécessaire."
+        )
     else:
         detail = "Flux Outbox suspendu à partir d'un événement en quarantaine ; vérification nécessaire."
     return JsonResponse(

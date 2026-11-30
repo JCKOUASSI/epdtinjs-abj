@@ -988,11 +988,14 @@ class NotificationPointageEnQuarantaine(models.Model):
     Sans identifiant de notification distant, les mêmes état et compteur sont
     dédupliqués par registre : il ne s'agit pas d'un journal de tous les appels.
     Le motif d'absence indique ce qui était visible juste avant ce nouveau
-    signal, pas le contenu ni la date d'un signal antérieur manquant.
+    signal, pas le contenu ni la date d'un signal antérieur manquant. Le marqueur
+    d'historique peut avoir été ajouté lors d'un rejeu du même couple : `recu_at`
+    n'établit donc pas la date de cette observation supplémentaire.
     """
 
     MOTIF_ABSENCE_NOTIFICATION_OBSERVEE = "QUARANTAINE_SANS_NOTIFICATION"
     MOTIF_COLLISION_CLE_OUTBOX = "CLE_OUTBOX_DEJA_UTILISEE"
+    MOTIF_HISTORIQUE_OUTBOX_INCOHERENT = "HISTORIQUE_OUTBOX_INCOHERENT"
 
     registre = models.ForeignKey(
         SeancePublicationRegistry,
@@ -1002,6 +1005,14 @@ class NotificationPointageEnQuarantaine(models.Model):
     etat_pointage = models.CharField(max_length=20, choices=SeancePublicationRegistry.EtatPointageExterne.choices)
     nb_pointages = models.PositiveIntegerField()
     motif = models.CharField(max_length=40)
+    historique_outbox_incoherent_observe = models.BooleanField(
+        default=False,
+        editable=False,
+        help_text=(
+            "Historique courant incohérent observé lors d'un callback de ce couple ; "
+            "l'observation peut dater d'un rejeu postérieur à recu_at."
+        ),
+    )
     recu_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -41,6 +41,11 @@ def _conflits(registre: SeancePublicationRegistry) -> list[str]:
             # Pas de payload ni de clé dans le diagnostic. Sans instantané
             # global, une transition intercalée peut produire un faux conflit.
             erreurs.append("EVENEMENT_REJEU_PUBLICATION_INDISPONIBLE_OU_INCOHERENT")
+    elif registre.statut in {"DEPUBLIEE", "ANNULEE"}:
+        try:
+            _evenement_rejeu_publication(registre)
+        except HistoriquePublicationIncoherent:
+            erreurs.append("EVENEMENT_COURANT_INACTIF_INDISPONIBLE_OU_INCOHERENT")
     en_quarantaine = registre.quarantaine_pointage_at is not None
     signaux = registre.notifications_pointage_quarantaine
     notifications = signaux.exists()
@@ -57,10 +62,19 @@ def _conflits(registre: SeancePublicationRegistry) -> list[str]:
         # Une absence constatée avant un nouveau signal ne signifie pas que ce
         # signal est le premier ni que son contenu reconstitue celui manquant.
         erreurs.append("QUARANTAINE_SANS_NOTIFICATION_OBSERVEE")
+    if notifications and signaux.filter(historique_outbox_incoherent_observe=True).exists():
+        # Observation sur un callback réel, éventuellement sur un rejeu du
+        # même couple après sa première réception ; elle n'est pas rétroactive.
+        erreurs.append("HISTORIQUE_OUTBOX_INCOHERENT_OBSERVE")
 
     if _est_cloture(registre):
         if registre.statut != "CLOTUREE" or registre.etat_pointage != "CLOTUREE":
             erreurs.append("ETATS_CLOTURE_INCOHERENTS")
+        if registre.statut == "CLOTUREE":
+            try:
+                _evenement_rejeu_publication(registre)
+            except HistoriquePublicationIncoherent:
+                erreurs.append("EVENEMENT_COURANT_CLOTURE_INDISPONIBLE_OU_INCOHERENT")
         try:
             payload = _snapshot_depuis_evenement_cloture(registre)
         except InstantaneClotureIndisponible:

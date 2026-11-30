@@ -25,4 +25,5 @@ def test_openapi_schema_accessible(api_client):
     assert b"/api/interop/outbox/livrer/" in resp.content
     assert b"InteropBarriereQuarantaine:" in resp.content
     assert b"suspension_globale_collision_cle:" in resp.content
+    assert b"suspension_globale_historique_outbox:" in resp.content
     assert b"Un conflit de rejeu ne suspend pas automatiquement l'Outbox" in resp.content

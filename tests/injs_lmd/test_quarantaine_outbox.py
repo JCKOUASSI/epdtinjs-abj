@@ -361,7 +361,11 @@ def test_la_premiere_de_plusieurs_quarantaines_et_un_verrou_sans_notification_re
     NotificationPointageEnQuarantaine.objects.filter(registre=suspect).delete()
     suspect.refresh_from_db()
     assert suspect.quarantaine_pointage_at is not None
-    SeancePublicationRegistry.objects.filter(pk=apres.registre_id).update(est_publiee_au_moins_une_fois=False)
+    # Le second cas exerce une quarantaine de brouillon, pas un registre
+    # prétendument actif avec événement courant incohérent (suspension globale).
+    SeancePublicationRegistry.objects.filter(pk=apres.registre_id).update(
+        statut="BROUILLON", est_publiee_au_moins_une_fois=False
+    )
     notifier_etat_pointage_depuis_presences_qr(str(apres.registre.seance_uuid), etat_pointage="CLOTUREE")
     page = client.get("/api/interop/evenements/?non_consommes=1", **acces)
     assert page.status_code == 200 and [e["id"] for e in page.json()["evenements"]] == [avant.pk]

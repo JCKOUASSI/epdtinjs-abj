@@ -119,13 +119,10 @@ def evenement_commis(db):
             registre = SeancePublicationRegistry.objects.create(
                 formation=formation, statut="PUBLIEE", est_publiee_au_moins_une_fois=True
             )
-            evenement = SyncOutboxEvent.objects.create(
-                registre=registre,
-                event_type="SEANCE_PUBLIEE",
-                seance_version=1,
-                idempotency_key="syget:fictif:" + token,
-                payload={"version": 1},
-            )
+            # Le registre de livraison est détaché d'une séance, mais il doit
+            # posséder un événement courant cohérent pour les tests qui le font
+            # aussi progresser par callback ou dépublication.
+            evenement = sync_presences._emettre_evenement_outbox(registre, "SEANCE_PUBLIEE")
             return evenement.pk, evenement.idempotency_key, formation.pk, type_formation.pk
 
     evenement_id, cle, formation_id, type_id = _seul_fil(creer)
@@ -2711,6 +2708,7 @@ def test_callbacks_quarantaine_concurrents_serialisent_et_conservent_les_signaux
     seance_publiee_commise, rejeu_identique
 ):
     _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
+    evenements_avant = list(SyncOutboxEvent.objects.filter(registre_id=registre_id).values_list("payload", flat=True))
     _preparer_brouillon_commis(registre_id, avec_trace=True)
     premier_dans_transaction = threading.Event()
     liberer = threading.Event()
@@ -2756,7 +2754,7 @@ def test_callbacks_quarantaine_concurrents_serialisent_et_conservent_les_signaux
     assert registre.est_verrouillee_par_pointage
     assert (registre.statut, registre.etat_pointage, registre.version) == ("BROUILLON", "AUCUN", 1)
     assert registre.dernier_payload == {"ancien": "fictif"}
-    assert list(registre.evenements_sync.values_list("payload", flat=True)) == [{"version": 1}]
+    assert list(registre.evenements_sync.values_list("payload", flat=True)) == evenements_avant
     assert not registre.instantanes_attendus.exists()
     signaux = list(
         registre.notifications_pointage_quarantaine.order_by("pk").values_list("etat_pointage", "nb_pointages")
@@ -3107,7 +3105,8 @@ def test_outbox_attend_callback_sur_son_registre_avant_dautoriser_la_tentative(
     """La décision attend le commit ou le rollback de la quarantaine du registre."""
     _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
     _preparer_brouillon_commis(registre_id, avec_trace=True)
-    evenement_id = SyncOutboxEvent.objects.get(registre_id=registre_id).pk
+    evenement_initial = SyncOutboxEvent.objects.get(registre_id=registre_id)
+    evenement_id, payload_initial = evenement_initial.pk, evenement_initial.payload
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     settings.SYGET_INTEROP_API_TOKEN = "jeton-outbox-postgres-fictif"
     callback_suspendu = threading.Event()
@@ -3177,7 +3176,7 @@ def test_outbox_attend_callback_sur_son_registre_avant_dautoriser_la_tentative(
     else:
         assert evenement.statut_livraison == "DELIVERED"
         if operation == "push":
-            assert resultat["delivered"] == 1 and transmissions == [{"version": 1}]
+            assert resultat["delivered"] == 1 and transmissions == [payload_initial]
             assert evenement.tentatives == 1 and not evenement.consomme_par_pull
         else:
             assert resultat[0] == 200 and evenement.consomme_par_pull
@@ -3290,7 +3289,8 @@ def test_tentative_admise_avant_quarantaine_peut_etre_envoyee_apres_son_commit(
     """Limite : une admission déjà donnée n'est pas une révocation distante."""
     _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
     _preparer_brouillon_commis(registre_id, avec_trace=True)
-    evenement_id = SyncOutboxEvent.objects.get(registre_id=registre_id).pk
+    evenement_initial = SyncOutboxEvent.objects.get(registre_id=registre_id)
+    evenement_id, payload_initial = evenement_initial.pk, evenement_initial.payload
     settings.PRESENCES_QR_WEBHOOK_SECRET = SECRET_TEST
     operation_suspendue = threading.Event()
     liberer = threading.Event()
@@ -3333,7 +3333,7 @@ def test_tentative_admise_avant_quarantaine_peut_etre_envoyee_apres_son_commit(
         finally:
             liberer.set()
         bilan = avenir.result(timeout=30)
-    assert transmissions == [{"version": 1}]
+    assert transmissions == [payload_initial]
     assert bilan["processed"] == bilan["delivered"] == 1
     assert bilan["suspendue_par_quarantaine"] is True
     evenement = SyncOutboxEvent.objects.get(pk=evenement_id)
@@ -3667,6 +3667,7 @@ def test_callbacks_concurrents_preservent_lobservation_de_notification_initialem
 
     _seance_id, _module_id, registre_id, identifiant = seance_publiee_commise
     date_fictive = datetime.datetime(2025, 1, 1, tzinfo=datetime.timezone.utc)
+    evenements_avant = list(SyncOutboxEvent.objects.filter(registre_id=registre_id).values_list("payload", flat=True))
 
     def preparer():
         SeancePublicationRegistry.objects.filter(pk=registre_id).update(quarantaine_pointage_at=date_fictive)
@@ -3742,7 +3743,7 @@ def test_callbacks_concurrents_preservent_lobservation_de_notification_initialem
     assert "QUARANTAINE_SANS_NOTIFICATION_OBSERVEE" in codes
     assert "QUARANTAINE_SANS_NOTIFICATION" not in codes
     assert registre.est_verrouillee_par_pointage
-    assert list(registre.evenements_sync.values_list("payload", flat=True)) == [{"version": 1}]
+    assert list(registre.evenements_sync.values_list("payload", flat=True)) == evenements_avant
 
 
 @pytest.mark.django_db
@@ -4375,3 +4376,226 @@ def test_audit_rejeu_en_lecture_seule_peut_observer_deux_versions(seance_publiee
     assert "EVENEMENT_REJEU_PUBLICATION_INDISPONIBLE_OU_INCOHERENT" in ligne["anomalies"]
     assert _seul_fil(lambda: audit._conflits(SeancePublicationRegistry.objects.get(pk=registre_id))) == []
     assert _seul_fil(lambda: SyncOutboxEvent.objects.get(pk=modification_id).seance_version) == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("operation", ["synchroniser", "modifier", "depublier", "regenerer", "callback"])
+@pytest.mark.parametrize("suppression_commise", [True, False])
+def test_transition_attend_la_suppression_ou_rollback_du_courant_sous_verrou(
+    seance_publiee_commise, operation, suppression_commise
+):
+    """Un écrivain participant verrouille le registre avant l'altération fictive."""
+    seance_id, module_id, registre_existant_id, _identifiant = seance_publiee_commise
+    # La fixture de livraison n'a pas de clé logique ; lui en donner une distincte
+    # évite une collision de rang avant même l'exercice de la garde Outbox.
+    _seul_fil(
+        lambda: SeancePublicationRegistry.objects.filter(pk=registre_existant_id).update(
+            cle_logique=f"cle-de-livraison-fictive-{registre_existant_id}"
+        )
+    )
+    cible_id, registre_id, publication_id = _creer_publication_rejeu_commise(seance_id, module_id)
+    avant_registre = _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).values().get())
+    avant_cible = _seul_fil(lambda: Seance.objects.filter(pk=cible_id).values().get())
+    suppression_prete = threading.Event()
+    liberer = threading.Event()
+    pids = [queue.Queue(maxsize=1), queue.Queue(maxsize=1)]
+
+    def supprimer_evenement():
+        def operation_suppression():
+            try:
+                with transaction.atomic():
+                    pids[0].put(connection.connection.get_backend_pid())
+                    SeancePublicationRegistry.objects.select_for_update().get(pk=registre_id)
+                    SyncOutboxEvent.objects.filter(pk=publication_id).delete()
+                    suppression_prete.set()
+                    if not liberer.wait(timeout=8):
+                        raise TimeoutError("Le test n'a pas libéré la suppression fictive.")
+                    if not suppression_commise:
+                        raise RuntimeError("rollback suppression fictive")
+            except RuntimeError as exc:
+                assert not suppression_commise and str(exc) == "rollback suppression fictive"
+                return "rollback"
+            return "commit"
+
+        return _dans_fil(operation_suppression)
+
+    def tenter_transition():
+        def operer():
+            pids[1].put(connection.connection.get_backend_pid())
+            try:
+                with transaction.atomic():
+                    registre = SeancePublicationRegistry.objects.select_for_update().get(pk=registre_id)
+                    cible = Seance.objects.get(pk=cible_id)
+                    if operation == "synchroniser":
+                        sync_presences.synchroniser_snapshot_registre(cible, registre_existant=registre)
+                    elif operation == "modifier":
+                        cible.salle_nom = "Changement dans la course fictive"
+                        cible.save(update_fields=["salle_nom"])
+                        enregistrer_modification_seance(cible, confirmer_seance_proche=True)
+                    elif operation == "depublier":
+                        depublier_seance(registre, confirmer_seance_proche=True)
+                    elif operation == "regenerer":
+                        preparer_regeneration_groupe(cible.groupe_id)
+                        # La préparation ne doit jamais être commise seule ;
+                        # annuler volontairement pour ce test de sa garde.
+                        raise RuntimeError("rollback preparation fictive")
+                    else:
+                        resultat = notifier_etat_pointage_depuis_presences_qr(
+                            str(registre.seance_uuid), etat_pointage="OUVERTE_EN_COURS", nb_pointages=1
+                        )
+                        if isinstance(resultat, sync_presences.CallbackEnQuarantaine):
+                            return "quarantaine"
+            except sync_presences.HistoriquePublicationIncoherent:
+                return "refuse"
+            except RuntimeError as exc:
+                assert operation == "regenerer" and str(exc) == "rollback preparation fictive"
+            return "autorise"
+
+        return _dans_fil(operer)
+
+    with ThreadPoolExecutor(max_workers=2) as executeur:
+        premier = executeur.submit(supprimer_evenement)
+        try:
+            assert suppression_prete.wait(timeout=8)
+            bloqueur = pids[0].get(timeout=8)
+            second = executeur.submit(tenter_transition)
+            bloque = pids[1].get(timeout=8)
+            assert _attendre_blocage(bloque, bloqueur), "La transition n'attend pas le verrou du registre."
+        finally:
+            liberer.set()
+        assert premier.result(timeout=30) == ("commit" if suppression_commise else "rollback")
+        resultat = second.result(timeout=30)
+
+    registre = _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id))
+    if suppression_commise:
+        assert resultat == ("quarantaine" if operation == "callback" else "refuse")
+        apres = _seul_fil(lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).values().get())
+        for champ in ("quarantaine_pointage_at", "updated_at"):
+            apres.pop(champ)
+            avant_registre.pop(champ)
+        assert apres == avant_registre
+        assert _seul_fil(lambda: Seance.objects.filter(pk=cible_id).values().get()) == avant_cible
+        assert not _seul_fil(lambda: SyncOutboxEvent.objects.filter(pk=publication_id).exists())
+        assert _seul_fil(lambda: registre.notifications_pointage_quarantaine.count()) == int(operation == "callback")
+        if operation == "callback":
+            notification = _seul_fil(lambda: registre.notifications_pointage_quarantaine.get())
+            assert notification.motif == "HISTORIQUE_OUTBOX_INCOHERENT"
+            barriere = _seul_fil(sync_presences.premiere_barriere_quarantaine_outbox)
+            assert barriere.suspension_globale_historique_outbox and barriere.seance_uuid == str(registre.seance_uuid)
+    else:
+        assert resultat == "autorise"
+        assert _seul_fil(lambda: SyncOutboxEvent.objects.filter(pk=publication_id).exists())
+        assert not registre.est_en_quarantaine
+        if operation in {"modifier", "depublier"}:
+            assert registre.version == 2
+        elif operation == "callback":
+            assert (registre.version, registre.etat_pointage, registre.nb_pointages_signales) == (
+                1,
+                "OUVERTE_EN_COURS",
+                1,
+            )
+            assert _seul_fil(lambda: registre.instantanes_attendus.filter(motif="DEBUT_POINTAGE").count()) == 1
+        else:
+            assert registre.version == 1
+
+
+@pytest.mark.django_db
+def test_suppression_directe_apres_controle_peut_encore_masquer_lhistorique(seance_publiee_commise, monkeypatch):
+    """Limite délibérément reproduite : l'écriture directe ignore le verrou du registre."""
+    from apps.injs_lmd.management.commands.auditer_historiques_interop import _conflits
+
+    seance_id, module_id, _registre_id, _identifiant = seance_publiee_commise
+    cible_id, registre_id, publication_id = _creer_publication_rejeu_commise(seance_id, module_id)
+    controle_termine = threading.Event()
+    liberer = threading.Event()
+    controle_original = sync_presences._evenement_rejeu_publication
+
+    def intercaler(registre):
+        evenement = controle_original(registre)
+        if registre.pk == registre_id:
+            controle_termine.set()
+            if not liberer.wait(timeout=8):
+                raise TimeoutError("Le test n'a pas libéré la modification.")
+        return evenement
+
+    monkeypatch.setattr(sync_presences, "_evenement_rejeu_publication", intercaler)
+
+    def modifier():
+        def operation():
+            with transaction.atomic():
+                SeancePublicationRegistry.objects.select_for_update().get(pk=registre_id)
+                cible = Seance.objects.get(pk=cible_id)
+                cible.salle_nom = "Changement après contrôle fictif"
+                cible.save(update_fields=["salle_nom"])
+                return enregistrer_modification_seance(cible, confirmer_seance_proche=True).pk
+
+        return _dans_fil(operation)
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(modifier)
+        try:
+            assert controle_termine.wait(timeout=8)
+            # Ici l'écrivain contourne délibérément les services et le registre.
+            assert _seul_fil(lambda: SyncOutboxEvent.objects.filter(pk=publication_id).delete())[0] == 1
+        finally:
+            liberer.set()
+        evenement_suivant_id = avenir.result(timeout=30)
+
+    registre = _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id))
+    assert (registre.statut, registre.version) == ("MODIFIEE", 2)
+    assert _seul_fil(lambda: list(registre.evenements_sync.values_list("pk", flat=True))) == [evenement_suivant_id]
+    assert _seul_fil(lambda: _conflits(registre)) == []
+    assert not registre.est_en_quarantaine
+
+
+@pytest.mark.django_db
+def test_acquittement_etranger_deja_admis_peut_suivre_quarantaine_historique(
+    seance_publiee_commise, settings, monkeypatch
+):
+    """La suspension globale nouvelle ne révoque pas une admission déjà donnée."""
+    seance_id, module_id, registre_etranger_id, _identifiant = seance_publiee_commise
+    _cible_id, registre_id, publication_id = _creer_publication_rejeu_commise(seance_id, module_id)
+    _seul_fil(lambda: SyncOutboxEvent.objects.filter(pk=publication_id).delete())
+    evenement_etranger_id = _seul_fil(lambda: SyncOutboxEvent.objects.get(registre_id=registre_etranger_id).pk)
+    identifiant = str(_seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id).seance_uuid))
+    settings.SYGET_INTEROP_API_TOKEN = "jeton-historique-postgres-fictif"
+    barriere_lue = threading.Event()
+    liberer = threading.Event()
+    originale = interop_api.premiere_barriere_quarantaine_outbox
+
+    def barriere_suspendue():
+        resultat = originale()
+        assert resultat is None
+        barriere_lue.set()
+        if not liberer.wait(timeout=8):
+            raise TimeoutError("Le test n'a pas libéré l'acquittement.")
+        return resultat
+
+    monkeypatch.setattr(interop_api, "premiere_barriere_quarantaine_outbox", barriere_suspendue)
+
+    def acquitter():
+        return _dans_fil(
+            lambda: Client()
+            .post(
+                f"/api/interop/evenements/{evenement_etranger_id}/acquitter/",
+                HTTP_AUTHORIZATION="Bearer jeton-historique-postgres-fictif",
+            )
+            .status_code
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as executeur:
+        avenir = executeur.submit(acquitter)
+        try:
+            assert barriere_lue.wait(timeout=8)
+            resultat = _seul_fil(
+                lambda: notifier_etat_pointage_depuis_presences_qr(identifiant, etat_pointage="CLOTUREE")
+            )
+            assert isinstance(resultat, sync_presences.CallbackEnQuarantaine)
+            barriere = _seul_fil(sync_presences.premiere_barriere_quarantaine_outbox)
+            assert barriere.suspension_globale_historique_outbox and barriere.seance_uuid == identifiant
+        finally:
+            liberer.set()
+        assert avenir.result(timeout=30) == 200
+    evenement = _seul_fil(lambda: SyncOutboxEvent.objects.get(pk=evenement_etranger_id))
+    assert evenement.consomme_par_pull and evenement.statut_livraison == "DELIVERED"
+    assert _seul_fil(lambda: SeancePublicationRegistry.objects.get(pk=registre_id).est_en_quarantaine)

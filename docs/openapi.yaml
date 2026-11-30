@@ -132,9 +132,13 @@ paths:
         sans date associée), ou présentant certaines incohérences d'état ou de photographie,
         reçoit 409 et déclenche une protection conservatoire. Lors d'une première
         clôture, une clé Outbox déjà occupée constatée à l'émission annule aussi la
-        transition et met le signal en quarantaine ; le flux local est alors suspendu
-        dès son premier événement. Ce n'est pas un contrôle exhaustif des historiques.
-        Le couple état/compteur normalisé est conservé, sans appliquer la transition ni
+        transition et met le signal en quarantaine. Un événement courant manquant ou
+        incohérent, y compris après dépublication, annulation ou clôture, met le
+        callback en quarantaine sans faire avancer la séance. L'observation est portée
+        par le signal reçu, même si un autre motif est prioritaire ; le flux local est
+        alors suspendu dès son premier événement visible. Ce contrôle est partiel et
+        ne vérifie pas toutes les versions anciennes. Le couple état/compteur normalisé
+        est conservé, sans appliquer la transition ni
         réécrire les traces existantes ou inventer une date manquante. Les couples
         identiques sont dédupliqués faute d'identifiant distant.
         La réponse mise_en_quarantaine=true et resume_enregistre=true indique ce chemin,
@@ -219,9 +223,11 @@ paths:
         existant sans resynchroniser le registre. Des incohérences de version,
         de type ou de métadonnées sont refusées en 409 sans réparation. Ce contrôle
         est partiel : un succès ne prouve ni l'absence de modification hors service
-        ni la réception par Présences QR. Un conflit de rejeu ne suspend pas
-        automatiquement l'Outbox, ne crée pas de quarantaine et ne bloque pas
-        nécessairement les autres transitions de la séance.
+        ni la réception par Présences QR. Un conflit de rejeu ou d'une autre
+        transition ne crée pas de notification de callback et ne suspend pas
+        automatiquement l'Outbox. Les transitions couvertes recontrôlent l'événement
+        courant ; un callback effectivement reçu peut conserver la contradiction
+        en quarantaine et suspendre localement la livraison après son commit.
       security:
         - interopBearer: []
         - interopHeader: []
@@ -334,9 +340,11 @@ paths:
         préfixe est épuisé, à la barrière ou au-delà, 409 sans événements ; un
         changement de barrière en cours de construction est aussi refusé. Les
         événements déjà livrés ou acquittés comptent pour cette barrière.
-        Après une collision de clé constatée lors d'un callback, la suspension
-        locale commence dès le premier événement de toute l'Outbox, y compris
-        les autres registres ; un indicateur distingue cette frontière globale.
+        Après une collision de clé ou un historique Outbox incohérent constaté
+        lors d'un callback, la suspension locale commence dès le premier événement
+        visible de toute l'Outbox, y compris les autres registres. Des indicateurs
+        distinguent ces causes de frontière globale ; une transaction annulée ne
+        conserve pas la protection, et l'absence d'événement ne fournit aucun ID.
 
         Ce comportement ne révoque pas une réponse déjà autorisée. L'ID n'est pas
         un ordre de commit : un événement commis tardivement peut être manqué par
@@ -379,8 +387,9 @@ paths:
       summary: Acquittement pull local d'un événement
       description: |
         Acquittement interdit à partir de la frontière de quarantaine, même pour
-        un autre registre. Après une collision de clé constatée par callback, la
-        frontière est le premier événement de toute l'Outbox. Les acquittements
+        un autre registre. Après une collision de clé ou une incohérence d'historique
+        Outbox constatée par callback, la frontière est le premier événement visible
+        de toute l'Outbox. Les acquittements
         antérieurs ou déjà autorisés sur d'autres registres ne sont pas rétractés.
         Le statut est partagé avec le push.
       security:
@@ -409,8 +418,9 @@ paths:
       summary: Relancer la livraison push locale
       description: |
         Une quarantaine peut arrêter le lot au premier événement concerné ; une
-        collision de clé constatée par callback suspend localement dès le premier
-        événement de toute l'Outbox. Les compteurs du 409 incluent les tentatives
+        collision de clé ou une incohérence d'historique Outbox constatée par
+        callback suspend localement dès le premier événement visible de toute
+        l'Outbox. Les compteurs du 409 incluent les tentatives
         déjà effectuées avant l'arrêt. Les envois admis avant la quarantaine peuvent
         encore être en vol. Aucun
         protocole de reprise, d'ordre strict ou de traitement distant n'est validé.
@@ -692,9 +702,11 @@ components:
       required: [evenement_id, seance_uuid]
       description: |
         Frontière locale et séance en quarantaine à examiner. Normalement l'ID
-        appartient à cette séance. En suspension globale pour collision, l'ID
-        est seulement le premier de l'Outbox, pas nécessairement lié à la séance.
-        Plusieurs collisions peuvent exister : l'UUID indique une cause à examiner.
+        appartient à cette séance. En suspension globale pour collision ou historique
+        Outbox incohérent, l'ID est seulement le premier visible de l'Outbox, pas
+        nécessairement lié à la séance. Plusieurs causes peuvent exister : l'UUID
+        indique une cause à examiner. Les indicateurs n'établissent ni l'heure de
+        détection, ni une revue exhaustive, ni une suspension des échanges déjà admis.
       properties:
         evenement_id: {type: integer, minimum: 1}
         seance_uuid: {type: string, format: uuid}
@@ -702,6 +714,10 @@ components:
           type: boolean
           enum: [true]
           description: Présent uniquement si une collision de clé constatée par callback suspend toute l'Outbox locale.
+        suspension_globale_historique_outbox:
+          type: boolean
+          enum: [true]
+          description: Présent uniquement si une notification conserve l'observation d'un historique Outbox incohérent et suspend toute l'Outbox locale.
     InteropBarriereConflit:
       type: object
       required: [detail, suspendue_par_quarantaine, barriere_quarantaine]

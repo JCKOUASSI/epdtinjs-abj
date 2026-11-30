@@ -443,6 +443,12 @@ class RelancerOutboxUIView(RoleProtectedMixin, View):
                     f"après collision de clé pour la séance {barriere['seance_uuid']} "
                     "(l'événement frontière n'est pas nécessairement la cause)"
                 )
+            elif barriere.get("suspension_globale_historique_outbox"):
+                prefixe = (
+                    f"Suspension globale locale dès le premier événement #{barriere['evenement_id']} "
+                    f"après constat d'un historique incohérent lors d'un callback pour la séance "
+                    f"{barriere['seance_uuid']} (l'événement frontière n'est pas nécessairement la cause)"
+                )
             else:
                 prefixe = f"Outbox suspendue à l'événement #{barriere['evenement_id']}"
             messages.warning(

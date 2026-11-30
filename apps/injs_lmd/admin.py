@@ -148,8 +148,15 @@ class SeancePublicationRegistryAdmin(HistoriqueInteropLectureSeuleAdmin):
 
 @admin.register(NotificationPointageEnQuarantaine)
 class NotificationPointageEnQuarantaineAdmin(HistoriqueInteropLectureSeuleAdmin):
-    list_display = ("registre", "etat_pointage", "nb_pointages", "motif", "recu_at")
-    list_filter = ("motif", "etat_pointage")
+    list_display = (
+        "registre",
+        "etat_pointage",
+        "nb_pointages",
+        "motif",
+        "historique_outbox_incoherent_observe",
+        "recu_at",
+    )
+    list_filter = ("motif", "etat_pointage", "historique_outbox_incoherent_observe")
     search_fields = ("registre__seance_uuid",)
 
 

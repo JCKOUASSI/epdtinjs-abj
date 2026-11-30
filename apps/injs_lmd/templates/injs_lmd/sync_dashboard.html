@@ -44,6 +44,10 @@
     Suspension globale locale de l'Outbox dès le premier événement #{{ barriere_quarantaine_outbox.evenement_id }}
     après collision de clé pour la séance {{ barriere_quarantaine_outbox.seance_uuid }}.
     Cet événement frontière n'est pas nécessairement lié à cette séance.
+    {% elif barriere_quarantaine_outbox.suspension_globale_historique_outbox %}
+    Suspension globale locale de l'Outbox dès le premier événement #{{ barriere_quarantaine_outbox.evenement_id }}
+    après constat d'un historique incohérent lors d'un callback pour la séance {{ barriere_quarantaine_outbox.seance_uuid }}.
+    Cet événement frontière n'est pas nécessairement lié à cette séance.
     {% else %}
     Outbox suspendue à partir de l'événement #{{ barriere_quarantaine_outbox.evenement_id }}
     (séance {{ barriere_quarantaine_outbox.seance_uuid }}).
