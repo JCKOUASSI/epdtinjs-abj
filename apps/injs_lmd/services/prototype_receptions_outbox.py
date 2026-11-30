@@ -1,8 +1,9 @@
 """Prototype local de réceptions par consommateur, réservé aux tests PostgreSQL.
 
-Pas d'API, d'authentification, de bail ou de vérification du destinataire. La
-suspension globale expérimentale ne sérialise pas toutes les quarantaines. Ce
-module n'est pas un protocole de livraison et ne doit pas raccorder INJS.
+Pas d'API, d'authentification, de réservation dans la lecture ou de vérification
+du destinataire. La suspension globale expérimentale ne sérialise pas toutes les
+quarantaines. Ce module n'est pas un protocole de livraison et ne doit pas
+raccorder INJS.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from django.db import connections, transaction
 from django.db.models import Exists, OuterRef
 
 from apps.injs_lmd.models import (
+    BailOutboxPrototype,
     ConsommateurOutboxPrototype,
     NotificationPointageEnQuarantaine,
     ReceptionOutboxPrototype,
@@ -33,6 +35,10 @@ class DonneePrototypeInconnue(ValueError):
 
 class PrototypeOutboxQuarantaine(RuntimeError):
     """Suspension conservatrice de tout le prototype pour une quarantaine visible."""
+
+
+class PrototypeOutboxBailExistant(RuntimeError):
+    """La déclaration directe est interdite lorsqu'un bail fictif existe."""
 
 
 def _connexion(*, database):
@@ -131,8 +137,11 @@ def declarer_reception(consommateur_uuid, evenement_uuid, *, database):
     Aucun appelant n'est authentifié et aucune lecture préalable n'est exigée.
     L'unicité concerne seulement le couple consommateur / UUID d'événement. Le
     verrou et la FK protègent l'événement déclaré dans les scénarios testés, pas
-    les événements non déclarés ni une suppression/recréation hors protocole.
-    Le contrôle de quarantaine n'est pas une sérialisation globale.
+    les événements sans déclaration ni bail ou une suppression/recréation hors protocole.
+    Un bail existant interdit cette voie, même expiré ou déjà acquitté : le rejeu
+    doit alors utiliser la génération du bail. Une ancienne version ou une
+    écriture directe peuvent contourner cette garde. Le contrôle de quarantaine
+    n'est pas une sérialisation globale.
     """
     _uuid(consommateur_uuid, "consommateur_uuid")
     _uuid(evenement_uuid, "evenement_uuid")
@@ -150,6 +159,12 @@ def declarer_reception(consommateur_uuid, evenement_uuid, *, database):
         )
         if evenement_verrouille is None:
             raise DonneePrototypeInconnue("Événement fictif introuvable.")
+        if (
+            BailOutboxPrototype.objects.using(database)
+            .filter(consommateur=consommateur, evenement_id=evenement_verrouille)
+            .exists()
+        ):
+            raise PrototypeOutboxBailExistant("Utiliser le service de bail fictif pour cet événement.")
         _reception, cree = ReceptionOutboxPrototype.objects.using(database).get_or_create(
             consommateur=consommateur, evenement_id=evenement_verrouille
         )

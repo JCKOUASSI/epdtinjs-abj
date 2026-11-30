@@ -1147,3 +1147,32 @@ class ReceptionOutboxPrototype(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["consommateur", "evenement"], name="uniq_outbox_proto_reception")
         ]
+
+
+class BailOutboxPrototype(models.Model):
+    """Bail fictif par événement et consommateur ; ni identité ni livraison réelles.
+
+    La FK bloque certaines suppressions dès la revendication, mais les événements
+    non revendiqués et les écritures hors protocole ne sont pas protégés.
+    """
+
+    consommateur = models.ForeignKey(ConsommateurOutboxPrototype, on_delete=models.PROTECT, related_name="baux")
+    evenement = models.ForeignKey(
+        SyncOutboxEvent,
+        to_field="event_uuid",
+        db_column="evenement_uuid",
+        on_delete=models.PROTECT,
+        related_name="baux_prototype",
+    )
+    identifiant = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    generation = models.PositiveBigIntegerField(default=1)
+    expire_le = models.DateTimeField()
+    reception_declaree_le = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Bail Outbox expérimental"
+        verbose_name_plural = "Baux Outbox expérimentaux"
+        constraints = [
+            models.UniqueConstraint(fields=["consommateur", "evenement"], name="uniq_outbox_proto_bail"),
+            models.CheckConstraint(check=models.Q(generation__gte=1), name="ck_outbox_proto_bail_generation"),
+        ]
