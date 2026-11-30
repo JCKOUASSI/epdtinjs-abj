@@ -68,10 +68,15 @@ from apps.injs_lmd.services.sync_presences import (
     publier_seance,
 )
 from shared.formations_scope import queryset_formations_entieres, utilisateur_voit_toutes_les_formations
+from shared.utils.json_limites import profondeur_json_excessive
 
 
 def _json_body(request: HttpRequest) -> dict[str, Any]:
     if not request.body:
+        return {}
+    if profondeur_json_excessive(request.body):
+        # Borne déterministe avant décodage : le décodeur peut accepter ou
+        # refuser une imbrication extrême selon la version de Python.
         return {}
     try:
         body = json.loads(request.body.decode("utf-8"))

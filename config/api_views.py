@@ -18,10 +18,15 @@ from shared.formations_scope import (
     queryset_formations_entieres,
     queryset_seances,
 )
+from shared.utils.json_limites import profondeur_json_excessive
 
 
 def _json_body(request) -> dict:
     if not request.body:
+        return {}
+    if profondeur_json_excessive(request.body):
+        # Borne déterministe avant décodage : le comportement du décodeur sur
+        # une imbrication extrême dépend de la version de Python.
         return {}
     try:
         return json.loads(request.body.decode("utf-8"))
