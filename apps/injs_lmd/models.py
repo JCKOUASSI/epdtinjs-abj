@@ -1122,9 +1122,9 @@ class ConsommateurOutboxPrototype(models.Model):
 class ReceptionOutboxPrototype(models.Model):
     """Déclaration de réception simulée, distincte de l'acquittement historique.
 
-    L'UUID n'est volontairement pas une FK vers l'Outbox : cette étape n'impose
-    pas une nouvelle politique de suppression aux parcours existants. Elle ne
-    protège donc PAS les événements ou l'historique contre leur suppression.
+    La FK bloque certaines suppressions de l'événement référencé tant que la
+    déclaration existe. Elle ne conserve ni les événements encore non déclarés
+    ni un historique immuable. Elle affecte aussi les suppressions legacy.
     """
 
     consommateur = models.ForeignKey(
@@ -1132,12 +1132,18 @@ class ReceptionOutboxPrototype(models.Model):
         on_delete=models.PROTECT,
         related_name="receptions",
     )
-    evenement_uuid = models.UUIDField()
+    evenement = models.ForeignKey(
+        SyncOutboxEvent,
+        to_field="event_uuid",
+        db_column="evenement_uuid",
+        on_delete=models.PROTECT,
+        related_name="receptions_prototype",
+    )
     declaree_le = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         verbose_name = "Réception Outbox expérimentale"
         verbose_name_plural = "Réceptions Outbox expérimentales"
         constraints = [
-            models.UniqueConstraint(fields=["consommateur", "evenement_uuid"], name="uniq_outbox_proto_reception")
+            models.UniqueConstraint(fields=["consommateur", "evenement"], name="uniq_outbox_proto_reception")
         ]

@@ -10,9 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from django.db import connection, transaction
-from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
 
 from apps.injs_lmd.models import (
     ConsommateurOutboxPrototype,
@@ -115,34 +113,34 @@ def test_page_pleine_se_repete_jusqua_une_declaration_sans_progres_automatique(c
 
 
 @pytest.mark.django_db
-def test_une_declaration_nest_pas_une_preuve_de_lecture_et_la_quarantaine_nest_pas_appliquee(contexte):
-    event_id, premier, second, event_uuid, registre_id = contexte
-    _seul_fil(
-        lambda: SeancePublicationRegistry.objects.filter(pk=registre_id).update(quarantaine_pointage_at=timezone.now())
-    )
+def test_une_declaration_nest_pas_une_preuve_de_lecture(contexte):
+    event_id, premier, second, event_uuid, _ = contexte
     # Aucun appel de lecture pour le premier : le prototype accepte quand même
     # sa déclaration. Il ne doit jamais être connecté à une API en l'état.
     assert _declarer(premier, event_uuid)
     assert _lire(second) == [(event_id, event_uuid)]
-    assert SeancePublicationRegistry.objects.get(pk=registre_id).quarantaine_pointage_at is not None
 
 
 @pytest.mark.django_db
-def test_les_uuid_reutilises_apres_suppression_peuvent_etre_masques(contexte):
+def test_une_fk_differee_ne_rend_pas_immuable_un_uuid_reutilise_hors_protocole(contexte):
     event_id, premier, second, event_uuid, registre_id = contexte
     assert _declarer(premier, event_uuid)
 
     def remplacer_artificiellement():
-        SyncOutboxEvent.objects.filter(pk=event_id).delete()
-        return SyncOutboxEvent.objects.create(
-            registre_id=registre_id,
-            event_uuid=event_uuid,
-            event_type="SEANCE_MODIFIEE",
-            idempotency_key="uuid-reutilise-" + uuid.uuid4().hex,
-        ).pk
+        # Contourne PROTECT ORM : suppression SQL et réinsertion du même UUID
+        # dans la même transaction avant validation de la FK différée PostgreSQL.
+        with transaction.atomic():
+            with connection.cursor() as curseur:
+                curseur.execute("DELETE FROM injs_lmd_syncoutboxevent WHERE id = %s", [event_id])
+            return SyncOutboxEvent.objects.create(
+                registre_id=registre_id,
+                event_uuid=event_uuid,
+                event_type="SEANCE_MODIFIEE",
+                idempotency_key="uuid-reutilise-" + uuid.uuid4().hex,
+            ).pk
 
     nouvel_id = _seul_fil(remplacer_artificiellement)
-    assert _lire(premier) == []  # ancienne déclaration orpheline, ce n'est pas une garantie de conservation
+    assert _lire(premier) == []  # la déclaration précédente masque le remplacement artificiel
     assert _lire(second) == [(nouvel_id, event_uuid)]
 
 
@@ -191,24 +189,16 @@ def test_sans_curseur_un_commit_tardif_redevient_visible_sous_les_hypotheses_du_
 
 
 @pytest.mark.django_db
-def test_declarations_concurrentes_du_meme_couple_restent_uniques(contexte, monkeypatch):
+def test_declarations_concurrentes_du_meme_couple_restent_uniques(contexte):
     _, premier, _, event_uuid, _ = contexte
     barriere = threading.Barrier(2, timeout=8)
-    originale = QuerySet.create
 
-    def creer_apres_rendez_vous(queryset, **kwargs):
-        if queryset.model is ReceptionOutboxPrototype:
-            barriere.wait()
-        return originale(queryset, **kwargs)
+    def declarer(_):
+        barriere.wait()
+        return _dans_fil(lambda: prototype.declarer_reception(premier, event_uuid, database="default"))
 
-    monkeypatch.setattr(QuerySet, "create", creer_apres_rendez_vous)
     with ThreadPoolExecutor(max_workers=2) as executeur:
-        resultats = list(
-            executeur.map(
-                lambda _: _dans_fil(lambda: prototype.declarer_reception(premier, event_uuid, database="default")),
-                range(2),
-            )
-        )
+        resultats = list(executeur.map(declarer, range(2)))
     assert sorted(resultats) == [False, True]
     assert _seul_fil(lambda: ReceptionOutboxPrototype.objects.count()) == 1
 
@@ -269,7 +259,7 @@ def test_migration_additive_preserve_legacy_mais_son_rollback_efface_le_prototyp
         assert SyncOutboxEvent.objects.filter(pk=evenement.pk).values().get() == avant
         assert not ConsommateurOutboxPrototype.objects.exists() and not ReceptionOutboxPrototype.objects.exists()
         consommateur = ConsommateurOutboxPrototype.objects.create(nom="prototype-fictif")
-        ReceptionOutboxPrototype.objects.create(consommateur=consommateur, evenement_uuid=evenement.event_uuid)
+        ReceptionOutboxPrototype.objects.create(consommateur=consommateur, evenement_id=evenement.event_uuid)
         # Revenir à 0005 détruit ces tables ; la remontée ne reconstitue rien.
         MigrationExecutor(connection).migrate([("injs_lmd", "0005_observation_historique_outbox")])
         MigrationExecutor(connection).migrate([("injs_lmd", "0006_outbox_consommateurs_prototype")])

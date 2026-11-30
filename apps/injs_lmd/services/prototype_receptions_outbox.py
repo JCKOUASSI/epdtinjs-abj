@@ -1,8 +1,8 @@
 """Prototype local de réceptions par consommateur, réservé aux tests PostgreSQL.
 
-Pas d'API, d'authentification, de bail, de vérification du destinataire ou de
-prise en compte de la quarantaine. Ce module n'est pas un protocole de livraison
-et ne doit pas être utilisé pour raccorder INJS ou reprendre des échanges.
+Pas d'API, d'authentification, de bail ou de vérification du destinataire. La
+suspension globale expérimentale ne sérialise pas toutes les quarantaines. Ce
+module n'est pas un protocole de livraison et ne doit pas raccorder INJS.
 """
 
 from __future__ import annotations
@@ -14,7 +14,13 @@ from django.conf import settings
 from django.db import connections, transaction
 from django.db.models import Exists, OuterRef
 
-from apps.injs_lmd.models import ConsommateurOutboxPrototype, ReceptionOutboxPrototype, SyncOutboxEvent
+from apps.injs_lmd.models import (
+    ConsommateurOutboxPrototype,
+    NotificationPointageEnQuarantaine,
+    ReceptionOutboxPrototype,
+    SeancePublicationRegistry,
+    SyncOutboxEvent,
+)
 
 
 class PrototypeOutboxDesactive(RuntimeError):
@@ -23,6 +29,10 @@ class PrototypeOutboxDesactive(RuntimeError):
 
 class DonneePrototypeInconnue(ValueError):
     """Un consommateur ou événement fictif n'existe pas."""
+
+
+class PrototypeOutboxQuarantaine(RuntimeError):
+    """Suspension conservatrice de tout le prototype pour une quarantaine visible."""
 
 
 def _connexion(*, database):
@@ -54,6 +64,24 @@ def _verifier_isolation(connexion):
             raise PrototypeOutboxDesactive("Le prototype exige l'isolation READ COMMITTED.")
 
 
+def _verifier_absence_quarantaine(*, database):
+    """Suspendre tout le prototype si une trace de quarantaine est visible.
+
+    Une seule instruction SQL examine dates et notifications, y compris une
+    notification sans date ou un registre sans événement. Ce contrôle ne prend
+    pas un verrou global partagé avec les callbacks et ne révoque rien en vol.
+    """
+    dates = (
+        SeancePublicationRegistry.objects.using(database)
+        .filter(quarantaine_pointage_at__isnull=False)
+        .order_by()
+        .values_list("pk", flat=True)
+    )
+    signaux = NotificationPointageEnQuarantaine.objects.using(database).order_by().values_list("registre_id", flat=True)
+    if dates.union(signaux, all=True).exists():
+        raise PrototypeOutboxQuarantaine("Prototype suspendu : une quarantaine est visible.")
+
+
 def _uuid(valeur, nom):
     if not isinstance(valeur, UUID):
         raise ValueError(f"{nom} doit être un UUID.")
@@ -73,6 +101,8 @@ def lister_non_recus(consommateur_uuid, *, database, limite=300):
     Le résultat est limité et peut répéter une page entière. Aucun curseur n'est
     conservé : un petit ID commis plus tard peut être retrouvé au passage suivant
     seulement si la ligne est conservée et les recherches finissent par l'atteindre.
+    Toute quarantaine visible aux contrôles suspend le prototype, mais une
+    quarantaine commise après le dernier contrôle peut précéder le retour de la page.
     """
     _uuid(consommateur_uuid, "consommateur_uuid")
     if type(limite) is not int or not 1 <= limite <= 300:
@@ -80,25 +110,29 @@ def lister_non_recus(consommateur_uuid, *, database, limite=300):
     connexion = _connexion(database=database)
     _verifier_isolation(connexion)
     consommateur = _consommateur(consommateur_uuid, database)
+    _verifier_absence_quarantaine(database=database)
     receptions = ReceptionOutboxPrototype.objects.using(database).filter(
-        consommateur_id=consommateur.pk, evenement_uuid=OuterRef("event_uuid")
+        consommateur_id=consommateur.pk, evenement_id=OuterRef("event_uuid")
     )
-    return list(
+    page = list(
         SyncOutboxEvent.objects.using(database)
         .annotate(deja_declare=Exists(receptions))
         .filter(deja_declare=False)
         .order_by("pk")
         .values_list("pk", "event_uuid")[:limite]
     )
+    _verifier_absence_quarantaine(database=database)
+    return page
 
 
 def declarer_reception(consommateur_uuid, evenement_uuid, *, database):
     """Enregistrer une déclaration fictive et idempotente, sans preuve de réception.
 
     Aucun appelant n'est authentifié et aucune lecture préalable n'est exigée.
-    L'unicité en base concerne seulement le couple consommateur / UUID d'événement.
-    La vérification de présence et l'enregistrement ne protègent pas d'une
-    suppression concurrente de l'événement.
+    L'unicité concerne seulement le couple consommateur / UUID d'événement. Le
+    verrou et la FK protègent l'événement déclaré dans les scénarios testés, pas
+    les événements non déclarés ni une suppression/recréation hors protocole.
+    Le contrôle de quarantaine n'est pas une sérialisation globale.
     """
     _uuid(consommateur_uuid, "consommateur_uuid")
     _uuid(evenement_uuid, "evenement_uuid")
@@ -106,9 +140,18 @@ def declarer_reception(consommateur_uuid, evenement_uuid, *, database):
     with transaction.atomic(using=database):
         _verifier_isolation(connexion)
         consommateur = _consommateur(consommateur_uuid, database)
-        if not SyncOutboxEvent.objects.using(database).filter(event_uuid=evenement_uuid).exists():
+        _verifier_absence_quarantaine(database=database)
+        evenement_verrouille = (
+            SyncOutboxEvent.objects.using(database)
+            .select_for_update()
+            .filter(event_uuid=evenement_uuid)
+            .values_list("event_uuid", flat=True)
+            .first()
+        )
+        if evenement_verrouille is None:
             raise DonneePrototypeInconnue("Événement fictif introuvable.")
         _reception, cree = ReceptionOutboxPrototype.objects.using(database).get_or_create(
-            consommateur=consommateur, evenement_uuid=evenement_uuid
+            consommateur=consommateur, evenement_id=evenement_verrouille
         )
+        _verifier_absence_quarantaine(database=database)
     return cree
