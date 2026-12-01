@@ -82,3 +82,24 @@ de lui ni ce qu'il ne doit pas faire.
 
 Un point important : **ne pas répondre aux objections par des arguments, mais par des tests ou par
 la reconnaissance de la limite**. Le dossier est écrit pour cela.
+
+## Re-soumission après avis (25/11/2026)
+
+L'avis est arrivé : **défavorable à l'activation**, conservé tel quel dans
+[AVIS_REVUE_C1.md](AVIS_REVUE_C1.md) et traité dans
+[AVIS_REVUE_C1_REPONSE.md](AVIS_REVUE_C1_REPONSE.md). Le second paquet ne contient que le delta.
+
+| Élément | Valeur |
+|---|---|
+| Archive | `artifacts/revue-c1/transmission-revue-c1-delta.zip` |
+| Taille | **13 091 octets** |
+| SHA-256 | **`5b08af673c165117f11d355fe1b596475d1b0443a3c9496ec4fb4f14354527eb`** |
+| Contenu | `CONSIGNE_REVUE_C1_DELTA.md` (3 105 o), `AVIS_REVUE_C1_REPONSE.md` (7 261 o), `revue-c1-delta.patch` (25 769 o), `MANIFESTE.json` |
+| Delta | base `b75e638`, tête `1ff4097`, 6 fichiers de code, 378 insertions, 29 suppressions |
+
+Le message d'accompagnement est le même, avec deux phrases à ajouter : « vous n'avez pas à
+relire le lot initial » et « dites-nous surtout ce qui, de votre avis, n'est **pas** traité ».
+
+Après ce second avis : si les objections sont levées, consigner l'avis dans `RISQUES.md` et
+préparer la décision d'activation avec INJS. **R-10 reste bloquant dans tous les cas** : aucun
+avis de revue ne remplace l'accord du destinataire sur le protocole.
