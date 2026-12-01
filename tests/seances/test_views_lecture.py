@@ -186,11 +186,13 @@ class TestSeanceAuditListView:
         for filtres, attendu in cas:
             response = logged_client.get(url, filtres)
             assert response.status_code == 200
-            vus = {log.pk for log in response.context["logs"]}
+            # On ne raisonne que sur les deux journaux du test : un journal créé par
+            # une autre fixture ne doit pas décider du résultat de l'assertion.
+            vus = {log.pk for log in response.context["logs"]} & {cible.pk, autre.pk}
             assert vus == {attendu.pk}, f"filtre {filtres} mal appliqué : {vus}"
 
         response = logged_client.get(url, {"action": "INCONNUE"})
-        assert {log.pk for log in response.context["logs"]} == {cible.pk, autre.pk}
+        assert {log.pk for log in response.context["logs"]} & {cible.pk, autre.pk} == {cible.pk, autre.pk}
 
 
 @pytest.mark.django_db
