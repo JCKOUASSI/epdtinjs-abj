@@ -203,6 +203,10 @@ _PARAMETRES_PLANIFICATION_WIDGETS = {
     "poids_score_ecart_capacite": forms.NumberInput(attrs={"class": "form-control", "min": 1}),
     "poids_score_rotation_module": forms.NumberInput(attrs={"class": "form-control", "min": 1}),
     "poids_score_equilibrage_global": forms.NumberInput(attrs={"class": "form-control", "min": 1}),
+    "mode_repartition": forms.Select(attrs={"class": "form-select"}),
+    "max_seances_module_par_jour": forms.NumberInput(attrs={"class": "form-control", "min": 0}),
+    "max_seances_module_par_semaine": forms.NumberInput(attrs={"class": "form-control", "min": 0}),
+    "intervalle_min_jours_module": forms.NumberInput(attrs={"class": "form-control", "min": 0}),
 }
 
 

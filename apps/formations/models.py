@@ -154,6 +154,20 @@ class FormationModule(models.Model):
         default=Formation.CreneauMode.MATIN_ET_SOIR,
         help_text="Définit si ce module peut être planifié le matin, le soir, ou sur les deux créneaux.",
     )
+    mode_repartition = models.CharField(
+        max_length=20,
+        choices=(
+            ("REGULIER", "Régulier (répartition sur la fenêtre)"),
+            ("SEMI_INTENSIF", "Semi-intensif (plusieurs séances par semaine)"),
+            ("INTENSIF", "Intensif (regroupement explicitement demandé)"),
+        ),
+        blank=True,
+        default="",
+        help_text=(
+            "Stratégie de répartition temporelle propre à ce module. Vide = suit le "
+            "paramétrage de la formation. « Intensif » n'est jamais choisi automatiquement."
+        ),
+    )
     site_nombre = models.PositiveIntegerField(
         default=1,
         validators=[MinValueValidator(1)],

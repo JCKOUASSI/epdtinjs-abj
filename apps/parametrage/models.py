@@ -204,6 +204,10 @@ PARAMETRES_PLANIFICATION_FIELD_NAMES = (
     "poids_score_ecart_capacite",
     "poids_score_rotation_module",
     "poids_score_equilibrage_global",
+    "mode_repartition",
+    "max_seances_module_par_jour",
+    "max_seances_module_par_semaine",
+    "intervalle_min_jours_module",
 )
 
 
@@ -238,6 +242,48 @@ class ParametresPlanificationMixin(models.Model):
         default=2,
         validators=[MinValueValidator(1)],
         help_text="Nombre maximal de séances autorisées par groupe et par jour",
+    )
+    mode_repartition = models.CharField(
+        max_length=20,
+        choices=(
+            ("REGULIER", "Régulier (répartition sur la fenêtre)"),
+            ("SEMI_INTENSIF", "Semi-intensif (plusieurs séances par semaine)"),
+            ("INTENSIF", "Intensif (regroupement explicitement demandé)"),
+        ),
+        default="REGULIER",
+        blank=True,
+        help_text=(
+            "Stratégie de répartition temporelle des séances d'un module. « Régulier » "
+            "répartit sur toute la fenêtre ; « Intensif » regroupe et n'est jamais "
+            "appliqué sans choix explicite. Paramètre de configuration, pas une règle INJS."
+        ),
+    )
+    max_seances_module_par_jour = models.PositiveIntegerField(
+        default=0,
+        null=True,
+        blank=True,
+        help_text=(
+            "Nombre maximal de séances d'un même module dans la même journée. "
+            "0 = valeur du mode de répartition (1 en régulier, 2 en semi-intensif)."
+        ),
+    )
+    max_seances_module_par_semaine = models.PositiveIntegerField(
+        default=0,
+        null=True,
+        blank=True,
+        help_text=(
+            "Nombre maximal de séances d'un même module par semaine. "
+            "0 = valeur du mode de répartition (1 en régulier, 3 en semi-intensif)."
+        ),
+    )
+    intervalle_min_jours_module = models.PositiveIntegerField(
+        default=0,
+        null=True,
+        blank=True,
+        help_text=(
+            "Intervalle minimal, en jours, entre deux séances d'un même module. "
+            "0 = valeur du mode de répartition (0 en régulier, 1 en semi-intensif)."
+        ),
     )
     max_salles_simultanees_module = models.PositiveIntegerField(
         default=10,

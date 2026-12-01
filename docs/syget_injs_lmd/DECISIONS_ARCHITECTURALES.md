@@ -38,3 +38,14 @@
   4. L'import Excel accepte `niveau`/`niveaux` comme alias de la colonne `grade`, qui reste valide.
   5. Champs, modèle `Grade`, URL `/parametrage/grades/…`, permissions, clés d'API, valeurs stockées et contrat OpenAPI sont **inchangés** ; les migrations générées ne touchent que `verbose_name`/`help_text`.
 - **Conséquences :** aucun changement de schéma ni de données ; un consommateur qui lit les exports **par libellé d'en-tête** doit être prévenu (retour arrière possible par `git revert` des commits du lot) ; un consommateur qui lit par position n'est pas affecté ; la formulation « niveau administratif » lève l'ambiguïté avec les niveaux académiques sans renommer le référentiel INJS. Détail et procédure : [GUIDE_TERMINOLOGIE_UI.md](GUIDE_TERMINOLOGIE_UI.md) et [FICHE_RELECTURE_TERMINOLOGIE.md](FICHE_RELECTURE_TERMINOLOGIE.md).
+
+## ADR-007 : Répartition temporelle des enseignements (décision C2)
+
+- **Statut :** décision fonctionnelle transmise le 2026-12-01, implémentée localement ; bilan attendu avant fusion et déploiement.
+- **Contexte :** l'orchestrateur parcourait les jours dans l'ordre chronologique à partir du début de la fenêtre du module et consommait le volume jusqu'à épuisement. Le volume horaire était respecté, mais un module de 24 h pouvait être planifié sur les trois premiers jours d'une fenêtre de six semaines.
+- **Décision :**
+  1. Le mode de répartition devient une **stratégie paramétrable** ; le mode `REGULIER` est le défaut et répartit les séances sur la fenêtre (une séance par semaine au plus, une par jour).
+  2. Deux autres modes existent : `SEMI_INTENSIF` (plusieurs séances par semaine, plafonnées) et `INTENSIF` (regroupement autorisé), ce dernier n'étant **jamais** choisi automatiquement.
+  3. Les plafonds (par jour, par semaine, intervalle minimal) et le mode sont des paramètres de configuration (`ParametreGeneral`/`ParametreFormation`), surchargeables par module (`FormationModule.mode_repartition`). Aucune valeur n'est présentée comme une règle officielle INJS.
+  4. L'étalement reste une préférence : les contraintes dures (salles, enseignants, jours actifs, fériés, rythme, priorité entre formations, volume) restent prioritaires. Une répartition dégradée est mesurée, journalisée et signalée dans la prévisualisation.
+- **Conséquences :** le parcours des dates part désormais des cibles de répartition ; les jours non utilisables restent parcourus en fin de liste, donc les compteurs et messages de diagnostic existants sont conservés. Un test existant a été mis à jour (deux séances sur trois semaines utiles occupent désormais la première et la dernière). Détail : [DECISION_C2_REPARTITION_TEMPORELLE.md](DECISION_C2_REPARTITION_TEMPORELLE.md).

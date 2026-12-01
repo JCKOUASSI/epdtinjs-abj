@@ -16,12 +16,27 @@ from apps.parametrage.services import (
     volume_horaire_effectif_formation_module_pour_dispatch,
 )
 from apps.seances.models import Seance
+from apps.seances.planning import repartition as planning_repartition
 from apps.seances.planning import trainer_allocator as planning_trainers
 
 if TYPE_CHECKING:
     from apps.seances.services import PlanningService
 
 logger = logging.getLogger("apps.seances")
+
+
+def _jours_entre(debut: datetime.date, fin: datetime.date):
+    """Itère jour par jour, bornes incluses."""
+    jour = debut
+    while jour <= fin:
+        yield jour
+        jour += datetime.timedelta(days=1)
+
+
+def _semaine_iso(jour: datetime.date) -> tuple[int, int]:
+    """Clé de semaine ISO, utilisée pour plafonner un module par semaine."""
+    annee, numero, _ = jour.isocalendar()
+    return annee, numero
 
 
 @dataclass
@@ -96,6 +111,12 @@ class GroupePlanningOrchestrator:
             int(getattr(params, "poids_score_rotation_module", 2) or 2),
             int(getattr(params, "poids_score_equilibrage_global", 1) or 1),
         )
+        # Décision C2 : répartition temporelle. Ces valeurs sont des paramètres de
+        # configuration, pas des règles institutionnelles ; le mode du module prime.
+        repartition_mode_parametres = getattr(params, "mode_repartition", "") or planning_repartition.MODE_REGULIER
+        repartition_max_jour = int(getattr(params, "max_seances_module_par_jour", 0) or 0)
+        repartition_max_semaine = int(getattr(params, "max_seances_module_par_semaine", 0) or 0)
+        repartition_intervalle = int(getattr(params, "intervalle_min_jours_module", 0) or 0)
         effectif_groupe = groupe.nb_auditeurs
 
         seances_sanctuarisees: list[Seance] = []
@@ -352,23 +373,73 @@ class GroupePlanningOrchestrator:
             matin_autorise_module = creneau_mode_module in {"matin", "matin_et_soir"}
             soir_autorise_module = creneau_mode_module in {"soir", "matin_et_soir"}
 
+            rythme_module = rythme_mensuel_effectif_pour_module(groupe, fm)
+            regle_repartition = planning_repartition.resoudre_regle(
+                mode_module=getattr(fm, "mode_repartition", ""),
+                mode_parametres=repartition_mode_parametres,
+                max_par_jour=repartition_max_jour,
+                max_par_semaine=repartition_max_semaine,
+                intervalle_min_jours=repartition_intervalle,
+            )
+            duree_cible = max(1, int(duree_seance_minutes or 240))
+            nb_seances_cibles = max(1, -(-minutes_restants // duree_cible)) if minutes_restants > 0 else 0
+            dates_utilisables: list[datetime.date] = []
+            jour_couru = module_date_debut
+            while jour_couru <= module_date_fin:
+                if (
+                    jour_couru.weekday() in jours_actifs
+                    and jour_couru not in jours_feries
+                    and self._service._date_autorisee_par_rythme_mensuel(jour_couru, rythme_module)
+                ):
+                    dates_utilisables.append(jour_couru)
+                jour_couru += datetime.timedelta(days=1)
+            dates_reparties, trace_repartition = planning_repartition.proposer_dates(
+                dates_utilisables,
+                nb_seances=nb_seances_cibles,
+                regle=regle_repartition,
+            )
+            deja_prevues = set(dates_reparties)
+            # Les jours non utilisables restent parcourus en fin de liste : les
+            # compteurs de diagnostic et les refus existants gardent leur sens.
+            dates_parcours = [
+                *dates_reparties,
+                *[date_ for date_ in _jours_entre(module_date_debut, module_date_fin) if date_ not in deja_prevues],
+            ]
+            seances_module_par_jour: Counter[datetime.date] = Counter()
+            seances_module_par_semaine: Counter[tuple[int, int]] = Counter()
+            derniere_seance_module: Optional[datetime.date] = None
+
             diag: Counter[str] = Counter()
-            while minutes_restants > 0:
-                if current_date > module_date_fin:
+            for current_date in dates_parcours:
+                if minutes_restants <= 0:
                     break
+
+                if regle_repartition.max_par_jour and (
+                    seances_module_par_jour[current_date] >= regle_repartition.max_par_jour
+                ):
+                    diag["repartition_plafond_jour"] += 1
+                    continue
+                if regle_repartition.max_par_semaine and (
+                    seances_module_par_semaine[_semaine_iso(current_date)] >= regle_repartition.max_par_semaine
+                ):
+                    diag["repartition_plafond_semaine"] += 1
+                    continue
+                if (
+                    regle_repartition.intervalle_min_jours > 0
+                    and derniere_seance_module is not None
+                    and (current_date - derniere_seance_module).days < regle_repartition.intervalle_min_jours
+                ):
+                    diag["repartition_intervalle_min"] += 1
+                    continue
 
                 if current_date.weekday() not in jours_actifs:
                     diag["jour_hors_jours_actifs"] += 1
-                    current_date += datetime.timedelta(days=1)
                     continue
                 if current_date in jours_feries:
                     diag["jour_ferie"] += 1
-                    current_date += datetime.timedelta(days=1)
                     continue
-                rythme_module = rythme_mensuel_effectif_pour_module(groupe, fm)
                 if not self._service._date_autorisee_par_rythme_mensuel(current_date, rythme_module):
                     diag["jour_hors_rythme_mensuel"] += 1
-                    current_date += datetime.timedelta(days=1)
                     continue
                 if salles_module:
                     salles_planif = self._service._salles_eligibles_hors_occupation_module_intergroupes(
@@ -382,7 +453,6 @@ class GroupePlanningOrchestrator:
                     )
                     if not salles_planif:
                         diag["inter_groupes_pool_module_epuise_ce_jour"] += 1
-                        current_date += datetime.timedelta(days=1)
                         continue
                 else:
                     salles_planif = salles_module
@@ -390,7 +460,6 @@ class GroupePlanningOrchestrator:
                 module_jour = module_par_date.get(current_date)
                 if module_jour is not None and module_jour != fm.module_id:
                     diag["autre_module_deja_ce_jour"] += 1
-                    current_date += datetime.timedelta(days=1)
                     continue
 
                 seances_jour = seances_jour_sanctuarisees.get(current_date, 0)
@@ -513,6 +582,9 @@ class GroupePlanningOrchestrator:
                             )
                             minutes_restants -= consommee
                             seances_jour += 1
+                            seances_module_par_jour[current_date] += 1
+                            seances_module_par_semaine[_semaine_iso(current_date)] += 1
+                            derniere_seance_module = current_date
                         else:
                             diag["pas_de_salle_matin"] += 1
                             logger.debug(
@@ -646,6 +718,9 @@ class GroupePlanningOrchestrator:
                             )
                             minutes_restants -= consommee
                             seances_jour += 1
+                            seances_module_par_jour[current_date] += 1
+                            seances_module_par_semaine[_semaine_iso(current_date)] += 1
+                            derniere_seance_module = current_date
                         else:
                             diag["pas_de_salle_soir"] += 1
                             logger.debug(
@@ -661,7 +736,26 @@ class GroupePlanningOrchestrator:
                     else:
                         diag["plancher_bloque_soir"] += 1
 
-                current_date += datetime.timedelta(days=1)
+            dates_placees_module = [s.date for s in seances[debut_seances_occurrence:]]
+            mesure_repartition = planning_repartition.mesurer_repartition(dates_placees_module)
+            mesure_repartition["regle"] = regle_repartition.as_dict()
+            mesure_repartition["regle_libelle"] = regle_repartition.libelle()
+            mesure_repartition["degrade"] = trace_repartition.get("degrade", False)
+            mesure_repartition["raison_degradation"] = trace_repartition.get("raison_degradation", "")
+            mesure_repartition["dates_cibles"] = trace_repartition.get("cibles", [])
+            if dates_placees_module and (mesure_repartition["degrade"] or not mesure_repartition["etale"]):
+                logger.warning(
+                    "planning repartition insuffisamment etalee groupe_id=%s module_id=%s mode=%s "
+                    "seances=%s semaines_couvertes=%s max_par_semaine=%s max_par_jour=%s raison=%r",
+                    groupe_id,
+                    fm.module_id,
+                    regle_repartition.mode,
+                    mesure_repartition["nb_seances"],
+                    mesure_repartition["nb_semaines_couvertes"],
+                    mesure_repartition["max_seances_par_semaine"],
+                    mesure_repartition["max_seances_par_jour"],
+                    mesure_repartition["raison_degradation"],
+                )
 
             if not for_preview and not dry_run and premiere_salle_choisie:
                 self._service._auto_renseigner_localisation_module(fm, premiere_salle_choisie, salle_localisations)
@@ -790,6 +884,7 @@ class GroupePlanningOrchestrator:
                             "heures_restantes": heures_restantes,
                             "reason": reason,
                             "diag": dict(diag),
+                            "repartition": mesure_repartition,
                             "message": message,
                         }
                     )
@@ -829,6 +924,7 @@ class GroupePlanningOrchestrator:
                         "heures_restantes": heures_restantes,
                         "couverture": couverture,
                         "reason": reason,
+                        "repartition": mesure_repartition,
                     }
                 )
 
