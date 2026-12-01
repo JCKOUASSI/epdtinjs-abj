@@ -292,6 +292,9 @@ def proposer_dates(
 
     cibles = sorted(set(cibles))
     trace["cibles"] = [jour.isoformat() for jour in cibles]
+    # Filet de sécurité : avec les quotas calculés ci-dessus, cette branche n'est pas
+    # atteinte (la dégradation est déjà expliquée plus haut). Elle protège une refonte
+    # future du calcul des quotas, qui pourrait rendre la perte silencieuse.
     if len(cibles) < int(nb_seances) and not trace["raison_degradation"]:
         trace["degrade"] = True
         trace["raison_degradation"] = (

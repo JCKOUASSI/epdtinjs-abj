@@ -63,7 +63,7 @@ estimables ici.
 4. **Préparer l'exploitation** (C5) : inventaire en lecture seule, sauvegarde, fenêtre,
    répétition du retour arrière sur une copie.
 5. **Réduire le risque de régression** : compléter les tests des modules sensibles et
-   garder les suites vertes (aujourd'hui 2 063 tests SQLite, PostgreSQL jetable complet).
+   garder les suites vertes (aujourd'hui 2 088 tests SQLite, couverture 87,92 %, PostgreSQL jetable complet).
 6. **Trancher la répartition temporelle** (décision C2 du 1er décembre) : défauts des trois
    modes, écran éventuel par module, export du rapport de prévisualisation.
 

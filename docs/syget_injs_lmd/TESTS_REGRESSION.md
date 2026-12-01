@@ -10,6 +10,14 @@ Les mentions « PASS », « opérationnel » et « aucune régression » de la m
 
 Les parcours utilisateur sont décrits dans les guides [Modules Paramétrage](GUIDE_MODULES_PARAMETRAGE.md), [Niveaux Paramétrage](GUIDE_NIVEAUX_PARAMETRAGE.md), [Semestres Paramétrage](GUIDE_SEMESTRES_PARAMETRAGE.md), [Terminologie UI](GUIDE_TERMINOLOGIE_UI.md) et [Sécurisation interop](GUIDE_SECURISATION_INTEROP.md).
 
+**Comblement des zones sensibles (décision C2 et Mission 9/12).** Deux branches du moteur n'étaient couvertes par aucune suite, alors qu'elles portent des garanties annoncées :
+- `IndisponibiliteFormateur` était déclarée, modélisée et documentée (Mission 9/12), mais `formateur_disponible` ne l'interrogeait dans aucun test : une régression aurait pu ignorer silencieusement une indisponibilité d'enseignant. `tests/seances/test_scenarios_injs_lmd.py` couvre désormais la journée entière, le créneau partiel chevauchant ou non, l'indisponibilité inactive, la période hors fenêtre, la résolution par numéro quand le dict de planning n'a pas d'identifiant, et le cas « aucun créneau demandé » qui bloque par prudence.
+- L'allocation d'un module **sans spécialité référentielle** (module transversal) suivait trois chemins distincts, tous non testés : affectation du groupe, formateur saisi sur le module, puis séance sans formateur. Ils sont maintenant éprouvés séparément.
+
+Le même fichier ajoute des scénarios INJS-LMD combinant plusieurs contraintes avec la répartition temporelle : semi-intensif plafonné par jour et par semaine, jour férié jamais planifié, jours actifs restreints avec étalement conservé, séminaire intensif et module ordinaire dans la même formation, salle unique partagée par deux groupes sans double occupation, traçabilité C2 disponible groupe par groupe, et cas limites de la stratégie (aucune séance demandée, fenêtre plus courte que le volume, intervalle minimal, plafond journalier).
+
+**Limite assumée :** `apps/seances/planning/repartition.py` reste à 97 % de couverture. Les trois lignes non atteintes sont des filets de sécurité (branche de raison de dégradation calculée après coup, `continue` sur plafond journalier, `append` d'un candidat déjà choisi) : une recherche systématique n'a trouvé aucune combinaison de paramètres qui les atteigne, et le code le dit désormais en commentaire plutôt que de forcer un test artificiel.
+
 | Menu | Fonctionnalité | État Avant Transformation | État Après Transformation SYGET-INJS LMD | Résultat | Régression |
 |---|---|---|---|---|---|
 | **1. Accueil** | Connexion `/login/` & Tableau de bord `/accueil/` (KPI, formations récentes, 6 accès rapides, résumé paramètres & référentiels) | Opérationnel | Préservé à 100 % | **PASS** | **Aucune** |
