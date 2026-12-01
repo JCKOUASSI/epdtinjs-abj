@@ -87,3 +87,55 @@ Aucune date n'est proposée : elle dépendrait de J2 et J3, c'est-à-dire de tie
 - Que la reprise Outbox « garantit la synchronisation » : elle garantit la remise, au plus.
 - Qu'un délai de mise en service est connu : les conditions C1, C3 et C6 sont hors de portée de
   ce dépôt.
+
+## 7. « Zéro bug » : ce qui est garanti, ce qui ne l'est pas, et pourquoi la question mérite une réponse précise
+
+**Aucun système ne peut être certifié sans défaut, et SYGET ne fait pas exception.** Ce qui peut
+être affirmé, en revanche, se sépare nettement en trois colonnes.
+
+| Affirmation | Statut | Portée exacte |
+|---|---|---|
+| Aucune perte silencieuse d'un événement commis tardivement | **tenu par construction** pour la voie de reprise (sélection par état, jamais par identifiant) | seulement si l'API de reprise est **activée** ; le pull historique `apres` conserve le trou |
+| Au moins une remise par événement et par consommateur actif | **tenu** (testé) | « remise », pas « application » |
+| Deux remises simultanées ne se doublent pas | **tenu** par bail générationné (fencing) | sur une base unique ; pas prouvé en crédibilités réseau réelles |
+| Acquittement d'une remise périmée refusé | **tenu** (testé, `409`) | — |
+| Application unique chez INJS | **non garanti** | dépend du récepteur, qui doit dédupliquer (`event_uid`, empreinte) |
+| Ordre global des événements | **non garanti** | jamais promis, jamais supposé |
+| Reprise automatique après quarantaine | **non prévu** | décision humaine, tracée |
+| Comportement sous panne réseau ou coupure réelle | **non vérifié** | seuls des états simulés ont été testés |
+| Tenue en charge au volume INJS | **non mesuré** | seule la consommation SQL a été comptée (≈ 16 requêtes/séance), pas un profil de charge |
+| Absence de défaut ailleurs dans SYGET | **impossible à affirmer** | la couverture est de 89,64 %, et une couverture n'est pas une preuve |
+
+### Ce que le travail déjà fait démontre
+
+Le meilleur argument **contre** la promesse de « zéro bug » vient de nos propres essais : ils ont
+trouvé de vrais défauts, ce qui signifie qu'il en reste.
+
+- le refus d'un JSON trop imbriqué **dépendait du décodeur** : correct en Python 3.11, silencieusement contourné en 3.12 — corrigé par une borne explicite avant décodage ;
+- des **lectures et mutations hors périmètre** étaient possibles (module supprimé via l'URL d'une autre formation, groupes créés depuis une source étrangère) — corrigées par `403`/`404` ;
+- le **trou du curseur** a été **reproduit** sur PostgreSQL : c'était un défaut réel, pas une hypothèse ;
+- le prototype par consommateur n'était **pas protégé** contre la suppression ORM d'un événement déclaré avant la migration `0007` ;
+- un test de rollback supposait un comportement que le code ne tenait pas, et un test comparait une sous-chaîne (« 0 maquettes » dans « 20 maquettes ») : deux **faux verts** arrêtés avant d'entrer dans la base.
+
+### Conséquence pratique
+
+Ce qui peut être signé avec INJS, c'est **une liste de propriétés testées et une liste de
+propriétés explicitement non garanties**, pas une promesse d'absence de défaut. Une phrase du type
+« fonctionne parfaitement avec Présences QR » serait fausse deux fois : le récepteur QR n'existe
+pas encore côté INJS, et aucune exécution de bout en bout n'a eu lieu. La formulation défendable
+est : *« les propriétés listées ci-dessus tiennent sur des données fictives, dans un environnement
+de test reproduit ; les propriétés listées en face ne sont pas couvertes et devront l'être par un
+pilote réel avant toute bascule »*.
+
+## 8. Ce qu'il faudrait pour rapprocher la confiance de la certitude
+
+| Ce qui manque | Ce que cela changerait | Qui peut le fournir |
+|---|---|---|
+| Un récepteur QR réel, idempotent, avec attestation `Participant` | rendrait mesurables les non-garanties (doublons, conflits, ordre) | INJS |
+| Un parcours E2E sur environnement isolé | transformerait des tests unitaires en preuve de bout en bout | commun |
+| Un essai de charge au volume annoncé | dirait si la consommation SQL tient à l'échelle | SYGET + INJS |
+| Une revue indépendante du code | dirait ce que nos propres tests ne voient pas | responsable projet |
+| Une campagne de pannes réelles (réseau, timeout, redémarrage) | vérifierait ce que seuls des états simulés ont approché | commun |
+
+Tant que ces cinq éléments ne sont pas réunis, la réponse honnête reste : **prêt à être revu et
+essayé, pas prêt à être déclaré exempt de défauts.**
