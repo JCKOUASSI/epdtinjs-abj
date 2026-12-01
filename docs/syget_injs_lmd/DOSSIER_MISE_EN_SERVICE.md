@@ -32,9 +32,11 @@ accès ou des preuves d'exécution.
 
 1. **Inventaire et sauvegarde.** Sauvegarde cohérente de la base, vérification d'intégrité,
    relevé des versions applicatives de part et d'autre.
-2. **Contrôle préalable des valeurs longues** (voir §4) :
-   `SELECT max(length(snapshot_formateur_nom)) FROM injs_lmd_seancepublicationregistry;`
-   — si le maximum dépasse 160, un retour arrière ultérieur échouera.
+2. **Inventaire préalable, en lecture seule** (voir §4) :
+   `python manage.py inventaire_migration --database default --strict`
+   — la commande liste les migrations en attente, la volumétrie des tables concernées et
+   échoue si une valeur de `snapshot_formateur_nom` dépasse 160 caractères, ce qui rendrait
+   le retour arrière impossible. Elle n'écrit rien et ne remplace pas la sauvegarde.
 3. **Gel des écritures** applicatives pendant la fenêtre de migration (aucun planificateur,
    aucun import en cours).
 4. **Planification** : `python manage.py migrate --plan`, puis exécution
