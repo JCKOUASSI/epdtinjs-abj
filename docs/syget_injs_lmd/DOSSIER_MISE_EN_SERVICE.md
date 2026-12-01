@@ -76,6 +76,7 @@ créée pour l'occasion, données fictives, cluster détruit à la fin.
 | Étape | Résultat mesuré |
 |---|---|
 | Migration complète depuis zéro | **118 migrations appliquées**, code 0 |
+| Inventaire préalable (`inventaire_migration --strict`) sur une base avec une valeur de 301 caractères | échec explicite, aucune écriture |
 | Registre avec `snapshot_formateur_nom` de 301 caractères | créé (longueur 301) |
 | Retour arrière `injs_lmd.0009` dans cet état | **code 1**, `value too long for type character varying(160)` |
 | Valeur ramenée à 100 caractères, nouvelle tentative | **code 0**, `Unapplying injs_lmd.0009… OK` |
