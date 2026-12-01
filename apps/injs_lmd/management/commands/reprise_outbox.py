@@ -43,6 +43,10 @@ class Command(BaseCommand):
             help="Avec --purger : n'efface rien, chiffre seulement la fenêtre retenue.",
         )
         parser.add_argument("--json", action="store_true", help="Sortie JSON (scripts d'exploitation).")
+        parser.add_argument("--lever", metavar="EVENT_UID", help="Lève la quarantaine d'un couple (décision tracée).")
+        parser.add_argument("--consommateur", metavar="NOM", help="Consommateur concerné par --lever.")
+        parser.add_argument("--motif", default="", help="Motif de la levée (obligatoire avec --lever).")
+        parser.add_argument("--decideur", default="", help="Décideur de la levée (obligatoire avec --lever).")
         parser.add_argument(
             "--alerte",
             metavar="NOM",
@@ -87,13 +91,17 @@ class Command(BaseCommand):
                 resultat["purges"] = purger_selon_reglage()
             fait = True
 
+        if options["lever"]:
+            resultat["levee"] = self._lever(options)
+            fait = True
+
         alerte = False
         if options["alerte"]:
             alerte = self._alerte(options["alerte"], resultat, options["json"])
             fait = True
 
         if not fait:
-            raise CommandError("Aucune action demandée (--declarer, --etats, --purger ou --alerte).")
+            raise CommandError("Aucune action demandée (--declarer, --etats, --purger, --alerte ou --lever).")
 
         if options["json"]:
             import json
@@ -107,6 +115,13 @@ class Command(BaseCommand):
         if "etats" in resultat:
             for etat, nombre in sorted(resultat["etats"].items()):
                 self.stdout.write(f"  {etat}: {nombre}")
+        if "levee" in resultat:
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Quarantaine levée pour {resultat['levee']['consommateur']} / "
+                    f"{resultat['levee']['event_uid']} (décideur : {resultat['levee']['decideur']})."
+                )
+            )
         if "purges" in resultat:
             if resultat.get("simulation"):
                 self.stdout.write(f"Fenêtre de rétention : {resultat['fenetre_retention']} (aucune suppression).")
@@ -151,3 +166,39 @@ class Command(BaseCommand):
                 )
             )
         return declenchee
+
+    def _lever(self, options) -> dict:
+        """Applique une levée tracée ; refuse sans motif, décideur ou consommateur valides."""
+        from apps.injs_lmd.models import OutboxConsommateur, SyncOutboxEvent
+        from apps.injs_lmd.services.reprise_outbox import (
+            EtatIncoherent,
+            QuarantaineNonLevable,
+            lever_quarantaine,
+        )
+
+        nom = (options["consommateur"] or "").strip()
+        if not nom:
+            raise CommandError("--lever exige --consommateur.")
+        consommateur = OutboxConsommateur.objects.filter(nom=nom).first()
+        if consommateur is None:
+            raise CommandError(f"Consommateur inconnu : {nom}.")
+        evenement = SyncOutboxEvent.objects.filter(event_uuid=options["lever"]).first()
+        if evenement is None:
+            raise CommandError(f"Événement inconnu : {options['lever']}.")
+        try:
+            livraison = lever_quarantaine(
+                consommateur,
+                evenement,
+                motif=options["motif"],
+                decideur=options["decideur"],
+            )
+        except ValueError as exc:
+            raise CommandError(str(exc)) from exc
+        except (QuarantaineNonLevable, EtatIncoherent) as exc:
+            raise CommandError(str(exc)) from exc
+        return {
+            "consommateur": consommateur.nom,
+            "event_uid": str(evenement.event_uuid),
+            "etat": livraison.etat,
+            "decideur": options["decideur"].strip(),
+        }

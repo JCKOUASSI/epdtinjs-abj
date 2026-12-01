@@ -1282,6 +1282,12 @@ class OutboxAnomalie(models.Model):
     nature = models.CharField(max_length=64)
     empreinte = models.CharField(max_length=128, blank=True, default="")
     constate_le = models.DateTimeField(auto_now_add=True)
+    resolu_par = models.CharField(
+        max_length=150,
+        blank=True,
+        default="",
+        help_text="Décideur ayant levé la quarantaine (jamais déduit automatiquement).",
+    )
     resolu_le = models.DateTimeField(null=True, blank=True)
 
     class Meta:
