@@ -103,3 +103,15 @@ relire le lot initial » et « dites-nous surtout ce qui, de votre avis, n'est *
 Après ce second avis : si les objections sont levées, consigner l'avis dans `RISQUES.md` et
 préparer la décision d'activation avec INJS. **R-10 reste bloquant dans tous les cas** : aucun
 avis de revue ne remplace l'accord du destinataire sur le protocole.
+
+## Troisième passage (delta 2, 25/11/2026)
+
+Second avis : **état non activable**. Réponse : [AVIS_REVUE_C1_REPONSE_2.md](AVIS_REVUE_C1_REPONSE_2.md).
+Ce paquet **inclut les documents** (manque relevé à juste titre lors du passage précédent).
+
+| Élément | Valeur |
+|---|---|
+| Archive | `artifacts/revue-c1/transmission-revue-c1-delta2.zip` |
+| Taille | **19984 octets** |
+| SHA-256 | **`f5d7affec5ece1da7be0e6a8d14f6696d9cd2632a6b8c1b710072d6c8691630c`** |
+| Delta | base `1ff4097`, tête `2c4a3fc`, 12 fichiers, 576 insertions, 20 suppressions |
