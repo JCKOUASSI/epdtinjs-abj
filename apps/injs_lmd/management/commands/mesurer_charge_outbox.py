@@ -8,7 +8,6 @@ reproductibles et attrapent la cause réelle des lenteurs (une requête par év�
 from __future__ import annotations
 
 import datetime
-import statistics
 import time
 
 from django.conf import settings
