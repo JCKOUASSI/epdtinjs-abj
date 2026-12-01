@@ -4,6 +4,11 @@
 >
 > **Confinement non validé :** une sonde historique a modifié le mode d'un canari fictif hors périmètre ; elle ne démontre aucune modification par les tests eux-mêmes. Une revue ultérieure a aussi montré qu'une variante V2 pouvait accepter un bilan fabriqué, et qu'un groupe vide ne suffit pas à prouver l'absence de descendants. Les lanceurs historiques ne doivent pas être utilisés pour les suites ; la V2 reste bloquée. Le [nouvel oracle de réponses](../../scripts/oracle_externe_contrat_syget.py) ne lance aucun sujet et ne prouve ni exécution de suite ni nettoyage. Voir l'[audit](AUDIT_CONFINEMENT_TESTS_SYNTHETIQUES.md).
 
+La couverture fonctionnelle attendue côté INJS-LMD, domaine par domaine, est décrite dans
+la [matrice de synchronisation fonctionnelle](MATRICE_SYNCHRONISATION_FONCTIONNELLE.md) ; le
+calendrier conditionnel du raccordement est dans
+[Quand SYGET sera-t-il raccordé à INJS-LMD ?](PLAN_INTEGRATION_SYGET_INJS_LMD.md).
+
 ## Périmètre et niveau de preuve
 
 Cette note compare le code SYGET de cette branche au code public `JCKOUASSI/backend-injs2026` examiné au commit [`93e439ecc1611bdd9a1351b992b5794ffc67bdd7`](https://github.com/JCKOUASSI/backend-injs2026/tree/93e439ecc1611bdd9a1351b992b5794ffc67bdd7/backend). Elle ne constate ni la configuration ni les données des services effectivement déployés. Le responsable a précisé que Présences QR fait partie d'INJS-LMD ; le projet QR distinct présent dans le dossier de travail n'a pas été identifié comme étant ce module opérationnel. Les scénarios automatisés de SYGET sont des tests **locaux**, pas une validation entre systèmes.

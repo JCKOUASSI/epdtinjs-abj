@@ -24,6 +24,13 @@ service : le dossier de mise en service interdit explicitement de raccorder un s
 réel, même en lecture, et d'appliquer les migrations sur une base partagée tant que les
 conditions ne sont pas levées.
 
+La question « synchrone avec l'ensemble des fonctionnalités INJS-LMD » est traitée
+fonction par fonction dans la
+[matrice de synchronisation fonctionnelle](MATRICE_SYNCHRONISATION_FONCTIONNELLE.md) :
+elle indique, pour chaque domaine (référentiels, inscriptions, groupes, enseignants,
+salles, emploi du temps, publication, pointage, absences, notes), ce que SYGET expose
+réellement, ce qu'il ne porte pas, et qui doit trancher.
+
 ## 2. La séquence réelle (chemin critique)
 
 Chaque étape a une **condition d'entrée**, une **preuve de sortie** et un **décideur**. On
