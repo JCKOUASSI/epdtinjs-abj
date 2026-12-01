@@ -32,7 +32,7 @@ EXCEPTIONS = {
 
 
 def _migrations_du_lot() -> list:
-    noms = sorted(nom for nom in paquet_migrations.__path__ and [] or [])  # placeholder remplacé ci-dessous
+    """Migrations 0004 et suivantes : celles qui touchent quarantaine et Outbox."""
     from importlib import import_module
     from pkgutil import iter_modules
 
