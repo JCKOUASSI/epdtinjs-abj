@@ -307,3 +307,78 @@ class TestConfigurationEtExploitation:
         call_command("reprise_outbox", "--purger", "--simulation")
 
         assert "aucune suppression" in capsys.readouterr().out
+
+
+@pytest.mark.django_db
+class TestSupervisionEtInventaire:
+    """Deux sondes d'exploitation : alerte de quarantaine et inventaire des lacunes INJS."""
+
+    def test_alerte_silencieuse_sans_quarantaine(self, consommateur, capsys):
+        from django.core.management import call_command
+
+        call_command("reprise_outbox", "--alerte", "presences-qr")
+
+        assert "0 en quarantaine" in capsys.readouterr().out
+
+    def test_alerte_avec_code_de_sortie_2_si_quarantaine(self, consommateur, registre):
+        from django.core.management import call_command
+
+        evenement = _evenement(registre, "k-quarantaine")
+        reprise_outbox.mettre_en_quarantaine(consommateur, evenement, motif="conflit fictif")
+
+        with pytest.raises(SystemExit) as sortie:
+            call_command("reprise_outbox", "--alerte", "presences-qr", "--json")
+
+        assert sortie.value.code == 2
+
+    def test_inventaire_referentiel_signale_les_lacunes(self, db):
+        from django.core.management import call_command
+        from io import StringIO
+
+        from apps.injs_lmd.models import EcoleRef, FiliereRef, MentionRef
+        from apps.injs_lmd.services.importer import importer_referentiel_officiel_injs
+
+        importer_referentiel_officiel_injs(annee_code="2026-2027")
+        ecole = EcoleRef.objects.first()
+        mention = MentionRef.objects.first()
+        FiliereRef.objects.create(
+            code="F90",
+            sigle="SANS-MAQ",
+            libelle="Filière sans maquette",
+            ecole=ecole,
+            mention=mention,
+        )
+        sortie = StringIO()
+
+        call_command("inventaire_referentiel_injs", stdout=sortie)
+
+        texte = sortie.getvalue()
+        assert "F90" in texte
+        assert "lacune" in texte
+
+    def test_inventaire_strict_echoue_s_il_reste_des_lacunes(self, db):
+        from django.core.management import call_command
+        from io import StringIO
+
+        from apps.injs_lmd.models import EcoleRef, FiliereRef, MentionRef
+
+        ecole = EcoleRef.objects.create(code="EC-T", libelle="École test")
+        mention = MentionRef.objects.create(sigle="MEN-T", libelle="Mention test", ecole=ecole)
+        FiliereRef.objects.create(code="F91", sigle="VIDE", libelle="Filière vide", ecole=ecole, mention=mention)
+
+        with pytest.raises(SystemExit) as sortie:
+            call_command("inventaire_referentiel_injs", "--strict", stdout=StringIO())
+
+        assert sortie.value.code == 1
+
+    def test_inventaire_json_est_exploitable(self, db):
+        import json as module_json
+        from django.core.management import call_command
+        from io import StringIO
+
+        sortie = StringIO()
+
+        call_command("inventaire_referentiel_injs", "--json", stdout=sortie)
+
+        constat = module_json.loads(sortie.getvalue())
+        assert set(constat) >= {"filieres", "maquettes", "ue", "ecue", "lacunes"}

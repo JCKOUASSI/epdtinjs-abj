@@ -43,6 +43,14 @@ class Command(BaseCommand):
             help="Avec --purger : n'efface rien, chiffre seulement la fenêtre retenue.",
         )
         parser.add_argument("--json", action="store_true", help="Sortie JSON (scripts d'exploitation).")
+        parser.add_argument(
+            "--alerte",
+            metavar="NOM",
+            help=(
+                "Contrôle de supervision : code de sortie 2 si ce consommateur a au moins un couple "
+                "en quarantaine ou une anomalie ouverte, 0 sinon. N'écrit rien."
+            ),
+        )
 
     def handle(self, *args, **options):
         fait = False
@@ -79,13 +87,20 @@ class Command(BaseCommand):
                 resultat["purges"] = purger_selon_reglage()
             fait = True
 
+        alerte = False
+        if options["alerte"]:
+            alerte = self._alerte(options["alerte"], resultat, options["json"])
+            fait = True
+
         if not fait:
-            raise CommandError("Aucune action demandée (--declarer, --etats ou --purger).")
+            raise CommandError("Aucune action demandée (--declarer, --etats, --purger ou --alerte).")
 
         if options["json"]:
             import json
 
             self.stdout.write(json.dumps(resultat, ensure_ascii=False))
+            if options["alerte"] and alerte:
+                raise SystemExit(2)
             return
         if "declare" in resultat:
             self.stdout.write(self.style.SUCCESS(f"Consommateur {resultat['declare']['nom']} déclaré."))
@@ -99,3 +114,40 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS(f"{resultat['purges']} couple(s) APPLIQUE purgé(s)."))
         if not resultat["reprise_active"]:
             self.stdout.write(self.style.WARNING("Reprise non activée : aucune remise n'est servie par l'API."))
+        if options["alerte"] and alerte:
+            raise SystemExit(2)
+
+    def _alerte(self, nom: str, resultat: dict, en_json: bool) -> bool:
+        """Signale une situation qui demande une décision humaine, sans rien modifier.
+
+        Une quarantaine n'est jamais levée automatiquement : ce contrôle sert à ce que
+        l'exploitation l'apprenne par une sonde, pas par un utilisateur mécontent.
+        """
+        from apps.injs_lmd.models import OutboxAnomalie, OutboxConsommateur, OutboxLivraison
+
+        consommateur = OutboxConsommateur.objects.filter(nom=nom.strip()).first()
+        if consommateur is None:
+            raise CommandError(f"Consommateur inconnu : {nom}.")
+        en_quarantaine = OutboxLivraison.objects.filter(
+            consommateur=consommateur, etat=OutboxLivraison.Etat.QUARANTAINE
+        ).count()
+        anomalies_ouvertes = OutboxAnomalie.objects.filter(
+            livraison__consommateur=consommateur, resolu_le__isnull=True
+        ).count()
+        declenchee = bool(en_quarantaine or anomalies_ouvertes)
+        if en_json:
+            resultat["alerte"] = {
+                "consommateur": consommateur.nom,
+                "quarantaine": en_quarantaine,
+                "anomalies_ouvertes": anomalies_ouvertes,
+                "declenchee": declenchee,
+            }
+        else:
+            niveau = self.style.ERROR if declenchee else self.style.SUCCESS
+            self.stdout.write(
+                niveau(
+                    f"Alerte {consommateur.nom} : {en_quarantaine} en quarantaine, "
+                    f"{anomalies_ouvertes} anomalie(s) ouverte(s)."
+                )
+            )
+        return declenchee
