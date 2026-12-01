@@ -43,6 +43,14 @@ DJANGO_SUPERUSER_USERNAME=demo DJANGO_SUPERUSER_EMAIL=demo@exemple.injs \
 python manage.py runserver 0.0.0.0:8010
 ```
 
+> **Ne pas servir la démonstration depuis l'arbre de travail.** Les réglages SQLite
+> désignent `test.sqlite3` à la racine du dépôt, fichier que `pytest` recrée puis supprime
+> à chaque exécution. Un serveur laissé actif sur cette base répond alors
+> `OperationalError: no such table: auth_user` à la connexion, alors que le code est sain.
+> Constaté le 2026-12-01 sur l'aperçu du port 8000, qui tournait depuis le dépôt ; la
+> démonstration a été relancée depuis une copie privée
+> (`git archive HEAD | tar -x -C /tmp/syget-demo-src`) disposant de sa propre base.
+
 Le script `seed_niveau_demo.py` tient en quelques dizaines de lignes : il crée un type de
 formation `FAC`, un module, une période, un groupe « Groupe 1 A3 », trois niveaux
 administratifs (`A3`, `A4`, `B3`), les règles historiques `A3`/`tous`, un niveau académique
