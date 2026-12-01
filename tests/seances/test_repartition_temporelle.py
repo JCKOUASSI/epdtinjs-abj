@@ -80,7 +80,9 @@ class TestRepartitionReguliere:
     def test_test2_une_seule_seance_du_module_par_jour(self, formation, module_referentiel, formateur_general_planning):
         configurer_periode_principale(formation, date_debut=DEBUT, date_fin=FIN)
         groupe = _groupe(formation, soir=True)  # deux créneaux disponibles par jour
-        _module_24h(formation, module_referentiel)
+        # Le module est autorisé sur les deux créneaux : c'est le plafond de
+        # répartition, et non l'indisponibilité du soir, qui doit limiter à 1/jour.
+        _module_24h(formation, module_referentiel, creneau="matin_et_soir")
 
         seances = PlanningService(SeanceRepository()).generer_pour_groupe(groupe.pk)
 

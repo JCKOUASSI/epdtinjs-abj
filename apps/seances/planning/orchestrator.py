@@ -605,6 +605,17 @@ class GroupePlanningOrchestrator:
                     and soir_autorise_module
                     and minutes_restants > 0
                     and seances_jour < max_seances_jour
+                    # Le créneau du soir doit repasser les mêmes plafonds de
+                    # répartition que le créneau du matin (décision C2) : sans
+                    # cela, un module « 1 séance/jour » en obtient deux.
+                    and (
+                        regle_repartition.max_par_jour == 0
+                        or seances_module_par_jour[current_date] < regle_repartition.max_par_jour
+                    )
+                    and (
+                        regle_repartition.max_par_semaine == 0
+                        or seances_module_par_semaine[_semaine_iso(current_date)] < regle_repartition.max_par_semaine
+                    )
                 ):
                     debut = config.soir_heure_debut
                     fin = config.soir_heure_fin
