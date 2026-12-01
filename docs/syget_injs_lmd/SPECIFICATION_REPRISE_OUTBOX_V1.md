@@ -1,8 +1,12 @@
 # Spécification proposée — reprise Outbox v1 (R-10)
 
-> **Statut : proposition à approuver, non implémentée.** Aucune ligne de code, aucune
-> migration et aucun changement de contrat ne sont livrés par cette note. **R-10 reste
-> bloquant** et la PR #2 reste en brouillon. Elle ne remplace pas
+> **Statut : socle B1 livré, inerte et non activé ; B2 non commencé.** Le modèle, la
+> migration additive `injs_lmd.0010` et les services de reprise existent, couverts par 12
+> tests (SQLite et PostgreSQL). **Rien n'est servi** : le drapeau
+> `INTEROP_REPRISE_OUTBOX_ACTIVE` est faux par défaut, le pull conserve son curseur `apres` et
+> aucun endpoint d'acquittement n'est exposé. **R-10 reste bloquant** et la PR #2 reste en
+> brouillon : la décision se prend avec la
+> [note d'arbitrage](NOTE_ARBITRAGE_REPRISE_OUTBOX.md). Elle ne remplace pas
 > [PROPOSITION_REPRISE_OUTBOX.md](PROPOSITION_REPRISE_OUTBOX.md) (constat et options) : elle
 > en tire **une** cible technique chiffrable, pour que les responsables puissent l'accepter,
 > la modifier ou la refuser en connaissance de cause.

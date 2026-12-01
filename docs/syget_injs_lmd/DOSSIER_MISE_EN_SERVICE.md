@@ -57,6 +57,7 @@ accès ou des preuves d'exécution.
 | `injs_lmd.0001`–`0005` | Socle académique et quarantaine | Oui, mais destructif pour les données du socle | Non répété individuellement |
 | `injs_lmd.0006`–`0008` | Prototype Outbox (baux, réceptions) | Oui, mais **perte des baux et réceptions** | À ne pas exécuter sans décision |
 | `injs_lmd.0009` | Nom de snapshot élargi à 301 | **Conditionnel** : échoue si une valeur dépasse 160 | Voir §5, échec reproduit |
+| `injs_lmd.0010` | Reprise Outbox v1 : trois tables additives, aucun changement de colonne | Oui, sans effet tant que la reprise est désactivée | 12 tests SQLite et PostgreSQL jetable |
 
 Deux pièges mesurés :
 

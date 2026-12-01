@@ -1177,3 +1177,117 @@ class BailOutboxPrototype(models.Model):
             models.UniqueConstraint(fields=["consommateur", "evenement"], name="uniq_outbox_proto_bail"),
             models.CheckConstraint(check=models.Q(generation__gte=1), name="ck_outbox_proto_bail_generation"),
         ]
+
+
+# =============================================================================
+# 4. REPRISE OUTBOX v1 — SOCLE INERTE (R-10)
+# =============================================================================
+#
+# Ces trois tables matérialisent la cible de la spécification `SPECIFICATION_REPRISE_OUTBOX_V1.md`.
+# **Aucune sélection ne les utilise** : la reprise reste désactivée par défaut
+# (`INTEROP_REPRISE_OUTBOX_ACTIVE=False`) et le pull actuel conserve son curseur `apres`.
+# Elles n'ont donc aucun effet sur les échanges tant que B2 n'est pas activé explicitement.
+# Elles ne réutilisent pas les tables du prototype (`ConsommateurOutboxPrototype`,
+# `ReceptionOutboxPrototype`, `BailOutboxPrototype`) dont le retour arrière détruit baux et
+# réceptions.
+
+
+class OutboxConsommateur(models.Model):
+    """Identité durable d'un consommateur logique de la file Outbox.
+
+    L'empreinte du jeton est stockée, jamais le jeton. Un consommateur inactif n'est pas
+    sélectionné : l'historique reste, l'identité est conservée.
+    """
+
+    nom = models.CharField(max_length=64, unique=True)
+    actif = models.BooleanField(default=True)
+    jeton_hash = models.CharField(max_length=128, blank=True, default="")
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Consommateur Outbox"
+        verbose_name_plural = "Consommateurs Outbox"
+        ordering = ["nom"]
+
+    def __str__(self) -> str:
+        return f"{self.nom}{'' if self.actif else ' (inactif)'}"
+
+
+class OutboxLivraison(models.Model):
+    """État durable d'un couple (événement, consommateur) — journal de reprise.
+
+    Sélection par état, **jamais par identifiant** : c'est ce qui supprime le trou par ordre
+    de commit. Un bail expiré autorise une nouvelle remise avec une génération supérieure ;
+    un acquittement d'une génération antérieure est refusé. La quarantaine suspend la
+    sélection du couple sans supprimer la ligne.
+    """
+
+    class Etat(models.TextChoices):
+        A_LIVRER = "A_LIVRER", "À livrer"
+        LIVRE = "LIVRE", "Livré, non appliqué"
+        APPLIQUE = "APPLIQUE", "Appliqué chez le consommateur"
+        REJETE = "REJETE", "Rejeté motivé"
+        QUARANTAINE = "QUARANTAINE", "En quarantaine"
+
+    ETATS_TERMINAUX = frozenset({Etat.APPLIQUE, Etat.REJETE})
+
+    evenement = models.ForeignKey(
+        SyncOutboxEvent,
+        to_field="event_uuid",
+        db_column="evenement_uuid",
+        on_delete=models.PROTECT,
+        related_name="livraisons_reprise",
+        verbose_name="Événement",
+    )
+    consommateur = models.ForeignKey(
+        OutboxConsommateur,
+        on_delete=models.PROTECT,
+        related_name="livraisons",
+        verbose_name="Consommateur",
+    )
+    etat = models.CharField(max_length=12, choices=Etat.choices, default=Etat.A_LIVRER, db_index=True)
+    tentatives = models.PositiveSmallIntegerField(default=0)
+    bail_jusqua = models.DateTimeField(null=True, blank=True)
+    bail_generation = models.PositiveIntegerField(default=0)
+    premiere_lecture_le = models.DateTimeField(null=True, blank=True)
+    accuse_le = models.DateTimeField(null=True, blank=True)
+    motif = models.TextField(blank=True, default="")
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Livraison Outbox"
+        verbose_name_plural = "Livraisons Outbox"
+        ordering = ["evenement_id", "consommateur_id"]
+        constraints = [
+            models.UniqueConstraint(fields=["evenement", "consommateur"], name="uniq_outbox_livraison_par_consommateur")
+        ]
+        indexes = [models.Index(fields=["consommateur", "etat"], name="ix_outbox_livraison_sel")]
+
+    def __str__(self) -> str:
+        return f"{self.consommateur} ← #{self.evenement_id} [{self.etat}]"
+
+
+class OutboxAnomalie(models.Model):
+    """Constat conservé (conflit, incohérence) — jamais effacé pour faire disparaître un écart.
+
+    Une anomalie non résolue bloque la purge du couple concerné.
+    """
+
+    livraison = models.ForeignKey(
+        OutboxLivraison,
+        on_delete=models.PROTECT,
+        related_name="anomalies",
+        verbose_name="Livraison",
+    )
+    nature = models.CharField(max_length=64)
+    empreinte = models.CharField(max_length=128, blank=True, default="")
+    constate_le = models.DateTimeField(auto_now_add=True)
+    resolu_le = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Anomalie Outbox"
+        verbose_name_plural = "Anomalies Outbox"
+        ordering = ["-constate_le"]
+
+    def __str__(self) -> str:
+        return f"{self.nature} — {self.livraison_id}"

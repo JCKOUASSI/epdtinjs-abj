@@ -129,6 +129,14 @@ Pourquoi B et pas C : C déplace le problème vers INJS sans lui donner d'état 
 donc sans risque pour l'existant, et c'est précisément le genre de travail qui peut avancer
 sans dépendre d'un accès INJS.
 
+**État au 1er décembre 2026 :** B1 est livré — trois tables (`OutboxConsommateur`,
+`OutboxLivraison`, `OutboxAnomalie`), migration additive `injs_lmd.0010`, services de
+déclaration, revendication, acquittement générationné, quarantaine, purge bornée et compteurs
+de supervision, avec 12 tests verts sur SQLite et PostgreSQL. Le drapeau
+`INTEROP_REPRISE_OUTBOX_ACTIVE` est **faux par défaut** : `revendiquer` refuse de servir et le
+pull existant est inchangé. B2 (endpoints, activation par consommateur) n'est pas commencé et
+attend les réponses du §7.
+
 **Ce que je refuse d'annoncer :** que B rend la synchronisation « garantie ». Elle garantit
 qu'un événement sera **remis** ; elle ne garantit pas qu'il sera **appliqué une seule fois**.
 Cette garantie-là est côté consommateur, et doit être écrite dans le contrat.

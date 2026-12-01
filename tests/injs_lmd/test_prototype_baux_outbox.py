@@ -19,6 +19,7 @@ from django.utils import timezone
 from apps.injs_lmd.models import (
     BailOutboxPrototype,
     ConsommateurOutboxPrototype,
+    OutboxLivraison,
     ReceptionOutboxPrototype,
     SeancePublicationRegistry,
     SyncOutboxEvent,
@@ -849,9 +850,19 @@ def test_migration_baux_preserve_legacy_mais_rollback_perd_les_baux(formation, s
         # même si la fonctionnalité est désactivée. La suppression est annulée.
         with pytest.raises(DatabaseError) as erreur, transaction.atomic():
             SyncOutboxEvent.objects.filter(pk=sans_trace.pk).delete()
-        assert BailOutboxPrototype._meta.db_table in str(erreur.value)
+        # Depuis `injs_lmd.0010`, deux tables de socle peuvent manquer après un retour
+        # arrière : le collecteur ORM en consulte une avant l'autre selon son ordre de
+        # parcours. La propriété testée est le refus de supprimer sans trace, pas le nom de
+        # la première table absente rencontrée.
+        tables_absentes = {BailOutboxPrototype._meta.db_table, OutboxLivraison._meta.db_table}
+        assert any(table in str(erreur.value) for table in tables_absentes), str(erreur.value)
         assert SyncOutboxEvent.objects.filter(pk=sans_trace.pk).exists()
         MigrationExecutor(connection).migrate(cible_nouvelle)
+        # Depuis `injs_lmd.0010`, le code courant attend aussi les tables du socle de
+        # reprise : revenir à `0008` ne suffit plus pour utiliser l'ORM. On remonte donc au
+        # dernier nœud avant de vérifier que la suppression redevient possible.
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
         assert not BailOutboxPrototype.objects.exists()
         assert SyncOutboxEvent.objects.filter(pk=sans_trace.pk).delete()[0] == 1
         BailOutboxPrototype.objects.create(

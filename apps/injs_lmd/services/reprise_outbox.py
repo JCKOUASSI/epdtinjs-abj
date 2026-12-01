@@ -1,0 +1,249 @@
+"""Reprise Outbox v1 — socle inerte (R-10, spécification `SPECIFICATION_REPRISE_OUTBOX_V1.md`).
+
+Ce module implémente le journal de reprise **sans l'activer** :
+
+- la sélection se fait **par état**, jamais par identifiant, ce qui supprime le trou laissé par
+  un événement commis tardivement derrière un curseur `apres` ;
+- un bail avec génération empêche deux remises simultanées et refuse un acquittement périmé ;
+- une quarantaine suspend le couple sans effacer de trace ;
+- la purge ne touche que des couples `APPLIQUE` assez anciens, sans anomalie ouverte.
+
+Tant que `INTEROP_REPRISE_OUTBOX_ACTIVE` n'est pas vrai, :func:`revendiquer` refuse de servir
+quoi que ce soit : le pull actuel conserve son curseur et son comportement. Rien n'est exposé en
+HTTP à ce stade (B2) : aucun contrat n'est modifié.
+"""
+
+from __future__ import annotations
+
+import datetime
+from dataclasses import dataclass
+from typing import Iterable, Optional
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from apps.injs_lmd.models import OutboxAnomalie, OutboxConsommateur, OutboxLivraison, SyncOutboxEvent
+
+REGLAGE_ACTIVATION = "INTEROP_REPRISE_OUTBOX_ACTIVE"
+DUREE_BAIL_DEFAUT_SECONDES = 300
+LIMITE_PAGE_DEFAUT = 100
+
+
+class RepriseDesactivee(RuntimeError):
+    """La reprise n'est pas activée : aucun consommateur ne doit être servi."""
+
+
+class GenerationPerimee(RuntimeError):
+    """Acquittement d'une génération de bail antérieure (``409`` côté API)."""
+
+
+class EtatIncoherent(RuntimeError):
+    """Acquittement demandé dans un état qui n'a pas de sens (``422`` côté API)."""
+
+
+@dataclass(frozen=True)
+class PropositionLivraison:
+    """Une remise proposée : l'événement, la génération à acquitter et les octets à livrer."""
+
+    evenement: SyncOutboxEvent
+    livraison: OutboxLivraison
+    generation: int
+    tentatives: int
+
+
+def reprise_active() -> bool:
+    """Vrai si la reprise a été explicitement activée par la configuration."""
+    return bool(getattr(settings, REGLAGE_ACTIVATION, False))
+
+
+def declarer_consommateur(nom: str, *, actif: bool = True, jeton_hash: str = "") -> OutboxConsommateur:
+    """Déclare (ou met à jour) un consommateur logique identifié par son nom.
+
+    L'identité doit être authentifiée : l'empreinte du jeton est fournie par l'appelant, ce
+    module ne fabrique ni ne vérifie aucun secret.
+    """
+    nom_propre = (nom or "").strip()
+    if not nom_propre:
+        raise ValueError("Un consommateur doit avoir un nom.")
+    consommateur, _ = OutboxConsommateur.objects.update_or_create(
+        nom=nom_propre,
+        defaults={"actif": actif, "jeton_hash": (jeton_hash or "").strip()},
+    )
+    return consommateur
+
+
+def _maintenant(maintenant: Optional[datetime.datetime]) -> datetime.datetime:
+    return maintenant or timezone.now()
+
+
+def _assurer_journal(consommateur: OutboxConsommateur) -> None:
+    """Crée les lignes manquantes du journal pour les événements déjà connus.
+
+    Coût proportionnel au nombre d'événements **nouveaux**, pas à toute la file : les couples
+    existants sont relus par leur état, jamais par leur identifiant.
+    """
+    connus = OutboxLivraison.objects.filter(consommateur=consommateur).values_list("evenement_id", flat=True)
+    manquants = SyncOutboxEvent.objects.exclude(event_uuid__in=connus)
+    OutboxLivraison.objects.bulk_create(
+        [
+            OutboxLivraison(consommateur=consommateur, evenement=evenement, etat=OutboxLivraison.Etat.A_LIVRER)
+            for evenement in manquants
+        ],
+        ignore_conflicts=True,
+    )
+
+
+def revendiquer(
+    consommateur: OutboxConsommateur,
+    *,
+    limite: int = LIMITE_PAGE_DEFAUT,
+    duree_bail_secondes: int = DUREE_BAIL_DEFAUT_SECONDES,
+    maintenant: Optional[datetime.datetime] = None,
+) -> list[PropositionLivraison]:
+    """Remet les événements non appliqués du consommateur, sans curseur d'identifiant.
+
+    Sélection : couples `A_LIVRER` ou `LIVRE` dont le bail est absent ou expiré. Chaque remise
+    incrémente la génération, ce qui rend l'acquittement d'une remise précédente invalide.
+    Une remise concurrente perdue (génération modifiée entre-temps) est simplement ignorée.
+    """
+    if not reprise_active():
+        raise RepriseDesactivee(
+            "Reprise Outbox désactivée : aucune remise ne doit être servie tant que "
+            f"{REGLAGE_ACTIVATION} n'est pas vrai."
+        )
+    if not consommateur.actif:
+        return []
+
+    instant = _maintenant(maintenant)
+    fin_bail = instant + datetime.timedelta(seconds=max(1, int(duree_bail_secondes)))
+    _assurer_journal(consommateur)
+
+    candidats = list(
+        OutboxLivraison.objects.filter(
+            consommateur=consommateur,
+            etat__in=[OutboxLivraison.Etat.A_LIVRER, OutboxLivraison.Etat.LIVRE],
+        )
+        .filter(Q(bail_jusqua__isnull=True) | Q(bail_jusqua__lte=instant))
+        .select_related("evenement")
+        .order_by("pk")[: max(1, int(limite)) * 3]
+    )
+
+    proposes: list[PropositionLivraison] = []
+    for livraison in candidats:
+        if len(proposes) >= max(1, int(limite)):
+            break
+        generation_attendue = livraison.bail_generation
+        modifies = OutboxLivraison.objects.filter(pk=livraison.pk, bail_generation=generation_attendue).update(
+            etat=OutboxLivraison.Etat.LIVRE,
+            bail_generation=generation_attendue + 1,
+            bail_jusqua=fin_bail,
+            tentatives=livraison.tentatives + 1,
+            premiere_lecture_le=livraison.premiere_lecture_le or instant,
+        )
+        if modifies != 1:
+            continue  # une autre remise a gagné la génération : ne pas servir deux fois
+        livraison.refresh_from_db()
+        proposes.append(
+            PropositionLivraison(
+                evenement=livraison.evenement,
+                livraison=livraison,
+                generation=livraison.bail_generation,
+                tentatives=livraison.tentatives,
+            )
+        )
+    return proposes
+
+
+def accuser(
+    consommateur: OutboxConsommateur,
+    evenement: SyncOutboxEvent,
+    *,
+    etat: str,
+    generation: int,
+    motif: str = "",
+    maintenant: Optional[datetime.datetime] = None,
+) -> OutboxLivraison:
+    """Acquitte une remise : ``APPLIQUE`` ou ``REJETE``, avec la génération reçue.
+
+    Un acquittement d'une génération antérieure est refusé (l'effet d'une remise plus récente
+    pourrait être écrasé) ; un état terminal ne change plus, sauf répétition du même état, qui
+    est idempotente.
+    """
+    if etat not in (OutboxLivraison.Etat.APPLIQUE, OutboxLivraison.Etat.REJETE):
+        raise EtatIncoherent("Seuls APPLIQUE et REJETE peuvent être acquittés.")
+    with transaction.atomic():
+        livraison = (
+            OutboxLivraison.objects.select_for_update().filter(consommateur=consommateur, evenement=evenement).first()
+        )
+        if livraison is None:
+            raise EtatIncoherent("Aucune remise n'existe pour ce couple (événement, consommateur).")
+        if int(generation) != livraison.bail_generation:
+            raise GenerationPerimee(
+                f"Génération {generation} périmée : la remise courante est {livraison.bail_generation}."
+            )
+        if livraison.etat in OutboxLivraison.ETATS_TERMINAUX:
+            if livraison.etat == etat:
+                return livraison  # répétition idempotente
+            raise EtatIncoherent(f"État terminal {livraison.etat} : {etat} n'est plus acceptable.")
+
+        livraison.etat = etat
+        livraison.accuse_le = _maintenant(maintenant)
+        livraison.motif = (motif or "")[:2000]
+        livraison.bail_jusqua = None
+        livraison.save(update_fields=["etat", "accuse_le", "motif", "bail_jusqua"])
+    return livraison
+
+
+def mettre_en_quarantaine(
+    consommateur: OutboxConsommateur,
+    evenement: SyncOutboxEvent,
+    *,
+    motif: str,
+    nature: str = "SIGNAL_CONTRADICTOIRE",
+    empreinte: str = "",
+) -> OutboxLivraison:
+    """Suspend la sélection du couple et conserve une anomalie ouverte.
+
+    La ligne n'est jamais supprimée : une décision humaine peut la reprendre plus tard.
+    """
+    _assurer_journal(consommateur)
+    livraison = OutboxLivraison.objects.get(consommateur=consommateur, evenement=evenement)
+    livraison.etat = OutboxLivraison.Etat.QUARANTAINE
+    livraison.motif = (motif or "")[:2000]
+    livraison.bail_jusqua = None
+    livraison.save(update_fields=["etat", "motif", "bail_jusqua"])
+    OutboxAnomalie.objects.create(
+        livraison=livraison,
+        nature=(nature or "SIGNAL_CONTRADICTOIRE")[:64],
+        empreinte=(empreinte or "")[:128],
+    )
+    return livraison
+
+
+def purger_appliques(avant: datetime.datetime, *, consommateurs: Optional[Iterable[OutboxConsommateur]] = None) -> int:
+    """Purge les couples ``APPLIQUE`` antérieurs à ``avant``, sans anomalie ouverte.
+
+    Les états ``A_LIVRER``, ``LIVRE``, ``REJETE`` et ``QUARANTAINE`` ne sont **jamais** purgés
+    automatiquement : ils portent une trace ou une action attendue.
+    """
+    # Attention : `exclude(anomalies__resolu_le__isnull=True)` exclurait aussi les lignes
+    # sans aucune anomalie (jointure externe). On vise explicitement les couples porteurs
+    # d'une anomalie non résolue.
+    ouvertes = OutboxAnomalie.objects.filter(resolu_le__isnull=True).values("livraison_id")
+    qs = OutboxLivraison.objects.filter(etat=OutboxLivraison.Etat.APPLIQUE, accuse_le__lt=avant).exclude(
+        pk__in=ouvertes
+    )
+    if consommateurs is not None:
+        qs = qs.filter(consommateur__in=list(consommateurs))
+    supprimes, _ = qs.distinct().delete()
+    return int(supprimes)
+
+
+def etats_par_consommateur(consommateur: OutboxConsommateur) -> dict[str, int]:
+    """Compteur par état, pour la supervision (aucune donnée métier)."""
+    compteurs = {etat: 0 for etat in OutboxLivraison.Etat.values}
+    for ligne in OutboxLivraison.objects.filter(consommateur=consommateur).values("etat"):
+        compteurs[ligne["etat"]] = compteurs.get(ligne["etat"], 0) + 1
+    return compteurs

@@ -84,6 +84,17 @@ SYGET_INTEROP_API_TOKEN = os.environ.get("SYGET_INTEROP_API_TOKEN", "")
 PRESENCES_QR_WEBHOOK_URL = os.environ.get("PRESENCES_QR_WEBHOOK_URL", "").strip()
 PRESENCES_QR_WEBHOOK_SECRET = os.environ.get("PRESENCES_QR_WEBHOOK_SECRET", "")
 
+# Reprise Outbox v1 (R-10) : le socle (journal par consommateur, baux générationnés,
+# quarantaine, purge bornée) est livré **inerte**. Tant que ce drapeau est faux, aucune
+# remise n'est servie et le pull existant conserve son curseur `apres`. L'activation se
+# décide par consommateur, après approbation du protocole (voir la note d'arbitrage).
+INTEROP_REPRISE_OUTBOX_ACTIVE = os.environ.get("INTEROP_REPRISE_OUTBOX_ACTIVE", "").strip().lower() in {
+    "1",
+    "true",
+    "oui",
+    "yes",
+}
+
 INSTALLED_APPS = [
     "unfold",
     "unfold.contrib.filters",
