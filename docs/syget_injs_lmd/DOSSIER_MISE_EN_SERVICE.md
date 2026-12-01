@@ -18,7 +18,7 @@ la migration et son retour arrière (**R-13 / R-18**).
 | # | Condition à lever | État au 25/11/2026 (local, sauf mention) | Preuve disponible | Ce qui manque | Décideur |
 |---|---|---|---|---|---|
 | **C1** | Lot terminologique accepté | **Implémenté et documenté localement ; acceptation INJS/CPFAE en attente** | [ADR-006](DECISIONS_ARCHITECTURALES.md), [fiche de relecture](FICHE_RELECTURE_TERMINOLOGIE.md) | Confirmation des trois arbitrages (en-têtes d'export, formulation des règles historiques, alias `niveau` à l'import) | INJS / CPFAE |
-| **C2** | Revue indépendante (périmètres, sécurité, concurrence) | Non réalisée | [RISQUES.md](RISQUES.md) R-17, [guide de sécurisation](GUIDE_SECURISATION_INTEROP.md) | Avis écrit d'un relecteur | relecteur désigné |
+| **C2** | Revue indépendante (périmètres, sécurité, concurrence) | Non réalisée ; [kit de revue](KIT_REVUE_INDEPENDANTE_PERIMETRES.md) prêt | [RISQUES.md](RISQUES.md) R-17, kit de revue | Avis écrit d'un relecteur (dix propriétés, matrice à remplir) | relecteur désigné |
 | **C3** | Récepteur Présences QR réel + attestation `Participant` | Inexistant | [état interop](ETAT_INTEROP_VERIFICATION.md), [contrat](CONTRAT_RACCORDEMENT_SEANCES_INJS.md) | Implémentation et garde d'identités côté INJS | INJS |
 | **C4** | Reprise Outbox (R-10) | Prototype non adopté ; [spécification v1](SPECIFICATION_REPRISE_OUTBOX_V1.md) soumise à approbation | [PROPOSITION_REPRISE_OUTBOX.md](PROPOSITION_REPRISE_OUTBOX.md) et spécification v1 | Approbation du protocole, identité des consommateurs, rétention | architecture + exploitation |
 | **C5** | Migration et retour arrière (R-13 / R-18) | **Répétés sur base jetable** (§4-5) | Ce dossier | Inventaire et sauvegarde réels, fenêtre d'arrêt | exploitation SYGET |
