@@ -760,14 +760,14 @@ class InteropRepriseEvenementsAPIView(View):
 
 
 class InteropRepriseAccuseAPIView(_InteropEcritureAPIView):
-    """POST /api/interop/reprise/evenements/<event_uuid>/accuse/
+    """POST /api/interop/reprise/evenements/<event_uid>/accuse/
 
     Acquitte une remise : `APPLIQUE` ou `REJETE`, avec la génération reçue. Un acquittement
     périmé est refusé (`409`) plutôt que d'écraser l'effet d'une remise plus récente. Cette vue
     ne rend pas le consommateur idempotent : l'unicité d'application reste sa responsabilité.
     """
 
-    def post(self, request: HttpRequest, event_uuid) -> JsonResponse:
+    def post(self, request: HttpRequest, event_uid) -> JsonResponse:
         denied = _refuser_outbox_globale_session_limitee(request)
         if denied:
             return denied
@@ -785,7 +785,7 @@ class InteropRepriseAccuseAPIView(_InteropEcritureAPIView):
         if isinstance(generation_brute, bool) or not isinstance(generation_brute, int):
             return JsonResponse({"detail": "Génération invalide."}, status=400)
 
-        evenement = SyncOutboxEvent.objects.filter(event_uuid=event_uuid).first()
+        evenement = SyncOutboxEvent.objects.filter(event_uuid=event_uid).first()
         if evenement is None:
             return JsonResponse({"detail": "Événement introuvable."}, status=404)
 

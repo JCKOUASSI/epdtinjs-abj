@@ -22,7 +22,7 @@ from apps.injs_lmd.models import (
 from apps.injs_lmd.services import reprise_outbox
 
 DEBUT = datetime.datetime(2026, 1, 5, 8, 0, tzinfo=datetime.UTC)
-URL_PULL = "injs_lmd:api_reprise_evenements"
+URL_PULL = "interop_reprise_evenements"
 
 
 @pytest.fixture
@@ -75,7 +75,7 @@ def _pull(client, **parametres):
 
 def _accuse(client, evenement, **charge):
     return client.post(
-        reverse("injs_lmd:api_reprise_accuse", kwargs={"event_uuid": evenement.event_uuid}),
+        reverse("interop_reprise_accuse", kwargs={"event_uid": evenement.event_uuid}),
         data=json.dumps(charge),
         content_type="application/json",
     )

@@ -29,7 +29,7 @@ Aucun de ces points ne change le contrat public : ce sont des preuves, des sonde
 | # | Objet | Ce qui débloque |
 |---|---|---|
 | B1 | Activation de la reprise Outbox (drapeau + liste de consommateurs) | Les cinq réponses écrites (idempotence, identité, rétention, push, quarantaine) |
-| B2 | Figement du contrat d'API (champs, versions, codes d'erreur) | Revue conjointe du schéma `docs/openapi.yaml` |
+| B2 | Figement du contrat d'API (champs, versions, codes d'erreur) | Revue conjointe du schéma `docs/openapi.yaml` — **confronté au code** : 23 tests de cohérence, 3 écarts réels trouvés et corrigés. **Reste la validation conjointe avec INJS** |
 | B3 | Fenêtre de rétention et volumétrie définitives | Volumétrie réelle annoncée par INJS |
 
 Le code, lui, est prêt : ces trois points sont des valeurs de configuration et une validation de
@@ -39,7 +39,7 @@ contrat, pas des développements.
 
 | # | Objet | Qui |
 |---|---|---|
-| C1 | Revue indépendante du code (condition C2 du dossier) | responsable projet |
+| C1 | Revue indépendante du code (condition C2 du dossier) | responsable projet — **dossier prêt** : [REVUE_C1.md](REVUE_C1.md) |
 | C2 | Récepteur Présences QR et attestation `Participant` (C3) | INJS |
 | C3 | Environnement isolé et identités de test (C6) | INJS |
 | C4 | Parcours E2E (C7), qui succède nécessairement à C1–C3 | commun |

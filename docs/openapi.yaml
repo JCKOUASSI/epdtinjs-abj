@@ -599,7 +599,7 @@ paths:
                       $ref: "#/components/schemas/FormationSummary"
         "403":
           $ref: "#/components/responses/Forbidden"
-  /api/formations/{id}/seances/:
+  /api/formations/{pk}/seances/:
     get:
       tags: [formations, seances]
       summary: Séances d'une formation
@@ -628,7 +628,7 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-  /api/seances/{id}/:
+  /api/seances/{pk}/:
     get:
       tags: [seances]
       summary: Détail d'une séance
@@ -709,13 +709,13 @@ components:
       description: Variante de l'authentification par jeton interop.
   parameters:
     FormationId:
-      name: id
+      name: pk
       in: path
       required: true
       schema:
         type: integer
     SeanceId:
-      name: id
+      name: pk
       in: path
       required: true
       schema:

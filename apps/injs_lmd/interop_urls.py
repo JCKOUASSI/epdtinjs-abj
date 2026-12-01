@@ -34,6 +34,17 @@ urlpatterns = [
         name="interop_publier_groupe",
     ),
     path("evenements/", api_views.InteropEvenementsListAPIView.as_view(), name="interop_evenements_list"),
+    # Reprise Outbox v1 (B2) : pull sans curseur + acquittement, inactifs par défaut.
+    path(
+        "reprise/evenements/",
+        api_views.InteropRepriseEvenementsAPIView.as_view(),
+        name="interop_reprise_evenements",
+    ),
+    path(
+        "reprise/evenements/<uuid:event_uid>/accuse/",
+        api_views.InteropRepriseAccuseAPIView.as_view(),
+        name="interop_reprise_accuse",
+    ),
     path(
         "evenements/<int:event_id>/acquitter/",
         api_views.InteropEvenementAcquitterAPIView.as_view(),
