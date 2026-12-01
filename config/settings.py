@@ -233,10 +233,12 @@ if USE_SQLITE:
         CSRF_COOKIE_SAMESITE = "None"
         CSRF_COOKIE_SECURE = True
         CSRF_FAILURE_VIEW = "config.views.csrf_failure_redirect"
+    # Chemin surchargeable pour les répétitions sur base jetable (restauration, exercices) :
+    # par défaut, la base de travail `test.sqlite3` du dépôt.
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "test.sqlite3",
+            "NAME": os.environ.get("DJANGO_SQLITE_PATH", "").strip() or (BASE_DIR / "test.sqlite3"),
         }
     }
 elif IS_PRODUCTION:

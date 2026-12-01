@@ -8,8 +8,8 @@
 
 | # | Objet | Pourquoi maintenant (preuve) | Effort | État |
 |---|---|---|---|---|
-| A1 | **Vecteurs de test pour le récepteur** : jeu de charges utiles signées, cas de rejeu, d'acquittement périmé, de quarantaine | Le futur récepteur INJS n'aura rien à quoi s'accrocher : les tests existent, mais côté producteur. Des vecteurs figés transformeraient la revue de C3 en travail mécanique | 1 j | à faire |
-| A2 | **Répétition de restauration** sur base jetable (C5) : sauvegarde, restauration, vérification des états de reprise | C5 est « rédigée, non répétée ». Une restauration non essayée est une hypothèse : les baux expirés doivent redevenir revendicables et les `APPLIQUE` survivre | 0,5 j | à faire |
+| A1 | **Vecteurs de test pour le récepteur** : jeu de charges utiles signées, cas de rejeu, d'acquittement périmé, de quarantaine | Le futur récepteur INJS n'aura rien à quoi s'accrocher : les tests existent, mais côté producteur. Des vecteurs figés transformeraient la revue de C3 en travail mécanique | 1 j | **livré aujourd'hui** ([vecteurs](VECTEURS_ET_RESTAURATION_REPRISE.md)) |
+| A2 | **Répétition de restauration** sur base jetable (C5) : sauvegarde, restauration, vérification des états de reprise | C5 est « rédigée, non répétée ». Une restauration non essayée est une hypothèse : les baux expirés doivent redevenir revendicables et les `APPLIQUE` survivre | 0,5 j | **livré aujourd'hui** (répétition exécutée, [compte rendu](VECTEURS_ET_RESTAURATION_REPRISE.md)) |
 | A3 | **Essai de charge** au volume annoncé (effectif réaliste, séances, événements) | Seule la consommation SQL a été comptée (≈ 16 requêtes/séance). Aucun profil de charge, aucune mesure de durée de génération à l'échelle INJS | 1 à 2 j | à faire |
 | A4 | **Déploiement mixte et ordre de migration** (R-13, R-18) : test « ancienne application + nouveau schéma » et runbook d'ordre des opérations | Reproduit sur bases de test, jamais formalisé en consigne d'exploitation ; le retour arrière après élargissement du snapshot est conditionnel | 1 j | à faire |
 | A5 | **Sondes de supervision** : alerte de quarantaine et inventaire des lacunes du référentiel | Une quarantaine ne se lève pas toute seule ; sans sonde, elle se découvre par un utilisateur mécontent | 0,5 j | **livré aujourd'hui** (`reprise_outbox --alerte`, `inventaire_referentiel_injs`) |
@@ -21,7 +21,7 @@
 | A11 | **En-têtes d'export configurables** (C1) : libellé « Niveau » paramétrable | Si INJS demande un autre intitulé, cela ne doit pas être un changement de code | 0,5 j | à faire |
 | A12 | **Garde-fous de régénération** (R-01, R-14, R-16) : étendre les cas de concurrence PostgreSQL aux écritures directes hors protocole | Des interruptions et commits concurrents ont été reproduits puis corrigés, mais la matrice de courses reste partielle | 1 à 2 j | à faire |
 
-**Total catégorie A : environ 9 à 12 jours-homme**, dont 0,5 déjà livré.
+**Total catégorie A : environ 9 à 12 jours-homme**, dont **1,5 livrés** (A1, A2 et A5).
 Aucun de ces points ne change le contrat public : ce sont des preuves, des sondes et des garde-fous.
 
 ## B. Ce qui est conditionné à une décision d'INJS
