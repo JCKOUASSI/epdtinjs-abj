@@ -1,11 +1,13 @@
 # Spécification proposée — reprise Outbox v1 (R-10)
 
-> **Statut : socle B1 livré, inerte et non activé ; B2 non commencé.** Le modèle, la
-> migration additive `injs_lmd.0010` et les services de reprise existent, couverts par 12
-> tests (SQLite et PostgreSQL). **Rien n'est servi** : le drapeau
-> `INTEROP_REPRISE_OUTBOX_ACTIVE` est faux par défaut, le pull conserve son curseur `apres` et
-> aucun endpoint d'acquittement n'est exposé. **R-10 reste bloquant** et la PR #2 reste en
-> brouillon : la décision se prend avec la
+> **Statut : B1 et B2 livrés, inertes et non activés.** Le modèle, la migration additive
+> `injs_lmd.0010`, les services de reprise et les deux endpoints (`GET /api/interop/reprise/evenements/`,
+> `POST /api/interop/reprise/evenements/<event_uid>/accuse/`) existent, couverts par 29 tests
+> dédiés (SQLite, et PostgreSQL pour le socle). **Rien n'est servi** : le drapeau
+> `INTEROP_REPRISE_OUTBOX_ACTIVE` est faux par défaut, la liste
+> `INTEROP_REPRISE_CONSOMMATEURS` est vide, le pull existant conserve son curseur `apres`, et
+> aucun consommateur n'est créé par une requête. **R-10 reste bloquant** : la reprise garantit la
+> remise, pas l'application unique. La décision se prend avec la
 > [note d'arbitrage](NOTE_ARBITRAGE_REPRISE_OUTBOX.md). Elle ne remplace pas
 > [PROPOSITION_REPRISE_OUTBOX.md](PROPOSITION_REPRISE_OUTBOX.md) (constat et options) : elle
 > en tire **une** cible technique chiffrable, pour que les responsables puissent l'accepter,
@@ -151,6 +153,32 @@ Ce plan complète les essais existants (curseur par ID, `SKIP LOCKED`, verrou gl
 | 4 | Consommateur réel côté INJS (idempotence, déduplication) | dépend d'INJS |
 | 5 | Essais croisés et E2E | après C3 et C6 |
 
+## 11 bis. Ce qui a été livré en B2 (inerte, désactivé)
+
+Les deux endpoints existent, sans effet tant que l'exploitation ne les ouvre pas :
+
+| Élément | État livré | Effet par défaut |
+|---|---|---|
+| `GET /api/interop/reprise/evenements/?consommateur=&limite=` | Sélection **par état** du journal, bail générationné, `204` si rien, `503` si non activé, `403` si consommateur non autorisé/déclaré/inactif | Aucun appel ne sert d'événement |
+| `POST /api/interop/reprise/evenements/<event_uid>/accuse/` | `APPLIQUE` / `REJETE` avec génération ; `409` si périmée, `422` si incohérent | Aucun acquittement possible hors activation |
+| Commande `manage.py reprise_outbox` | `--declarer`, `--etats`, `--purger`, `--simulation` | Déclaration manuelle uniquement |
+| OpenAPI | Les deux chemins et deux schémas sont décrits, y compris les non-garanties | — |
+
+**Les cinq questions du §12 ne sont pas tranchées par ce code** : elles deviennent des
+**paramètres de configuration** dont les valeurs par défaut sont conservatrices, et qui restent à
+valider avec INJS avant activation.
+
+| Question | Paramètre / mécanisme | Valeur par défaut (à confirmer) |
+|---|---|---|
+| Identité du consommateur | `INTEROP_REPRISE_CONSOMMATEURS` (liste) + `OutboxConsommateur.actif` + `jeton_hash` déclaré par l'exploitation | liste **vide** : personne n'est servi |
+| Idempotence distante | `event_uid` + `empreinte` (clé d'idempotence SYGET) exposés dans chaque remise | aucun rejeu déduit côté SYGET : c'est au récepteur de dédupliquer |
+| Rétention / volumétrie | `INTEROP_REPRISE_RETENTION_JOURS` (purge bornée, jamais les états non terminaux) | **90 jours**, purge manuelle uniquement |
+| Push | Inchangé, séparé du journal de reprise | push conservé tel quel |
+| Quarantaine | Aucune levée automatique ; trace `OutboxAnomalie` conservée | décision humaine, non outillée au-delà de la commande |
+
+Ces valeurs ne sont **pas** des règles INJS : ce sont des valeurs de départ, chacune modifiable
+sans modification de code, et chacune à confirmer lors de l'accord de raccordement.
+
 ## 12. À trancher avec INJS avant d'écrire du code
 
 1. **Identité** : un jeton par consommateur, ou jeton unique + `consommateur` déclaré et
@@ -163,5 +191,5 @@ Ce plan complète les essais existants (curseur par ID, `SKIP LOCKED`, verrou gl
 ## 13. Ce que cette note ne fait pas
 
 Elle n'active rien, ne modifie aucun contrat existant, ne convertit aucune donnée et ne lève
-pas R-10. Tant qu'elle n'est pas approuvée, le code actuel reste inchangé et la PR #2 reste
-en brouillon.
+pas R-10. B2 est **livré mais fermé** : sans les variables d'environnement d'activation, les
+deux endpoints répondent `503` et aucun événement n'est remis. La PR #2 reste en brouillon.

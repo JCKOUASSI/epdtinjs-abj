@@ -20,7 +20,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models.functions import Coalesce
-from django.http import Http404, HttpRequest, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.middleware.csrf import CsrfViewMiddleware
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -48,6 +48,18 @@ from apps.injs_lmd.scope import (
     queryset_registres_session,
     registres_autorises_pour_seances,
     verrouiller_registre_session,
+)
+from apps.injs_lmd.services.reprise_outbox import (
+    ConsommateurRefuse,
+    EtatIncoherent,
+    GenerationPerimee,
+    RepriseDesactivee,
+    accuser,
+    LIMITE_PAGE_DEFAUT,
+    consommateur_pour_api,
+    limite_page_max,
+    reprise_active,
+    revendiquer,
 )
 from apps.injs_lmd.services.sync_presences import (
     BarriereQuarantaineOutbox,
@@ -681,3 +693,122 @@ class InteropFlushOutboxAPIView(_InteropEcritureAPIView):
             stats["detail"] = "Livraison suspendue à une barrière de quarantaine ; le bilan peut être partiel."
             return JsonResponse(stats, status=409)
         return JsonResponse(stats)
+
+
+def _reponse_reprise_inactive() -> JsonResponse:
+    """La reprise existe mais n'est pas activée : ne rien servir, le dire explicitement."""
+    return JsonResponse(
+        {"detail": "Reprise Outbox non activée sur cette instance (INTEROP_REPRISE_OUTBOX_ACTIVE)."},
+        status=503,
+    )
+
+
+class InteropRepriseEvenementsAPIView(View):
+    """GET /api/interop/reprise/evenements/?consommateur=<nom>&limite=<n>
+
+    Pull **sans curseur** : la sélection se fait par état du journal du consommateur, jamais par
+    identifiant d'événement. Réponse : `200` avec la page proposée, `204` si rien n'est à remettre
+    (l'absence de contenu ne prouve pas que la file du producteur est vide), `503` si la reprise
+    n'est pas activée, `403` si le consommateur n'est pas autorisé, déclaré et actif.
+    """
+
+    def get(self, request: HttpRequest) -> JsonResponse | HttpResponse:
+        denied = _verifier_acces_interop(request, write=False)
+        if denied:
+            return denied
+        denied = _refuser_outbox_globale_session_limitee(request)
+        if denied:
+            return denied
+        if not reprise_active():
+            return _reponse_reprise_inactive()
+        try:
+            consommateur = consommateur_pour_api(request.GET.get("consommateur") or "")
+        except ConsommateurRefuse as exc:
+            return JsonResponse({"detail": str(exc)}, status=403)
+
+        limite_brute = (request.GET.get("limite") or "").strip()
+        limite = LIMITE_PAGE_DEFAUT
+        if limite_brute:
+            if not limite_brute.isascii() or not limite_brute.isdecimal():
+                return JsonResponse({"detail": "Limite invalide."}, status=400)
+            limite = int(limite_brute)
+            if limite < 1:
+                return JsonResponse({"detail": "Limite invalide."}, status=400)
+            limite = min(limite, limite_page_max())
+
+        propositions = revendiquer(consommateur, limite=limite)
+        if not propositions:
+            # 204 explicite : rien à remettre pour ce consommateur à cet instant.
+            return HttpResponse(status=204)
+
+        return JsonResponse(
+            [
+                {
+                    "event_uid": str(proposition.evenement.event_uuid),
+                    "type": proposition.evenement.event_type,
+                    "seance_uuid": str(proposition.evenement.registre.seance_uuid),
+                    "version": proposition.evenement.seance_version,
+                    "payload": proposition.evenement.payload,
+                    "empreinte": proposition.evenement.idempotency_key,
+                    "generation": proposition.generation,
+                    "tentatives": proposition.tentatives,
+                }
+                for proposition in propositions
+            ],
+            safe=False,
+        )
+
+
+class InteropRepriseAccuseAPIView(_InteropEcritureAPIView):
+    """POST /api/interop/reprise/evenements/<event_uuid>/accuse/
+
+    Acquitte une remise : `APPLIQUE` ou `REJETE`, avec la génération reçue. Un acquittement
+    périmé est refusé (`409`) plutôt que d'écraser l'effet d'une remise plus récente. Cette vue
+    ne rend pas le consommateur idempotent : l'unicité d'application reste sa responsabilité.
+    """
+
+    def post(self, request: HttpRequest, event_uuid) -> JsonResponse:
+        denied = _refuser_outbox_globale_session_limitee(request)
+        if denied:
+            return denied
+        if not reprise_active():
+            return _reponse_reprise_inactive()
+
+        body = _json_body(request)
+        try:
+            consommateur = consommateur_pour_api(body.get("consommateur") or "")
+        except ConsommateurRefuse as exc:
+            return JsonResponse({"detail": str(exc)}, status=403)
+
+        etat = str(body.get("etat") or "").strip().upper()
+        generation_brute = body.get("generation")
+        if isinstance(generation_brute, bool) or not isinstance(generation_brute, int):
+            return JsonResponse({"detail": "Génération invalide."}, status=400)
+
+        evenement = SyncOutboxEvent.objects.filter(event_uuid=event_uuid).first()
+        if evenement is None:
+            return JsonResponse({"detail": "Événement introuvable."}, status=404)
+
+        try:
+            livraison = accuser(
+                consommateur,
+                evenement,
+                etat=etat,
+                generation=generation_brute,
+                motif=str(body.get("motif") or ""),
+            )
+        except RepriseDesactivee:
+            return _reponse_reprise_inactive()
+        except GenerationPerimee as exc:
+            return JsonResponse({"detail": str(exc)}, status=409)
+        except EtatIncoherent as exc:
+            return JsonResponse({"detail": str(exc)}, status=422)
+
+        return JsonResponse(
+            {
+                "event_uid": str(evenement.event_uuid),
+                "consommateur": consommateur.nom,
+                "etat": livraison.etat,
+                "accuse_le": livraison.accuse_le.isoformat() if livraison.accuse_le else None,
+            }
+        )

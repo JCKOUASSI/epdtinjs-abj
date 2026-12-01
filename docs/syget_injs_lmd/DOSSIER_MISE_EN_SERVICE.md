@@ -109,6 +109,35 @@ socle `0001`–`0008`. Ces résultats établissent la mécanique, pas la sûret�
 - Exécuter un retour arrière de `injs_lmd.0006`–`0008` sur une base contenant des baux.
 - Sortir la PR #2 du brouillon.
 
+## 7 bis. Reprise Outbox v1 : comment l'activer (et comment ne pas le faire)
+
+Le code est **livré fermé**. Trois verrous, tous indépendants :
+
+| Verrou | Réglage | Valeur par défaut | Effet si fermé |
+|---|---|---|---|
+| Activation générale | `INTEROP_REPRISE_OUTBOX_ACTIVE` | faux | `GET /api/interop/reprise/evenements/` et `POST …/accuse/` répondent `503` |
+| Autorisation par consommateur | `INTEROP_REPRISE_CONSOMMATEURS` (liste séparée par des virgules) | vide | `403`, même drapeau général ouvert |
+| Déclaration du consommateur | `manage.py reprise_outbox --declarer <nom>` | aucun consommateur | `403` « non déclaré » |
+
+Paramètres complémentaires : `INTEROP_REPRISE_RETENTION_JOURS` (défaut 90) pour la fenêtre de
+purge bornée et `INTEROP_REPRISE_LIMITE_MAX` (défaut 300) pour le plafond de page.
+
+**Procédure d'ouverture (à n'exécuter qu'après accord écrit sur le protocole) :**
+1. `manage.py reprise_outbox --declarer presences-qr --jeton-hash <empreinte>` (jamais le jeton en clair) ;
+2. vérifier `manage.py reprise_outbox --etats presences-qr` sur une copie ;
+3. renseigner `INTEROP_REPRISE_OUTBOX_ACTIVE=1` et `INTEROP_REPRISE_CONSOMMATEURS=presences-qr` dans l'environnement ;
+4. contrôler un `GET` avec un consommateur **non listé** : il doit répondre `403` ;
+5. surveiller `--etats` : toute croissance de `QUARANTAINE` suspend la remise et exige une décision humaine.
+
+**Procédure de fermeture immédiate :** retirer le nom de `INTEROP_REPRISE_CONSOMMATEURS` (ou
+passer le drapeau à faux). Le pull historique reste alors le seul flux, avec son curseur `apres`
+et donc son trou d'ordre de commit — c'est un choix d'exploitation à assumer explicitement.
+
+**Ce que cette activation ne donne pas :** ni ordre global, ni application unique côté INJS, ni
+levée de R-10. Un acquittement perdu provoque un rejeu assumé.
+
+Voir aussi le bilan de maturité daté : [Sommes-nous prêts à implanter SYGET chez INJS-LMD ?](ETAT_MATURITE_RACCORDEMENT_INJS.md).
+
 ## 8. Enchaînement recommandé
 
 **C1 puis C5** peuvent avancer sans INJS : la confirmation des libellés et la préparation

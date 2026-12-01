@@ -129,19 +129,21 @@ Pourquoi B et pas C : C déplace le problème vers INJS sans lui donner d'état 
 donc sans risque pour l'existant, et c'est précisément le genre de travail qui peut avancer
 sans dépendre d'un accès INJS.
 
-**État au 1er décembre 2026 :** B1 est livré — trois tables (`OutboxConsommateur`,
+**État courant :** B1 et B2 sont livrés — trois tables (`OutboxConsommateur`,
 `OutboxLivraison`, `OutboxAnomalie`), migration additive `injs_lmd.0010`, services de
-déclaration, revendication, acquittement générationné, quarantaine, purge bornée et compteurs
-de supervision, avec 12 tests verts sur SQLite et PostgreSQL. Le drapeau
-`INTEROP_REPRISE_OUTBOX_ACTIVE` est **faux par défaut** : `revendiquer` refuse de servir et le
-pull existant est inchangé. B2 (endpoints, activation par consommateur) n'est pas commencé et
-attend les réponses du §7.
+déclaration, revendication, acquittement générationné, quarantaine, purge bornée, compteurs de
+supervision, puis les deux endpoints de reprise (`GET /api/interop/reprise/evenements/`,
+`POST …/<event_uid>/accuse/`), la commande d'exploitation `reprise_outbox` et leur description
+OpenAPI, avec 29 tests dédiés. Le drapeau `INTEROP_REPRISE_OUTBOX_ACTIVE` est **faux par
+défaut**, la liste `INTEROP_REPRISE_CONSOMMATEURS` est **vide** : les endpoints répondent `503`
+et le pull existant est inchangé. Les cinq questions du §7 restent ouvertes : elles portent
+désormais sur des **paramètres de configuration** à confirmer, plus sur l'écriture du code.
 
 **Ce que je refuse d'annoncer :** que B rend la synchronisation « garantie ». Elle garantit
 qu'un événement sera **remis** ; elle ne garantit pas qu'il sera **appliqué une seule fois**.
 Cette garantie-là est côté consommateur, et doit être écrite dans le contrat.
 
-## 7. Les cinq réponses à obtenir d'INJS (sans elles, B2 ne démarre pas)
+## 7. Les cinq réponses à obtenir d'INJS (sans elles, la reprise ne s'active pas)
 
 | # | Question | Impact si non tranchée |
 |---|---|---|

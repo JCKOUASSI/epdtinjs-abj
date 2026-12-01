@@ -95,6 +95,29 @@ INTEROP_REPRISE_OUTBOX_ACTIVE = os.environ.get("INTEROP_REPRISE_OUTBOX_ACTIVE", 
     "yes",
 }
 
+# Reprise Outbox v1 (B2) : l'API de pull sans curseur n'est servie qu'à des consommateurs
+# **nommément autorisés**. Liste vide par défaut => aucun consommateur n'est servi, même
+# si le drapeau d'activation est vrai. Les valeurs ci-dessous sont des **paramètres de
+# configuration**, pas des règles INJS : elles restent à confirmer par l'accord de raccordement.
+INTEROP_REPRISE_CONSOMMATEURS = tuple(
+    nom.strip() for nom in os.environ.get("INTEROP_REPRISE_CONSOMMATEURS", "").split(",") if nom.strip()
+)
+
+
+def _entier_positif_depuis_environnement(nom: str, defaut: int) -> int:
+    """Lit un entier strictement positif, sans jamais faire échouer le démarrage."""
+    brut = (os.environ.get(nom) or "").strip()
+    try:
+        valeur = int(brut)
+    except (TypeError, ValueError):
+        return defaut
+    return valeur if valeur > 0 else defaut
+
+
+# Fenêtre de rétention des couples `APPLIQUE` (purge bornée) et taille maximale d'une page.
+INTEROP_REPRISE_RETENTION_JOURS = _entier_positif_depuis_environnement("INTEROP_REPRISE_RETENTION_JOURS", 90)
+INTEROP_REPRISE_LIMITE_MAX = _entier_positif_depuis_environnement("INTEROP_REPRISE_LIMITE_MAX", 300)
+
 INSTALLED_APPS = [
     "unfold",
     "unfold.contrib.filters",

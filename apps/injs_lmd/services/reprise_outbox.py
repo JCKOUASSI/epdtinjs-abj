@@ -27,6 +27,9 @@ from django.utils import timezone
 from apps.injs_lmd.models import OutboxAnomalie, OutboxConsommateur, OutboxLivraison, SyncOutboxEvent
 
 REGLAGE_ACTIVATION = "INTEROP_REPRISE_OUTBOX_ACTIVE"
+REGLAGE_CONSOMMATEURS = "INTEROP_REPRISE_CONSOMMATEURS"
+REGLAGE_RETENTION_JOURS = "INTEROP_REPRISE_RETENTION_JOURS"
+REGLAGE_LIMITE_MAX = "INTEROP_REPRISE_LIMITE_MAX"
 DUREE_BAIL_DEFAUT_SECONDES = 300
 LIMITE_PAGE_DEFAUT = 100
 
@@ -126,7 +129,7 @@ def revendiquer(
             etat__in=[OutboxLivraison.Etat.A_LIVRER, OutboxLivraison.Etat.LIVRE],
         )
         .filter(Q(bail_jusqua__isnull=True) | Q(bail_jusqua__lte=instant))
-        .select_related("evenement")
+        .select_related("evenement", "evenement__registre")
         .order_by("pk")[: max(1, int(limite)) * 3]
     )
 
@@ -247,3 +250,51 @@ def etats_par_consommateur(consommateur: OutboxConsommateur) -> dict[str, int]:
     for ligne in OutboxLivraison.objects.filter(consommateur=consommateur).values("etat"):
         compteurs[ligne["etat"]] = compteurs.get(ligne["etat"], 0) + 1
     return compteurs
+
+
+class ConsommateurRefuse(LookupError):
+    """Consommateur non autorisé, non déclaré ou inactif (``403`` côté API)."""
+
+
+def consommateurs_autorises() -> tuple[str, ...]:
+    """Noms explicitement autorisés par la configuration ; vide par défaut."""
+    return tuple(getattr(settings, REGLAGE_CONSOMMATEURS, ()) or ())
+
+
+def limite_page_max() -> int:
+    """Plafond de page, pour qu'un client ne puisse pas demander toute la file."""
+    return max(1, int(getattr(settings, REGLAGE_LIMITE_MAX, LIMITE_PAGE_DEFAUT) or LIMITE_PAGE_DEFAUT))
+
+
+def consommateur_pour_api(nom: str) -> OutboxConsommateur:
+    """Résout un consommateur **autorisé et déclaré** à partir d'un nom fourni par un client.
+
+    Trois refus distincts, dans cet ordre : nom absent de la configuration, consommateur non
+    déclaré, consommateur déclaré mais inactif. Aucun consommateur n'est créé implicitement par
+    une requête : la déclaration reste un acte d'exploitation (commande dédiée).
+    """
+    nom_propre = (nom or "").strip()
+    autorises = consommateurs_autorises()
+    if not nom_propre or nom_propre not in autorises:
+        raise ConsommateurRefuse("Consommateur non autorisé par la configuration.")
+    consommateur = OutboxConsommateur.objects.filter(nom=nom_propre).first()
+    if consommateur is None:
+        raise ConsommateurRefuse("Consommateur non déclaré sur cette instance.")
+    if not consommateur.actif:
+        raise ConsommateurRefuse("Consommateur déclaré mais inactif.")
+    return consommateur
+
+
+def fenetre_retention(maintenant: Optional[datetime.datetime] = None) -> datetime.datetime:
+    """Date avant laquelle un couple ``APPLIQUE`` devient purgeable, selon la configuration."""
+    jours = max(1, int(getattr(settings, REGLAGE_RETENTION_JOURS, 90) or 90))
+    return _maintenant(maintenant) - datetime.timedelta(days=jours)
+
+
+def purger_selon_reglage(
+    *,
+    maintenant: Optional[datetime.datetime] = None,
+    consommateurs: Optional[Iterable[OutboxConsommateur]] = None,
+) -> int:
+    """Purge bornée : uniquement des ``APPLIQUE`` plus anciens que la fenêtre configurée."""
+    return purger_appliques(fenetre_retention(maintenant), consommateurs=consommateurs)

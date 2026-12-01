@@ -481,6 +481,100 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/InteropLivraisonConflit"}
         "503": {description: Configuration push invalide.}
+  /api/interop/reprise/evenements/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Pull de reprise sans curseur (reprise Outbox v1, désactivé par défaut)
+      description: |
+        Sélection **par état du journal du consommateur**, jamais par identifiant :
+        le trou laissé par un événement commis tardivement derrière un curseur
+        `apres` ne s'applique pas ici. Chaque remise incrémente une génération de
+        bail ; l'acquittement doit renvoyer cette génération.
+
+        **Inactif par défaut.** Tant que `INTEROP_REPRISE_OUTBOX_ACTIVE` est faux,
+        l'appel reçoit `503` et aucune ligne n'est écrite. Même activée, l'API ne
+        sert qu'un consommateur listé dans `INTEROP_REPRISE_CONSOMMATEURS`,
+        déclaré sur l'instance (commande `reprise_outbox --declarer`) et actif ;
+        sinon `403`. Aucun consommateur n'est créé implicitement par une requête.
+
+        La page est bornée par `limite` (défaut 100, plafond
+        `INTEROP_REPRISE_LIMITE_MAX`). `204` signifie « rien à remettre maintenant
+        pour ce consommateur » et ne prouve pas que la file du producteur est vide.
+
+        **Non garanti :** l'ordre global et l'unicité d'application. Un acquittement
+        perdu provoque un rejeu ; c'est au consommateur de dédupliquer par
+        `event_uid` (+ `empreinte` s'il le souhaite). R-10 n'est pas levé par cette
+        voie.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: consommateur
+          in: query
+          required: true
+          description: Nom du consommateur déclaré et autorisé par la configuration.
+          schema: {type: string, maxLength: 120}
+        - name: limite
+          in: query
+          description: Taille de page demandée, entier strictement positif (plafonnée par la configuration).
+          schema: {type: integer, minimum: 1, maximum: 300, default: 100}
+      responses:
+        "200":
+          description: Page d'événements à remettre, avec génération et empreinte.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/InteropRepriseRemise"}
+        "204": {description: Rien à remettre pour ce consommateur à cet instant.}
+        "400": {description: Limite invalide.}
+        "401": {description: Authentification requise.}
+        "403": {description: Consommateur non autorisé, non déclaré, inactif, ou session à périmètre limité.}
+        "503": {description: Reprise Outbox non activée sur cette instance.}
+  /api/interop/reprise/evenements/{event_uid}/accuse/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Acquitter une remise de reprise (APPLIQUE ou REJETE)
+      description: |
+        Acquitte **une** remise identifiée par `event_uid` et sa génération. Un
+        acquittement d'une génération antérieure est refusé (`409`) : l'effet d'une
+        remise plus récente ne peut pas être écrasé. Répéter le même acquittement
+        est idempotent. Cette voie ne rend pas le consommateur idempotent ; elle
+        conserve la trace des rejets et des quarantaines.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: event_uid
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/InteropRepriseAccuse"}
+      responses:
+        "200":
+          description: Acquittement enregistré (ou répété à l'identique).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_uid: {type: string, format: uuid}
+                  consommateur: {type: string}
+                  etat: {type: string, enum: [APPLIQUE, REJETE]}
+                  accuse_le: {type: string, format: date-time, nullable: true}
+        "400": {description: Génération ou corps invalide.}
+        "401": {description: Authentification requise.}
+        "403": {description: Consommateur non autorisé, non déclaré ou inactif.}
+        "404": {description: Événement introuvable.}
+        "409": {description: Génération périmée par rapport à la remise courante.}
+        "422": {description: État incohérent (état terminal différent, couple sans remise).}
+        "503": {description: Reprise Outbox non activée sur cette instance.}
   /api/formations/:
     get:
       tags: [formations]
@@ -811,6 +905,33 @@ components:
               consomme_par_pull: {type: boolean}
               created_at: {type: string, format: date-time}
               payload: {}
+    InteropRepriseRemise:
+      type: object
+      required: [event_uid, type, seance_uuid, version, payload, empreinte, generation, tentatives]
+      properties:
+        event_uid: {type: string, format: uuid}
+        type: {type: string}
+        seance_uuid: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        payload: {}
+        empreinte:
+          type: string
+          description: Empreinte d'idempotence calculée par SYGET (clé de l'événement).
+        generation:
+          type: integer
+          minimum: 1
+          description: Génération du bail à renvoyer dans l'acquittement.
+        tentatives:
+          type: integer
+          minimum: 1
+    InteropRepriseAccuse:
+      type: object
+      required: [consommateur, etat, generation]
+      properties:
+        consommateur: {type: string, maxLength: 120}
+        etat: {type: string, enum: [APPLIQUE, REJETE]}
+        generation: {type: integer, minimum: 1}
+        motif: {type: string, maxLength: 2000}
     InteropBilanLivraison:
       type: object
       required: [processed, delivered, failed, skipped_no_url]
