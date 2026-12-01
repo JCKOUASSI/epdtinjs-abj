@@ -18,7 +18,7 @@ la migration et son retour arrière (**R-13 / R-18**).
 | # | Condition à lever | État au 25/11/2026 (local, sauf mention) | Preuve disponible | Ce qui manque | Décideur |
 |---|---|---|---|---|---|
 | **C1** | Lot terminologique accepté | **Implémenté et documenté localement ; acceptation INJS/CPFAE en attente** | [ADR-006](DECISIONS_ARCHITECTURALES.md), [fiche de relecture](FICHE_RELECTURE_TERMINOLOGIE.md) | Confirmation des trois arbitrages (en-têtes d'export, formulation des règles historiques, alias `niveau` à l'import) | INJS / CPFAE |
-| **C2** | Revue indépendante (périmètres, sécurité, concurrence) | Non réalisée ; [kit de revue](KIT_REVUE_INDEPENDANTE_PERIMETRES.md) prêt | [RISQUES.md](RISQUES.md) R-17, kit de revue | Avis écrit d'un relecteur (dix propriétés, matrice à remplir) | relecteur désigné |
+| **C2** | Revue indépendante (périmètres, sécurité, concurrence) — à ne pas confondre avec la *décision* C2 (répartition temporelle) | Non réalisée ; [kit de revue](KIT_REVUE_INDEPENDANTE_PERIMETRES.md) prêt | [RISQUES.md](RISQUES.md) R-17, kit de revue | Avis écrit d'un relecteur (dix propriétés, matrice à remplir) | relecteur désigné |
 | **C3** | Récepteur Présences QR réel + attestation `Participant` | Inexistant | [état interop](ETAT_INTEROP_VERIFICATION.md), [contrat](CONTRAT_RACCORDEMENT_SEANCES_INJS.md) | Implémentation et garde d'identités côté INJS | INJS |
 | **C4** | Reprise Outbox (R-10) | Prototype non adopté ; [spécification v1](SPECIFICATION_REPRISE_OUTBOX_V1.md) soumise à approbation | [PROPOSITION_REPRISE_OUTBOX.md](PROPOSITION_REPRISE_OUTBOX.md) et spécification v1 | Approbation du protocole, identité des consommateurs, rétention | architecture + exploitation |
 | **C5** | Migration et retour arrière (R-13 / R-18) | **Répétés sur base jetable** (§4-5) | Ce dossier | Inventaire et sauvegarde réels, fenêtre d'arrêt | exploitation SYGET |
@@ -114,3 +114,16 @@ socle `0001`–`0008`. Ces résultats établissent la mécanique, pas la sûret�
 d'exploitation (inventaire, sauvegarde, fenêtre). **C3 et C6** dépendent d'INJS ; **C4 et C2**
 sont des travaux d'architecture et de revue à planifier avant toute bascule ; **C7** ne se
 tente qu'une fois C2 à C6 tenues.
+
+La séquence détaillée — jalons J1 à J5, décideurs, ce qui bloque nommément et les sept
+points à porter à l'ordre du jour INJS — est décrite dans
+[Quand SYGET sera-t-il raccordé à INJS-LMD ?](PLAN_INTEGRATION_SYGET_INJS_LMD.md).
+Ce plan ne fixe volontairement aucun calendrier : aucune date ne peut être engagée avant que
+la revue indépendante (C2), le récepteur réel (C3), l'environnement isolé (C6) et le protocole
+de reprise (C4) ne soient tranchés.
+
+> **Attention de vocabulaire.** La **condition C2** de ce dossier désigne la **revue
+> indépendante**. La **décision C2** du 1er décembre 2026 désigne la **répartition temporelle
+> des enseignements**, implémentée dans la PR #2 et documentée dans
+> [DECISION_C2_REPARTITION_TEMPORELLE.md](DECISION_C2_REPARTITION_TEMPORELLE.md).
+> Les deux sont sans rapport ; les documents les nomment désormais explicitement.
