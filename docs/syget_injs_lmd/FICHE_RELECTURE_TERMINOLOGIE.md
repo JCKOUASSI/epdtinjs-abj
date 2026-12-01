@@ -70,7 +70,7 @@ l'ADR-006 suffit à considérer le lot terminologique comme accepté.
 
 - `tests/test_terminologie_ui.py` : libellés des listes, fiches, formulaires, groupes,
   formations, paramétrage (historique vs académique), en-têtes d'export et alias d'import.
-- Suites complètes : SQLite **1 875 réussis, 301 ignorés, 84,80 %** ; PostgreSQL 16.2 jetable
+- Suites complètes : SQLite **1 878 réussis, 301 ignorés, 86,49 %** ; PostgreSQL 16.2 jetable
   sans échec. `ruff`, `black --check`, `git diff --check`, `makemigrations --check` propres.
 - CI GitHub verte au HEAD de la branche (trois jobs : lint + SQLite, PostgreSQL, `check --deploy`).
 - Fiche de vérification visuelle : captures de chaînes réellement servies sur une base fictive.
