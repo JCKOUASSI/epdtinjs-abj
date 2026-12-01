@@ -21,7 +21,7 @@ from typing import Iterable, Optional
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.injs_lmd.models import OutboxAnomalie, OutboxConsommateur, OutboxLivraison, SyncOutboxEvent
@@ -44,6 +44,16 @@ class GenerationPerimee(RuntimeError):
 
 class EtatIncoherent(RuntimeError):
     """Acquittement demandé dans un état qui n'a pas de sens (``422`` côté API)."""
+
+
+class QuarantaineOuverte(RuntimeError):
+    """Une anomalie non résolue suspend la sélection de **tout** le consommateur (``409``).
+
+    Suspendre la seule ligne en quarantaine laisserait passer les événements suivants : leur
+    ordre relatif n'aurait plus de sens, et un acquittement du suivant pourrait précéder la
+    décision humaine sur le précédent. La levée (``lever_quarantaine``) est donc la seule voie
+    de reprise.
+    """
 
 
 @dataclass(frozen=True)
@@ -123,6 +133,14 @@ def revendiquer(
     fin_bail = instant + datetime.timedelta(seconds=max(1, int(duree_bail_secondes)))
     _assurer_journal(consommateur)
 
+    # Une anomalie non résolue suspend tout le consommateur : servir la suite laisserait passer
+    # des événements dont l'ordre dépend de celui qui est bloqué.
+    if OutboxAnomalie.objects.filter(resolu_le__isnull=True, livraison__consommateur=consommateur).exists():
+        raise QuarantaineOuverte(
+            "Une anomalie non résolue suspend ce consommateur : aucune remise n'est servie "
+            "tant qu'elle n'est pas levée explicitement."
+        )
+
     candidats = list(
         OutboxLivraison.objects.filter(
             consommateur=consommateur,
@@ -137,32 +155,57 @@ def revendiquer(
     for livraison in candidats:
         if len(proposes) >= max(1, int(limite)):
             break
-        generation_attendue = livraison.bail_generation
-        modifies = OutboxLivraison.objects.filter(pk=livraison.pk, bail_generation=generation_attendue).update(
+        remise = _revendiquer_ligne(livraison, instant=instant, fin_bail=fin_bail)
+        if remise is None:
+            continue  # une autre écriture a gagné : ne pas servir deux fois
+        proposes.append(remise)
+    return proposes
+
+
+def _revendiquer_ligne(
+    livraison: OutboxLivraison,
+    *,
+    instant: datetime.datetime,
+    fin_bail: datetime.datetime,
+) -> Optional[PropositionLivraison]:
+    """Réserve **une** ligne par comparaison-échange, ou renvoie ``None`` si elle a bougé.
+
+    L'écriture conditionnelle revalide, dans la même requête, la génération **et** l'état **et**
+    l'expiration du bail. La génération seule ne suffirait pas : un acquittement ne l'incrémente
+    pas, donc une revendication lue avant un acquittement pourrait réécrire `APPLIQUE` en
+    `LIVRE` — c'est-à-dire livrer deux fois. Même raison pour la quarantaine.
+    """
+    generation_attendue = livraison.bail_generation
+    modifies = (
+        OutboxLivraison.objects.filter(
+            pk=livraison.pk,
+            bail_generation=generation_attendue,
+            etat__in=[OutboxLivraison.Etat.A_LIVRER, OutboxLivraison.Etat.LIVRE],
+        )
+        .filter(Q(bail_jusqua__isnull=True) | Q(bail_jusqua__lte=instant))
+        .update(
             etat=OutboxLivraison.Etat.LIVRE,
             bail_generation=generation_attendue + 1,
             bail_jusqua=fin_bail,
-            tentatives=livraison.tentatives + 1,
+            tentatives=F("tentatives") + 1,
             premiere_lecture_le=livraison.premiere_lecture_le or instant,
         )
-        if modifies != 1:
-            continue  # une autre remise a gagné la génération : ne pas servir deux fois
-        # L'état vient d'être écrit avec ces valeurs exactes : les refléter en mémoire évite une
-        # requête de relecture par événement servi (mesuré : 302 → 202 requêtes par page de 100).
-        livraison.etat = OutboxLivraison.Etat.LIVRE
-        livraison.bail_generation = generation_attendue + 1
-        livraison.bail_jusqua = fin_bail
-        livraison.tentatives = livraison.tentatives + 1
-        livraison.premiere_lecture_le = livraison.premiere_lecture_le or instant
-        proposes.append(
-            PropositionLivraison(
-                evenement=livraison.evenement,
-                livraison=livraison,
-                generation=livraison.bail_generation,
-                tentatives=livraison.tentatives,
-            )
-        )
-    return proposes
+    )
+    if modifies != 1:
+        return None
+    # L'état vient d'être écrit avec ces valeurs exactes : les refléter en mémoire évite une
+    # requête de relecture par événement servi (mesuré : 302 → 102 requêtes par page de 100).
+    livraison.etat = OutboxLivraison.Etat.LIVRE
+    livraison.bail_generation = generation_attendue + 1
+    livraison.bail_jusqua = fin_bail
+    livraison.tentatives = livraison.tentatives + 1
+    livraison.premiere_lecture_le = livraison.premiere_lecture_le or instant
+    return PropositionLivraison(
+        evenement=livraison.evenement,
+        livraison=livraison,
+        generation=livraison.bail_generation,
+        tentatives=livraison.tentatives,
+    )
 
 
 def accuser(
@@ -196,6 +239,11 @@ def accuser(
             if livraison.etat == etat:
                 return livraison  # répétition idempotente
             raise EtatIncoherent(f"État terminal {livraison.etat} : {etat} n'est plus acceptable.")
+        if livraison.etat != OutboxLivraison.Etat.LIVRE:
+            # Sans cette garde, une ligne jamais remise (génération 0) pourrait être déclarée
+            # appliquée : le consommateur écrirait un acquittement pour un événement qu'il n'a
+            # jamais reçu.
+            raise EtatIncoherent(f"Acquittement refusé : aucune remise active pour ce couple (état {livraison.etat}).")
 
         livraison.etat = etat
         livraison.accuse_le = _maintenant(maintenant)
@@ -232,7 +280,7 @@ def mettre_en_quarantaine(
 
 
 def purger_appliques(avant: datetime.datetime, *, consommateurs: Optional[Iterable[OutboxConsommateur]] = None) -> int:
-    """Purge les couples ``APPLIQUE`` antérieurs à ``avant``, sans anomalie ouverte.
+    """Purge les couples ``APPLIQUE`` antérieurs à ``avant``, sans aucune anomalie.
 
     Les états ``A_LIVRER``, ``LIVRE``, ``REJETE`` et ``QUARANTAINE`` ne sont **jamais** purgés
     automatiquement : ils portent une trace ou une action attendue.
@@ -241,8 +289,14 @@ def purger_appliques(avant: datetime.datetime, *, consommateurs: Optional[Iterab
     # sans aucune anomalie (jointure externe). On vise explicitement les couples porteurs
     # d'une anomalie non résolue.
     ouvertes = OutboxAnomalie.objects.filter(resolu_le__isnull=True).values("livraison_id")
-    qs = OutboxLivraison.objects.filter(etat=OutboxLivraison.Etat.APPLIQUE, accuse_le__lt=avant).exclude(
-        pk__in=ouvertes
+    # Une anomalie **résolue** protège aussi la ligne : la FK est en `PROTECT`, et la trace d'une
+    # levée de quarantaine a une valeur d'audit. Sans cette exclusion, la purge échouerait sur
+    # `ProtectedError` au lieu de simplement conserver la trace.
+    avec_anomalie = OutboxAnomalie.objects.values("livraison_id")
+    qs = (
+        OutboxLivraison.objects.filter(etat=OutboxLivraison.Etat.APPLIQUE, accuse_le__lt=avant)
+        .exclude(pk__in=ouvertes)
+        .exclude(pk__in=avec_anomalie)
     )
     if consommateurs is not None:
         qs = qs.filter(consommateur__in=list(consommateurs))

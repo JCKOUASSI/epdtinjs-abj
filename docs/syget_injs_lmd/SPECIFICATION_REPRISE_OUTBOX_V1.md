@@ -159,7 +159,7 @@ Les deux endpoints existent, sans effet tant que l'exploitation ne les ouvre pas
 
 | Élément | État livré | Effet par défaut |
 |---|---|---|
-| `GET /api/interop/reprise/evenements/?consommateur=&limite=` | Sélection **par état** du journal, bail générationné, `204` si rien, `503` si non activé, `403` si consommateur non autorisé/déclaré/inactif | Aucun appel ne sert d'événement |
+| `GET /api/interop/reprise/evenements/?consommateur=&limite=` | Sélection **par état** du journal, bail générationné, `204` si rien, `409` si une anomalie non résolue suspend le consommateur, `503` si non activé, `403` si consommateur non autorisé/déclaré/inactif | Aucun appel ne sert d'événement **par cette voie** ; les voies historiques `/api/interop/evenements/` et `/api/interop/outbox/livrer/` restent servies et ne passent pas par ces trois verrous |
 | `POST /api/interop/reprise/evenements/<event_uid>/accuse/` | `APPLIQUE` / `REJETE` avec génération ; `409` si périmée, `422` si incohérent | Aucun acquittement possible hors activation |
 | Commande `manage.py reprise_outbox` | `--declarer`, `--etats`, `--purger`, `--simulation` | Déclaration manuelle uniquement |
 | OpenAPI | Les deux chemins et deux schémas sont décrits, y compris les non-garanties | — |

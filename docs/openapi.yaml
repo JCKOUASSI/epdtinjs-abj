@@ -520,6 +520,12 @@ paths:
           description: Taille de page demandée, entier strictement positif (plafonnée par la configuration).
           schema: {type: integer, minimum: 1, maximum: 300, default: 100}
       responses:
+        "409":
+          description: |
+            Une anomalie non résolue suspend le consommateur : aucune remise n'est servie
+            tant qu'elle n'est pas levée explicitement (`reprise_outbox --lever`). Le
+            consommateur doit s'arrêter et alerter, pas réessayer en boucle.
+
         "200":
           description: Page d'événements à remettre, avec génération et empreinte.
           content:

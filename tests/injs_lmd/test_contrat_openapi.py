@@ -91,6 +91,41 @@ def _codes_documentes() -> set[str]:
     return codes
 
 
+def _operations_documentees() -> dict[tuple[str, str], set[str]]:
+    """Codes de réponse **par opération**, pas seulement l'ensemble des codes du document."""
+    operations: dict[tuple[str, str], set[str]] = {}
+    chemin: str | None = None
+    methode: str | None = None
+    in_reponses = False
+    dans_paths = False
+    for ligne in _lignes():
+        if ligne.rstrip() == "paths:":
+            dans_paths = True
+            continue
+        if not dans_paths:
+            continue
+        if ligne and not ligne.startswith(" "):
+            break
+        correspondance = CHEMIN.match(ligne)
+        if correspondance:
+            chemin, methode, in_reponses = correspondance.group(1).lstrip("/"), None, False
+            continue
+        correspondance = METHODE.match(ligne)
+        if correspondance and chemin:
+            methode, in_reponses = correspondance.group(1), False
+            operations[(chemin, methode)] = set()
+            continue
+        if chemin and methode and ligne.rstrip() == "      responses:":
+            in_reponses = True
+            continue
+        correspondance = CODE.match(ligne)
+        if chemin and methode and in_reponses and correspondance:
+            operations[(chemin, methode)].add(correspondance.group(1))
+        elif in_reponses and ligne.strip() and not ligne.startswith("        "):
+            in_reponses = False
+    return operations
+
+
 def _routes_reelles() -> dict[str, object]:
     routes: dict[str, object] = {}
 
@@ -144,6 +179,11 @@ def test_la_methode_documentee_est_acceptee_par_la_vue(chemin, methode):
         f"{methode.upper()} documenté sur {chemin} mais refusé par {view_class.__name__} "
         f"({view_class.http_method_names})"
     )
+    # `http_method_names` contient des méthodes Django par défaut (options, head…) même sans
+    # gestionnaire : exiger le gestionnaire évite un faux conforme.
+    assert callable(getattr(view_class, methode, None)), (
+        f"{methode.upper()} documenté sur {chemin} mais aucun gestionnaire `{methode}` " f"dans {view_class.__name__}"
+    )
 
 
 def test_les_parametres_de_chemin_sont_coherents_avec_le_montage():
@@ -181,3 +221,14 @@ def test_les_routes_de_reprise_sont_sous_le_prefixe_interop():
     assert 'name="interop_reprise_accuse"' in contenu
     appel = resolve(f"/api/interop/reprise/evenements/{uuid.uuid4()}/accuse/")
     assert appel.url_name == "interop_reprise_accuse"
+
+
+def test_chaque_operation_declare_au_moins_un_succes():
+    """Une opération documentée sans réponse 2xx serait inutilisable par un intégrateur."""
+    sans_succes = sorted(
+        f"{methode.upper()} {chemin}"
+        for (chemin, methode), codes in _operations_documentees().items()
+        if not any(code.startswith("2") for code in codes)
+    )
+
+    assert not sans_succes, f"Opérations sans réponse de succès : {sans_succes}"

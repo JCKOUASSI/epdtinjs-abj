@@ -53,6 +53,7 @@ from apps.injs_lmd.services.reprise_outbox import (
     ConsommateurRefuse,
     EtatIncoherent,
     GenerationPerimee,
+    QuarantaineOuverte,
     RepriseDesactivee,
     accuser,
     LIMITE_PAGE_DEFAUT,
@@ -708,8 +709,9 @@ class InteropRepriseEvenementsAPIView(View):
 
     Pull **sans curseur** : la sélection se fait par état du journal du consommateur, jamais par
     identifiant d'événement. Réponse : `200` avec la page proposée, `204` si rien n'est à remettre
-    (l'absence de contenu ne prouve pas que la file du producteur est vide), `503` si la reprise
-    n'est pas activée, `403` si le consommateur n'est pas autorisé, déclaré et actif.
+    (l'absence de contenu ne prouve pas que la file du producteur est vide), `409` si une anomalie
+    non résolue suspend le consommateur, `503` si la reprise n'est pas activée, `403` si le
+    consommateur n'est pas autorisé, déclaré et actif.
     """
 
     def get(self, request: HttpRequest) -> JsonResponse | HttpResponse:
@@ -736,7 +738,11 @@ class InteropRepriseEvenementsAPIView(View):
                 return JsonResponse({"detail": "Limite invalide."}, status=400)
             limite = min(limite, limite_page_max())
 
-        propositions = revendiquer(consommateur, limite=limite)
+        try:
+            propositions = revendiquer(consommateur, limite=limite)
+        except QuarantaineOuverte as exc:
+            # 409 : le consommateur doit s'arrêter et attendre une levée explicite, pas boucler.
+            return JsonResponse({"detail": str(exc), "code": "quarantaine_ouverte"}, status=409)
         if not propositions:
             # 204 explicite : rien à remettre pour ce consommateur à cet instant.
             return HttpResponse(status=204)

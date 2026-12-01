@@ -153,7 +153,10 @@ def test_quarantaine_suspend_la_selection_et_conserve_la_trace(consommateur, reg
     )
 
     assert livraison.etat == OutboxLivraison.Etat.QUARANTAINE
-    assert reprise_outbox.revendiquer(consommateur, maintenant=DEBUT) == []
+    # Depuis la revue C1, la suspension porte sur **tout** le consommateur et se signale : servir
+    # les événements suivants laisserait passer une file dont l'ordre dépend du blocage.
+    with pytest.raises(reprise_outbox.QuarantaineOuverte):
+        reprise_outbox.revendiquer(consommateur, maintenant=DEBUT)
     anomaly = OutboxAnomalie.objects.get(livraison=livraison)
     assert anomaly.nature == "SIGNAL_CONTRADICTOIRE"
     assert anomaly.empreinte == "abc123"

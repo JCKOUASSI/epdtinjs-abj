@@ -51,7 +51,9 @@ DJANGO_USE_SQLITE=1 DJANGO_SQLITE_PATH=/tmp/mesure.sqlite3 python manage.py mesu
    génération antérieure doit être refusé. Vérifier qu'aucun chemin d'écriture ne contourne ce
    contrôle (écriture directe, restauration, purge).
 2. **Les trois verrous d'activation.** Drapeau faux, liste de consommateurs vide, déclaration
-   explicite. Chercher s'il existe un chemin qui sert des événements sans les trois.
+   explicite. Ils couvrent la **voie de reprise** ; les voies historiques (`/api/interop/evenements/`,
+   `/api/interop/outbox/livrer/`) restent servies sans eux, par choix assumé. Chercher s'il existe
+   un chemin qui sert un événement *par la reprise* sans les trois.
 3. **Le fencing réel.** Une reprise par état ne garantit **pas** l'application unique : la
    déduplication reste à la charge du récepteur. Tout le dossier repose sur ce point.
 4. **La quarantaine.** Un état incohérent bloque-t-il la suite du consommateur, et la levée

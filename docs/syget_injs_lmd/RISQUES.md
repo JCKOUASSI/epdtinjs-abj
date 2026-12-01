@@ -1,5 +1,7 @@
 # GESTION ET PRIORISATION DES RISQUES (SYGET-INJS LMD)
 
+> **Avis indépendant du 25/11/2026 : défavorable à l'activation.** Trois défauts réels ont été confirmés et corrigés (revendication périmée pouvant relivrer un événement `APPLIQUE`, acquittement sans remise préalable, purge en échec sur anomalie résolue), un comportement contesté a été durci (la quarantaine suspend désormais tout le consommateur, `409`). **R-10 reste bloquant** : rien n'y est levé. Réponse point par point : [AVIS_REVUE_C1_REPONSE.md](AVIS_REVUE_C1_REPONSE.md).
+
 | ID | Catégorie | Description du risque | Probabilité | Impact | Priorité | Mesure de mitigation implémentée / prévue |
 |---|---|---|---|---|---|---|
 | **R-01** | Synchronisation & Données | **Destruction ou désynchronisation de séances et historiques** lors d'une régénération EDT ou d'une suppression indirecte. | Élevée sans les garde-fous | Critique | **P0** | Registre à `seance_uuid` permanent, réconciliation par clé heuristique et protections locales des parcours et suppressions ORM testés. Elles ne constituent pas une interdiction absolue des écritures directes ou SQL ; revue indépendante et autres courses restent nécessaires. |

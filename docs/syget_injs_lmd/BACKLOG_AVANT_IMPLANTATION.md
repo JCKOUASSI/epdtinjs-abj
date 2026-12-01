@@ -39,7 +39,7 @@ contrat, pas des développements.
 
 | # | Objet | Qui |
 |---|---|---|
-| C1 | Revue indépendante du code (condition C2 du dossier) | responsable projet — **dossier prêt** : [REVUE_C1.md](REVUE_C1.md) |
+| C1 | Revue indépendante du code (condition C2 du dossier) | **avis reçu le 25/11 : défavorable à l'activation.** 3 défauts confirmés (revendication périmée, acquittement sans remise, purge en échec), 1 comportement contesté corrigé (quarantaine suspendante), 2 formulations rectifiées — [réponse point par point](AVIS_REVUE_C1_REPONSE.md). **Re-soumission à faire** |
 | C2 | Récepteur Présences QR et attestation `Participant` (C3) | INJS |
 | C3 | Environnement isolé et identités de test (C6) | INJS |
 | C4 | Parcours E2E (C7), qui succède nécessairement à C1–C3 | commun |
