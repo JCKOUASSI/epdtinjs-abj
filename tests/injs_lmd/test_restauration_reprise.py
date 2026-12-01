@@ -13,8 +13,10 @@ from django.core.management.base import CommandError
 
 
 @pytest.mark.django_db
-def test_la_repetition_refuse_une_base_qui_n_est_pas_un_fichier():
+def test_la_repetition_refuse_ce_qui_ne_peut_pas_etre_restaure():
+    """Sur SQLite en mémoire comme sur PostgreSQL, l'exercice doit refuser, jamais passer."""
     with pytest.raises(CommandError) as refus:
         call_command("repeter_restauration_reprise")
 
-    assert "fichier" in str(refus.value)
+    message = str(refus.value)
+    assert "SQLite" in message or "fichier" in message
