@@ -80,7 +80,13 @@ DJANGO_USE_SQLITE=1 DJANGO_SQLITE_PATH=/tmp/mesure.sqlite3 python manage.py mesu
 | Paramètres `{id}` documentés vs `{pk}` montés (`formations`, `seances`) | dérive de contrat | document aligné sur le montage |
 | Aucun test ne comparait le document au code | la dérive est restée invisible | `tests/injs_lmd/test_contrat_openapi.py` (22 tests, deux sens) |
 
-## 7. Ce que je demande au relecteur
+## 7. Transmission
+
+Le paquet de revue est prêt : `artifacts/revue-c1/transmission-revue-c1.zip`. Taille, empreinte,
+mode d'emploi et message à envoyer sont dans [TRANSMISSION_REVUE_C1.md](TRANSMISSION_REVUE_C1.md) —
+volontairement hors du paquet, pour que les empreintes soient transmises séparément.
+
+## 8. Ce que je demande au relecteur
 
 1. Contester la section 4 point par point, en priorité le fencing et les verrous.
 2. Dire si la section 5 contient un risque qu'il juge bloquant pour une mise en service.
