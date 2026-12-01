@@ -12,6 +12,7 @@ from typing import Optional
 
 from django.db import transaction
 
+from shared.export_libelles import libelle_niveau
 from shared.utils.grades import encode_grade_cibles, split_grade_cibles
 from shared.utils.groupes import nom_groupe_sans_grade
 
@@ -936,7 +937,7 @@ def _exporter_auditeurs_xlsx(
         "Nom",
         "Prénoms",
         "Genre",
-        "Niveau",
+        libelle_niveau(),
         "Catégorie",
         "Type concours",
         "Libellé concours",

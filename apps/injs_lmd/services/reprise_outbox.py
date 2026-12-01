@@ -297,7 +297,9 @@ def consommateur_pour_api(nom: str) -> OutboxConsommateur:
 
 def fenetre_retention(maintenant: Optional[datetime.datetime] = None) -> datetime.datetime:
     """Date avant laquelle un couple ``APPLIQUE`` devient purgeable, selon la configuration."""
-    jours = max(1, int(getattr(settings, REGLAGE_RETENTION_JOURS, 90) or 90))
+    # Plancher de sécurité : une fenêtre trop courte purgerait des états encore utiles au
+    # diagnostic d'un incident. La valeur reste paramétrable au-delà de ce plancher.
+    jours = max(7, int(getattr(settings, REGLAGE_RETENTION_JOURS, 90) or 90))
     return _maintenant(maintenant) - datetime.timedelta(days=jours)
 
 

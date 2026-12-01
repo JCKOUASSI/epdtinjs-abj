@@ -84,6 +84,10 @@ SYGET_INTEROP_API_TOKEN = os.environ.get("SYGET_INTEROP_API_TOKEN", "")
 PRESENCES_QR_WEBHOOK_URL = os.environ.get("PRESENCES_QR_WEBHOOK_URL", "").strip()
 PRESENCES_QR_WEBHOOK_SECRET = os.environ.get("PRESENCES_QR_WEBHOOK_SECRET", "")
 
+# Libellé d'en-tête des exports pour le niveau administratif (vocabulaire « Niveau » par défaut).
+# Permet de répondre à une exigence de destinataire sans modifier le code ni les identifiants.
+EXPORT_LIBELLE_NIVEAU = os.environ.get("EXPORT_LIBELLE_NIVEAU", "Niveau").strip() or "Niveau"
+
 # Reprise Outbox v1 (R-10) : le socle (journal par consommateur, baux générationnés,
 # quarantaine, purge bornée) est livré **inerte**. Tant que ce drapeau est faux, aucune
 # remise n'est servie et le pull existant conserve son curseur `apres`. L'activation se
@@ -179,7 +183,11 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 LANGUAGE_CODE = "fr-fr"
-TIME_ZONE = "Europe/Paris"
+# Fuseau **explicite** : les séances stockent une date et des heures murales (`TimeField`), donc
+# un changement d'heure ne les déplace pas ; en revanche les horodatages techniques (création,
+# livraison, quarantaine) sont affichés dans ce fuseau. INJS est à Abidjan : définir
+# DJANGO_TIME_ZONE=Africa/Abidjan en déploiement plutôt que de dépendre du défaut.
+TIME_ZONE = os.environ.get("DJANGO_TIME_ZONE", "Europe/Paris").strip() or "Europe/Paris"
 USE_I18N = True
 USE_TZ = True
 

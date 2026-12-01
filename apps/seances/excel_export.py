@@ -18,6 +18,8 @@ from apps.parametrage.services import (
 from .models import Seance
 from .repositories import SeanceRepository
 
+from shared.export_libelles import libelle_niveau as _libelle_niveau
+
 
 class ExportSeancesService:
     """Génère des exports Excel des séances (groupe ou formation)."""
@@ -102,7 +104,7 @@ class ExportSeancesService:
             "Téléphone",
             "Organisation",
             "Spécialité",
-            "Niveau",
+            _libelle_niveau(),
             "Groupe",
             "Date",
             "module_titre",
@@ -327,7 +329,7 @@ class ExportSeancesService:
                     "Date fin",
                     "Volume horaire (h)",
                     "Catégorie",
-                    "Niveau",
+                    _libelle_niveau(),
                     "Groupe",
                     "Vague",
                 ]
@@ -432,7 +434,7 @@ class ExportSeancesService:
                 "Date fin",
                 "Volume horaire (h)",
                 "Catégorie",
-                "Niveau",
+                _libelle_niveau(),
                 "Groupe",
                 "Vague",
             ]
