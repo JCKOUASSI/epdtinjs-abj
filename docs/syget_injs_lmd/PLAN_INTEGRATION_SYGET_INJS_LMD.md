@@ -66,7 +66,7 @@ estimables ici.
 
 1. **Confirmer C1** (trois arbitrages terminologiques) avec l'INJS/CPFAE — aucun code.
 2. **Faire relire** (C2) : le kit est prêt, il ne manque qu'un relecteur.
-3. **Faire approuver le protocole de reprise Outbox** (C4) : la spécification v1 est écrite.
+3. **Faire approuver le protocole de reprise Outbox** (C4) : la spécification v1 est écrite, et la [note d'arbitrage](NOTE_ARBITRAGE_REPRISE_OUTBOX.md) tient en une réunion (options, coûts, recommandation, grille de décision à remplir).
 4. **Préparer l'exploitation** (C5) : inventaire en lecture seule, sauvegarde, fenêtre,
    répétition du retour arrière sur une copie.
 5. **Réduire le risque de régression** : compléter les tests des modules sensibles et
