@@ -13,6 +13,7 @@ Et un comportement contesté : une quarantaine ne suspendait que sa ligne, pas l
 from __future__ import annotations
 
 import datetime
+import json
 
 import pytest
 from django.test import Client
@@ -71,7 +72,10 @@ class TestObjection1RevendicationPerimee:
         )
 
         resultat = reprise_outbox._revendiquer_ligne(
-            perimee, instant=DEBUT + datetime.timedelta(minutes=30), fin_bail=DEBUT + datetime.timedelta(hours=1)
+            perimee,
+            consommateur=consommateur,
+            instant=DEBUT + datetime.timedelta(minutes=30),
+            fin_bail=DEBUT + datetime.timedelta(hours=1),
         )
 
         assert resultat is None, "une revendication périmée doit perdre, pas livrer deux fois"
@@ -85,7 +89,10 @@ class TestObjection1RevendicationPerimee:
         reprise_outbox.mettre_en_quarantaine(consommateur, evenement, motif="conflit fictif")
 
         resultat = reprise_outbox._revendiquer_ligne(
-            perimee, instant=DEBUT + datetime.timedelta(minutes=30), fin_bail=DEBUT + datetime.timedelta(hours=1)
+            perimee,
+            consommateur=consommateur,
+            instant=DEBUT + datetime.timedelta(minutes=30),
+            fin_bail=DEBUT + datetime.timedelta(hours=1),
         )
 
         assert resultat is None
@@ -227,3 +234,150 @@ class TestObjection6PurgeEtAnomalieResolue:
 
         assert supprimes == 1
         assert not OutboxLivraison.objects.filter(consommateur=consommateur, evenement=evenement).exists()
+
+
+@pytest.mark.django_db
+class TestSecondAvisBarriereAtomique:
+    """« La suspension globale n'est pas atomique avec une revendication concurrente. »
+
+    Vérifier l'absence d'anomalie puis écrire, en deux temps, laisse passer une anomalie créée
+    entre les deux. La barrière entre donc **dans l'écriture conditionnelle** : `NOT EXISTS` dans
+    la même requête `UPDATE` que la génération, l'état et l'échéance.
+    """
+
+    def test_l_ecriture_conditionnelle_porte_le_not_exists(self, consommateur, registre, reprise_activee):
+        """Garde-fou : un `update()` peut ignorer silencieusement un filtre mal formé."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        _evenement(registre, "k-sql-barriere")
+
+        with CaptureQueriesContext(connection) as requetes:
+            reprise_outbox.revendiquer(consommateur, maintenant=DEBUT)
+
+        mises_a_jour = [q["sql"] for q in requetes.captured_queries if q["sql"].startswith("UPDATE")]
+        assert mises_a_jour, "aucune écriture capturée : le test ne prouverait rien"
+        assert all("NOT EXISTS" in sql.upper() for sql in mises_a_jour)
+
+    def test_une_anomalie_apparue_apres_la_selection_bloque_encore_l_ecriture(
+        self, consommateur, registre, reprise_activee
+    ):
+        premier = _evenement(registre, "k-barriere-1")
+        second = _evenement(registre, "k-barriere-2")
+        reprise_outbox.revendiquer(consommateur, maintenant=DEBUT)
+        ligne_suivante = OutboxLivraison.objects.get(consommateur=consommateur, evenement=second)
+        reprise_outbox.mettre_en_quarantaine(consommateur, premier, motif="conflit fictif")
+
+        resultat = reprise_outbox._revendiquer_ligne(
+            ligne_suivante,
+            consommateur=consommateur,
+            instant=DEBUT + datetime.timedelta(hours=1),
+            fin_bail=DEBUT + datetime.timedelta(hours=2),
+        )
+
+        assert resultat is None, "une quarantaine apparue entre-temps doit fermer la porte"
+        apres = OutboxLivraison.objects.get(pk=ligne_suivante.pk)
+        # La ligne reste dans l'état où la première remise l'avait laissée : aucune nouvelle
+        # génération, aucun nouveau bail servi pendant la quarantaine.
+        assert apres.etat == OutboxLivraison.Etat.LIVRE
+        assert apres.bail_generation == 1
+
+    def test_apres_la_levee_l_ecriture_redevient_possible(self, consommateur, registre, reprise_activee):
+        premier = _evenement(registre, "k-barriere-3")
+        second = _evenement(registre, "k-barriere-4")
+        reprise_outbox.declarer_consommateur("presences-qr")
+        reprise_outbox.revendiquer(consommateur, maintenant=DEBUT)
+        reprise_outbox.mettre_en_quarantaine(consommateur, premier, motif="conflit fictif")
+        reprise_outbox.lever_quarantaine(consommateur, premier, motif="arbitrage", decideur="responsable")
+
+        remises = reprise_outbox.revendiquer(consommateur, maintenant=DEBUT + datetime.timedelta(hours=1))
+
+        assert {remise.evenement.pk for remise in remises} == {premier.pk, second.pk}
+
+
+@pytest.mark.django_db
+class TestSecondAvisAcquittementTardif:
+    """« L'acquittement ne vérifie pas l'expiration du bail » : décision assumée, testée."""
+
+    def test_un_acquittement_tardif_est_accepte_tant_que_la_generation_est_courante(
+        self, consommateur, registre, reprise_activee
+    ):
+        """Refuser un accusé en retard transformerait une lenteur réseau en double livraison."""
+        evenement = _evenement(registre, "k-accuse-tardif")
+        remise = reprise_outbox.revendiquer(consommateur, maintenant=DEBUT, duree_bail_secondes=60)[0]
+
+        livraison = reprise_outbox.accuser(
+            consommateur,
+            evenement,
+            etat=OutboxLivraison.Etat.APPLIQUE,
+            generation=remise.generation,
+            maintenant=DEBUT + datetime.timedelta(minutes=30),
+        )
+
+        assert livraison.etat == OutboxLivraison.Etat.APPLIQUE
+
+    def test_un_acquittement_tardif_est_refuse_si_le_bail_a_ete_repris(self, consommateur, registre, reprise_activee):
+        evenement = _evenement(registre, "k-accuse-perime")
+        premiere = reprise_outbox.revendiquer(consommateur, maintenant=DEBUT, duree_bail_secondes=60)[0]
+        reprise_outbox.revendiquer(consommateur, maintenant=DEBUT + datetime.timedelta(minutes=5))
+
+        with pytest.raises(reprise_outbox.GenerationPerimee):
+            reprise_outbox.accuser(
+                consommateur,
+                evenement,
+                etat=OutboxLivraison.Etat.APPLIQUE,
+                generation=premiere.generation,
+                maintenant=DEBUT + datetime.timedelta(minutes=10),
+            )
+
+
+@pytest.mark.django_db
+class TestSecondAvisRetentionDesTraces:
+    """« Les traces d'anomalies croissent indéfiniment » : archivage avant purge, pas destruction."""
+
+    def test_les_anomalies_resolues_sont_archivees_avant_purge(self, consommateur, registre, reprise_activee, tmp_path):
+        evenement = _evenement(registre, "k-anomalie-archivee")
+        reprise_outbox.declarer_consommateur("presences-qr")
+        reprise_outbox.revendiquer(consommateur, maintenant=DEBUT)
+        reprise_outbox.mettre_en_quarantaine(consommateur, evenement, motif="conflit fictif")
+        reprise_outbox.lever_quarantaine(consommateur, evenement, motif="arbitrage", decideur="responsable interop")
+        reprise_outbox.revendiquer(consommateur, maintenant=DEBUT + datetime.timedelta(minutes=5))
+        reprise_outbox.accuser(
+            consommateur,
+            evenement,
+            etat=OutboxLivraison.Etat.APPLIQUE,
+            generation=2,
+            maintenant=DEBUT + datetime.timedelta(minutes=6),
+        )
+        livraison = OutboxLivraison.objects.get(consommateur=consommateur, evenement=evenement)
+        anomalie = OutboxAnomalie.objects.get(livraison=livraison)
+        anomalie.resolu_le = DEBUT
+        anomalie.save(update_fields=["resolu_le"])
+        fichier = tmp_path / "anomalies.json"
+
+        bilan = reprise_outbox.archiver_anomalies_resolues(DEBUT + datetime.timedelta(days=120), str(fichier))
+
+        assert bilan["anomalies"] == 1
+        contenu = json.loads(fichier.read_text(encoding="utf-8"))
+        assert contenu["anomalies"][0]["nature"] == anomalie.nature
+        assert contenu["anomalies"][0]["resolu_par"] == "responsable interop"
+        assert not OutboxAnomalie.objects.filter(pk=anomalie.pk).exists()
+
+    def test_apres_archivage_la_purge_redevient_possible(self, consommateur, registre, reprise_activee, tmp_path):
+        evenement = _evenement(registre, "k-purge-apres-archivage")
+        reprise_outbox.revendiquer(consommateur, maintenant=DEBUT)
+        reprise_outbox.accuser(
+            consommateur, evenement, etat=OutboxLivraison.Etat.APPLIQUE, generation=1, maintenant=DEBUT
+        )
+        livraison = OutboxLivraison.objects.get(consommateur=consommateur, evenement=evenement)
+        anomalie = OutboxAnomalie.objects.create(
+            livraison=livraison, nature="CONFLIT", resolu_le=DEBUT, resolu_par="responsable interop"
+        )
+        fichier = tmp_path / "anomalies.json"
+        assert reprise_outbox.purger_appliques(DEBUT + datetime.timedelta(days=120)) == 0
+
+        reprise_outbox.archiver_anomalies_resolues(DEBUT + datetime.timedelta(days=120), str(fichier))
+        supprimes = reprise_outbox.purger_appliques(DEBUT + datetime.timedelta(days=120))
+
+        assert supprimes == 1
+        assert not OutboxAnomalie.objects.filter(pk=anomalie.pk).exists()

@@ -1,6 +1,8 @@
 # GESTION ET PRIORISATION DES RISQUES (SYGET-INJS LMD)
 
-> **Avis indépendant du 25/11/2026 : défavorable à l'activation.** Trois défauts réels ont été confirmés et corrigés (revendication périmée pouvant relivrer un événement `APPLIQUE`, acquittement sans remise préalable, purge en échec sur anomalie résolue), un comportement contesté a été durci (la quarantaine suspend désormais tout le consommateur, `409`). **R-10 reste bloquant** : rien n'y est levé. Réponse point par point : [AVIS_REVUE_C1_REPONSE.md](AVIS_REVUE_C1_REPONSE.md).
+> **Second avis (delta) du 25/11/2026 : état non activable.** La barrière de quarantaine est désormais atomique (une première tentative, faussement atomique, a été détectée par son propre test), l'accusé tardif est une décision documentée, et les traces d'anomalies sont archivées avant purge. **R-10 reste bloquant.** voir [réponse 2](AVIS_REVUE_C1_REPONSE_2.md).
+>
+> **Premier avis indépendant du 25/11/2026 : défavorable à l'activation.** Trois défauts réels ont été confirmés et corrigés (revendication périmée pouvant relivrer un événement `APPLIQUE`, acquittement sans remise préalable, purge en échec sur anomalie résolue), un comportement contesté a été durci (la quarantaine suspend désormais tout le consommateur, `409`). **R-10 reste bloquant** : rien n'y est levé. Réponse point par point : [AVIS_REVUE_C1_REPONSE.md](AVIS_REVUE_C1_REPONSE.md).
 
 | ID | Catégorie | Description du risque | Probabilité | Impact | Priorité | Mesure de mitigation implémentée / prévue |
 |---|---|---|---|---|---|---|

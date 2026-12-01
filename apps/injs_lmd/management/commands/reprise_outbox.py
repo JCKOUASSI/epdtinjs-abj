@@ -11,6 +11,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.injs_lmd.services.reprise_outbox import (
+    archiver_anomalies_resolues,
     consommateurs_autorises,
     declarer_consommateur,
     etats_par_consommateur,
@@ -43,6 +44,15 @@ class Command(BaseCommand):
             help="Avec --purger : n'efface rien, chiffre seulement la fenêtre retenue.",
         )
         parser.add_argument("--json", action="store_true", help="Sortie JSON (scripts d'exploitation).")
+        parser.add_argument(
+            "--archiver-anomalies",
+            metavar="CHEMIN",
+            help=(
+                "Avant la purge : exporte en JSON les anomalies résolues antérieures à la fenêtre "
+                "de rétention, puis les retire de la base. La trace change de support, elle n'est "
+                "pas détruite."
+            ),
+        )
         parser.add_argument("--lever", metavar="EVENT_UID", help="Lève la quarantaine d'un couple (décision tracée).")
         parser.add_argument("--consommateur", metavar="NOM", help="Consommateur concerné par --lever.")
         parser.add_argument("--motif", default="", help="Motif de la levée (obligatoire avec --lever).")
@@ -88,6 +98,10 @@ class Command(BaseCommand):
                 resultat["purges"] = 0
                 resultat["simulation"] = True
             else:
+                if options["archiver_anomalies"]:
+                    resultat["archivage"] = archiver_anomalies_resolues(
+                        fenetre_retention(), options["archiver_anomalies"]
+                    )
                 resultat["purges"] = purger_selon_reglage()
             fait = True
 
@@ -126,6 +140,11 @@ class Command(BaseCommand):
             if resultat.get("simulation"):
                 self.stdout.write(f"Fenêtre de rétention : {resultat['fenetre_retention']} (aucune suppression).")
             else:
+                if "archivage" in resultat:
+                    self.stdout.write(
+                        f"{resultat['archivage']['anomalies']} anomalie(s) résolue(s) archivée(s) dans "
+                        f"{resultat['archivage']['fichier']}."
+                    )
                 self.stdout.write(self.style.SUCCESS(f"{resultat['purges']} couple(s) APPLIQUE purgé(s)."))
         if not resultat["reprise_active"]:
             self.stdout.write(self.style.WARNING("Reprise non activée : aucune remise n'est servie par l'API."))

@@ -232,3 +232,31 @@ def test_chaque_operation_declare_au_moins_un_succes():
     )
 
     assert not sans_succes, f"Opérations sans réponse de succès : {sans_succes}"
+
+
+def test_les_codes_produits_dans_la_vue_sont_documentes():
+    """Sens inverse du contrôle précédent : un code renvoyé par la vue doit être annoncé.
+
+    Le test lit le code de la classe de vue et y cherche les `status=NNN` littéraux. Les codes
+    produits par des fonctions partagées ne sont pas vus : c'est une limite assumée, écrite ici
+    pour qu'on ne la confonde pas avec une parité complète du contrat.
+    """
+    import inspect
+
+    operations = _operations_documentees()
+    routes = _routes_reelles()
+    ecarts = []
+    for chemin, methodes in operations.items():
+        route = routes.get(chemin)
+        if route is None:
+            continue
+        view_class = getattr(route, "view_class", None)
+        if view_class is None:
+            continue
+        source = inspect.getsource(view_class)
+        documentes = set().union(*(operations.get((chemin, methode), set()) for methode in methodes))
+        for code in sorted(set(re.findall(r"status=(\d{3})", source))):
+            if code not in documentes:
+                ecarts.append(f"{view_class.__name__} renvoie {code} sur {chemin}, non documenté")
+
+    assert not ecarts, ecarts

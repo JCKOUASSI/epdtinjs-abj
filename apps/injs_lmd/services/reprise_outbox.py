@@ -21,7 +21,7 @@ from typing import Iterable, Optional
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Exists, F, Q
 from django.utils import timezone
 
 from apps.injs_lmd.models import OutboxAnomalie, OutboxConsommateur, OutboxLivraison, SyncOutboxEvent
@@ -135,7 +135,7 @@ def revendiquer(
 
     # Une anomalie non résolue suspend tout le consommateur : servir la suite laisserait passer
     # des événements dont l'ordre dépend de celui qui est bloqué.
-    if OutboxAnomalie.objects.filter(resolu_le__isnull=True, livraison__consommateur=consommateur).exists():
+    if _quarantaine_ouverte(consommateur).exists():
         raise QuarantaineOuverte(
             "Une anomalie non résolue suspend ce consommateur : aucune remise n'est servie "
             "tant qu'elle n'est pas levée explicitement."
@@ -155,16 +155,30 @@ def revendiquer(
     for livraison in candidats:
         if len(proposes) >= max(1, int(limite)):
             break
-        remise = _revendiquer_ligne(livraison, instant=instant, fin_bail=fin_bail)
+        remise = _revendiquer_ligne(livraison, consommateur=consommateur, instant=instant, fin_bail=fin_bail)
         if remise is None:
             continue  # une autre écriture a gagné : ne pas servir deux fois
         proposes.append(remise)
+
+    if not proposes and _quarantaine_ouverte(consommateur).exists():
+        # La barrière s'est fermée entre la vérification initiale et les écritures : on le dit,
+        # plutôt que de laisser croire que la file est vide.
+        raise QuarantaineOuverte(
+            "Une anomalie non résolue suspend ce consommateur : aucune remise n'est servie "
+            "tant qu'elle n'est pas levée explicitement."
+        )
     return proposes
+
+
+def _quarantaine_ouverte(consommateur: OutboxConsommateur):
+    """Anomalies non résolues du consommateur, sous forme de sous-requête réutilisable."""
+    return OutboxAnomalie.objects.filter(resolu_le__isnull=True, livraison__consommateur=consommateur)
 
 
 def _revendiquer_ligne(
     livraison: OutboxLivraison,
     *,
+    consommateur: OutboxConsommateur,
     instant: datetime.datetime,
     fin_bail: datetime.datetime,
 ) -> Optional[PropositionLivraison]:
@@ -183,6 +197,7 @@ def _revendiquer_ligne(
             etat__in=[OutboxLivraison.Etat.A_LIVRER, OutboxLivraison.Etat.LIVRE],
         )
         .filter(Q(bail_jusqua__isnull=True) | Q(bail_jusqua__lte=instant))
+        .filter(~Exists(_quarantaine_ouverte(consommateur)))
         .update(
             etat=OutboxLivraison.Etat.LIVRE,
             bail_generation=generation_attendue + 1,
@@ -266,16 +281,17 @@ def mettre_en_quarantaine(
     La ligne n'est jamais supprimée : une décision humaine peut la reprendre plus tard.
     """
     _assurer_journal(consommateur)
-    livraison = OutboxLivraison.objects.get(consommateur=consommateur, evenement=evenement)
-    livraison.etat = OutboxLivraison.Etat.QUARANTAINE
-    livraison.motif = (motif or "")[:2000]
-    livraison.bail_jusqua = None
-    livraison.save(update_fields=["etat", "motif", "bail_jusqua"])
-    OutboxAnomalie.objects.create(
-        livraison=livraison,
-        nature=(nature or "SIGNAL_CONTRADICTOIRE")[:64],
-        empreinte=(empreinte or "")[:128],
-    )
+    with transaction.atomic():
+        livraison = OutboxLivraison.objects.select_for_update().get(consommateur=consommateur, evenement=evenement)
+        livraison.etat = OutboxLivraison.Etat.QUARANTAINE
+        livraison.motif = (motif or "")[:2000]
+        livraison.bail_jusqua = None
+        livraison.save(update_fields=["etat", "motif", "bail_jusqua"])
+        OutboxAnomalie.objects.create(
+            livraison=livraison,
+            nature=(nature or "SIGNAL_CONTRADICTOIRE")[:64],
+            empreinte=(empreinte or "")[:128],
+        )
     return livraison
 
 
@@ -302,6 +318,48 @@ def purger_appliques(avant: datetime.datetime, *, consommateurs: Optional[Iterab
         qs = qs.filter(consommateur__in=list(consommateurs))
     supprimes, _ = qs.distinct().delete()
     return int(supprimes)
+
+
+def archiver_anomalies_resolues(avant: datetime.datetime, chemin: str) -> dict[str, int | str]:
+    """Exporte en JSON les anomalies **résolues** antérieures à ``avant``, puis les supprime.
+
+    La purge épargne toute livraison porteuse d'une anomalie : sans archivage, ces lignes
+    croîtraient indéfiniment. L'archivage déplace la trace hors de la base avant de la retirer —
+    la décision de levée de quarantaine n'est pas perdue, elle change de support. Le fichier est
+    écrit puis renommé atomiquement : une interruption ne laisse pas d'archive partielle.
+
+    Retourne le nombre d'anomalies archivées et le chemin retenu.
+    """
+    import json
+    import os
+
+    anomalies = list(
+        OutboxAnomalie.objects.filter(resolu_le__isnull=False, resolu_le__lt=avant)
+        .select_related("livraison")
+        .order_by("pk")
+    )
+    lignes = [
+        {
+            "livraison_id": anomalie.livraison_id,
+            "consommateur": anomalie.livraison.consommateur_id,
+            "nature": anomalie.nature,
+            "empreinte": anomalie.empreinte,
+            "constate_le": anomalie.constate_le.isoformat() if anomalie.constate_le else None,
+            "resolu_le": anomalie.resolu_le.isoformat() if anomalie.resolu_le else None,
+            "resolu_par": getattr(anomalie, "resolu_par", "") or "",
+            "motif_resolution": "levée de quarantaine tracée dans le journal de la livraison",
+        }
+        for anomalie in anomalies
+    ]
+    temporaire = f"{chemin}.partiel"
+    with open(temporaire, "w", encoding="utf-8") as flux:
+        json.dump({"anomalies": lignes}, flux, ensure_ascii=False, indent=2)
+        flux.write("\n")
+    os.replace(temporaire, chemin)
+
+    with transaction.atomic():
+        supprimees = OutboxAnomalie.objects.filter(pk__in=[a.pk for a in anomalies]).delete()[0]
+    return {"anomalies": len(lignes), "lignes_supprimees": int(supprimees), "fichier": chemin}
 
 
 def etats_par_consommateur(consommateur: OutboxConsommateur) -> dict[str, int]:
