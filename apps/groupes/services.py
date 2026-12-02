@@ -6,7 +6,7 @@ Logique métier pour la création et configuration des groupes.
 import logging
 from typing import Dict, Iterable, Optional
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Count, Q
 
 from shared.utils.grades import deduire_categorie, grade_cible_matches
@@ -20,6 +20,56 @@ from .models import ConfigGroupe, Groupe, GroupeAuditeur, JourCours
 from .repositories import ConfigGroupeRepository, GroupeRepository, JourCoursRepository
 
 logger = logging.getLogger(__name__)
+
+
+class RegenerationAutomatiqueRefusee(ValueError):
+    """Un risque détecté interdit le remplacement automatique des groupes."""
+
+
+def _verifier_isolation_reset(formation_id: int) -> None:
+    """Refuser une photographie PostgreSQL incompatible avec les relectures du reset."""
+    connexion = transaction.get_connection()
+    if connexion.vendor != "postgresql":
+        return
+    with connexion.cursor() as curseur:
+        curseur.execute("SHOW transaction_isolation")
+        isolation = curseur.fetchone()[0]
+    if isolation != "read committed":
+        logger.warning(
+            "GROUPES_AUTO_RESET_REFUSE formation_id=%s reason=isolation_incompatible isolation=%s",
+            formation_id,
+            isolation,
+        )
+        raise RegenerationAutomatiqueRefusee(
+            "La régénération automatique exige l'isolation PostgreSQL READ COMMITTED. "
+            "Contactez un administrateur avant toute relance."
+        )
+
+
+def _verrouiller_formation_pour_finaliser(formation_id: int) -> None:
+    """Protéger la dernière lecture sur PostgreSQL sans attendre un verrou en conflit.
+
+    À appeler en transaction, après la génération et les verrous des anciennes
+    séances et des groupes. Les clés étrangères actives font attendre leur
+    validation, pas nécessairement leur instruction INSERT ou UPDATE. Ce verrou
+    n'empêche pas une création de groupe après la fin de la transaction.
+    """
+    from apps.formations.models import Formation
+
+    try:
+        existe = Formation.objects.select_for_update(nowait=True).filter(pk=formation_id).exists()
+    except OperationalError as exc:
+        cause = exc.__cause__
+        code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+        if transaction.get_connection().vendor != "postgresql" or code != "55P03":
+            raise
+        logger.warning("GROUPES_AUTO_RESET_REFUSE formation_id=%s reason=formation_verrouillee", formation_id)
+        raise RegenerationAutomatiqueRefusee(
+            "La formation est occupée par une autre opération (modification en cours ou verrou). "
+            "Vérifiez la formation avant toute relance."
+        ) from exc
+    if not existe:
+        raise RegenerationAutomatiqueRefusee("La formation n'existe plus. Vérifiez son état avant toute relance.")
 
 
 class GroupeService:
@@ -382,10 +432,13 @@ class GroupeService:
             répartition tournante des auditeurs de même catégorie (grades et types de concours
             mélangés à l'intérieur de chaque catégorie, jamais entre catégories).
           - La capacité d'un groupe suit ParametreGeneral.max_auditeurs_groupe_defaut.
-          - Si reset=False et qu'il existe déjà des groupes, aucune génération n'est faite.
-          - Si reset=True, les groupes existants de la formation sont supprimés puis régénérés.
-          - Si aucune inscription n'existe, des inscriptions sont auto-créées à partir
-            des auditeurs importés et des modules de la formation compatibles avec leur grade.
+          - Si reset=False, les auditeurs déjà affectés sont exclus des nouveaux groupes.
+          - Si reset=True, les groupes existants sont remplacés ; si aucun groupe ne peut
+            être créé, les écritures de ce remplacement sont annulées. Les profils ou liens
+            LMD détectés et les anciens membres non réaffectables interdisent le remplacement.
+            Des verrous ciblés ne sérialisent pas toutes les écritures concurrentes.
+          - Les inscriptions peuvent être complétées pour des auditeurs non encore inscrits,
+            dans le périmètre défini ci-dessous, selon les grades des modules de la formation.
           - Avant le planning : affectations formateur/groupe/module manquantes complétées
             automatiquement (plafond : au plus autant de modules par groupe que de spécialités
             du formateur ; réutilisation par spécialité tant qu'il reste de la capacité).
@@ -395,13 +448,31 @@ class GroupeService:
         from apps.auditeurs.models import Auditeur
         from apps.formations.models import Inscription
         from apps.formations.models import FormationModule
+        from apps.injs_lmd.models import GroupeProfilLMD
         from apps.parametrage.repositories import ParametreFormationRepository
+
+        # Une instance peut être réutilisée : aucun rapport du précédent appel
+        # ne doit être présenté comme celui d'un résultat vide ou interrompu.
+        self.dernier_rapport_planning: Optional[dict] = None
+        self.derniers_echecs_planning: list[dict] = []
+
+        def terminer_sans_groupes() -> int:
+            if reset:
+                # Le reset a déjà supprimé les groupes pour libérer leurs membres
+                # avant le backfill. Annuler ce seul bloc atomique s'il est vide.
+                transaction.set_rollback(True)
+                logger.warning("GROUPES_AUTO_RESET_ROLLBACK_DEMANDE formation_id=%s", formation_id)
+            return 0
 
         logger.warning(
             "GROUPES_AUTO_START formation_id=%s reset=%s",
             formation_id,
             reset,
         )
+        if reset:
+            # REPEATABLE READ peut masquer un groupe déjà commis lors des
+            # relectures, même après verrouillage de la formation.
+            _verifier_isolation_reset(formation_id)
 
         existing = Groupe.objects.filter(formation_id=formation_id)
         existing_count = existing.count()
@@ -415,12 +486,68 @@ class GroupeService:
                 "GROUPES_AUTO_CONTINUE formation_id=%s reason=existing_groups_present",
                 formation_id,
             )
+        anciens_membres: set[int] = set()
+
+        def verifier_groupes_attendus(ids_attendus: Iterable[int], phase: str) -> None:
+            ids_actuels = set(Groupe.objects.filter(formation_id=formation_id).values_list("pk", flat=True))
+            if ids_actuels != set(ids_attendus):
+                logger.warning("GROUPES_AUTO_RESET_REFUSE formation_id=%s reason=groupes_modifies", formation_id)
+                raise RegenerationAutomatiqueRefusee(
+                    f"Les groupes ont changé pendant {phase}. Vérifiez la formation avant de réessayer."
+                )
+
+        def verifier_reaffectation(membres_reaffectes: Iterable[int]) -> None:
+            membres_absents = anciens_membres.difference(membres_reaffectes)
+            if membres_absents:
+                logger.warning(
+                    "GROUPES_AUTO_RESET_REFUSE formation_id=%s reason=membres_non_reaffectes count=%s",
+                    formation_id,
+                    len(membres_absents),
+                )
+                raise RegenerationAutomatiqueRefusee(
+                    f"Impossible de réaffecter {len(membres_absents)} étudiant(s) précédemment affecté(s). "
+                    "Vérifiez leurs inscriptions et leurs niveaux."
+                )
+
         if reset:
-            existing.delete()
+            # Réutiliser la garde interop et son ordre de verrous : séances d'un
+            # groupe, puis groupe. Ne pas verrouiller le groupe avant ses séances,
+            # ce qui inverserait l'ordre de la première publication.
+            from apps.injs_lmd.signals import _verifier_groupe_avant_suppression
+
+            groupes_initiaux = list(existing.order_by("pk"))
+            ids_initiaux = [groupe.pk for groupe in groupes_initiaux]
+            for groupe in groupes_initiaux:
+                _verifier_groupe_avant_suppression(groupe, using=transaction.get_connection().alias)
+
+            verifier_groupes_attendus(ids_initiaux, "la préparation")
+
+            # Un profil serait supprimé avec son groupe ; un lien parent pourrait
+            # être détaché même si le profil est rattaché à une autre formation.
+            if GroupeProfilLMD.objects.filter(
+                Q(groupe_id__in=ids_initiaux) | Q(groupe_parent_id__in=ids_initiaux)
+            ).exists():
+                logger.warning("GROUPES_AUTO_RESET_REFUSE formation_id=%s reason=profil_lmd", formation_id)
+                raise RegenerationAutomatiqueRefusee(
+                    "Profils ou liens LMD détectés : la génération automatique ne les conserve pas. "
+                    "Contactez un administrateur sans les supprimer."
+                )
+            # Sur PostgreSQL, les lignes existantes sont verrouillées avant la
+            # photographie ; le verrou du groupe gêne aussi les nouvelles clés
+            # étrangères. SQLite ne garantit pas ces verrous de ligne.
+            anciens_membres = set(
+                GroupeAuditeur.objects.select_for_update()
+                .filter(groupe_id__in=ids_initiaux)
+                .order_by("pk")
+                .values_list("auditeur_id", flat=True)
+            )
+            verifier_groupes_attendus(ids_initiaux, "la préparation")
+            # Ne jamais supprimer un groupe apparu après la sélection initiale.
+            existing.filter(pk__in=ids_initiaux).delete()
             logger.warning(
-                "GROUPES_AUTO_RESET_DONE formation_id=%s deleted_groups=%s",
+                "GROUPES_AUTO_RESET_TENTATIVE formation_id=%s existing_groups=%s transaction_non_confirmee=True",
                 formation_id,
-                existing_count,
+                len(ids_initiaux),
             )
 
         modules = list(FormationModule.objects.filter(formation_id=formation_id).only("id", "grade_cible"))
@@ -434,7 +561,7 @@ class GroupeService:
                 "GROUPES_AUTO_EMPTY formation_id=%s reason=no_modules",
                 formation_id,
             )
-            return 0
+            return terminer_sans_groupes()
 
         inscriptions = list(
             Inscription.objects.filter(formation_id=formation_id)
@@ -515,7 +642,7 @@ class GroupeService:
                 "GROUPES_AUTO_EMPTY formation_id=%s reason=no_inscriptions",
                 formation_id,
             )
-            return 0
+            return terminer_sans_groupes()
 
         params = ParametreFormationRepository().get_for_formation(formation_id)
         max_auditeurs = params.max_auditeurs_groupe_defaut or 25
@@ -532,6 +659,12 @@ class GroupeService:
         for ins in inscriptions:
             if ins.auditeur_id not in auditeurs_uniques:
                 auditeurs_uniques[ins.auditeur_id] = ins.auditeur
+
+        if reset:
+            # Chaque auditeur de ce dictionnaire sera réparti, avec ou sans
+            # mixage. Refuser avant de créer de nouveaux groupes si la sélection
+            # issue des inscriptions exclut un membre de l'ancien lot.
+            verifier_reaffectation(auditeurs_uniques)
 
         if existing_count and not reset:
             auditeurs_deja_affectes = set(
@@ -651,6 +784,10 @@ class GroupeService:
                     affectations[groupe_cible.pk].append(auditeur.id)
 
         nb_groupes_crees = len(groupes)
+        if not nb_groupes_crees:
+            return terminer_sans_groupes()
+        if reset:
+            verifier_groupes_attendus((groupe.pk for groupe in groupes), "la génération")
         for groupe in groupes:
             aud_ids = affectations[groupe.pk]
             GroupeAuditeur.objects.bulk_create(
@@ -679,9 +816,22 @@ class GroupeService:
             mode="best_effort",
             actor=actor,
         )
+        if reset:
+            # Verrouiller tardivement pour ne pas inverser l'ordre séances →
+            # groupe de la première publication. NOWAIT refuse un conflit au
+            # lieu d'attendre une transaction qui pourrait attendre nos lignes.
+            _verrouiller_formation_pour_finaliser(formation_id)
+            verifier_groupes_attendus((groupe.pk for groupe in groupes), "la génération")
+            if anciens_membres:
+                # Vérifier les lignes effectivement présentes après le planning,
+                # sans présumer de l'absence d'autres écritures concurrentes.
+                membres_actuels = GroupeAuditeur.objects.filter(groupe__formation_id=formation_id).values_list(
+                    "auditeur_id", flat=True
+                )
+                verifier_reaffectation(membres_actuels)
         # Expose les détails au consommateur (vue / API) sans rompre la signature retournant
         # le nombre de groupes créés.
-        self.dernier_rapport_planning: dict = rapport
+        self.dernier_rapport_planning = rapport
         echecs_groupes: list[dict] = []
         for grp in rapport.get("groupes", []):
             if grp["status"] == "ok":
@@ -708,7 +858,7 @@ class GroupeService:
                     grp.get("error"),
                 )
             echecs_groupes.append(grp)
-        self.derniers_echecs_planning: list[dict] = echecs_groupes
+        self.derniers_echecs_planning = echecs_groupes
 
         logger.warning(
             "GROUPES_AUTO_DONE formation_id=%s created=%s",
@@ -855,12 +1005,12 @@ class GroupeService:
         if groupe is None:
             raise ValueError(f"Groupe {groupe_id} introuvable.")
         if GroupeAuditeur.objects.filter(groupe_id=groupe_id, auditeur_id=auditeur_id).exists():
-            raise ValueError("Cet auditeur est déjà dans ce groupe.")
+            raise ValueError("Cet étudiant est déjà dans ce groupe.")
         if GroupeAuditeur.objects.filter(
             auditeur_id=auditeur_id,
             groupe__formation_id=groupe.formation_id,
         ).exists():
-            raise ValueError("Cet auditeur appartient déjà à un autre groupe de cette formation.")
+            raise ValueError("Cet étudiant appartient déjà à un autre groupe de cette formation.")
         if groupe.nb_auditeurs >= groupe.max_auditeurs:
             raise ValueError(f"Le groupe a atteint sa capacité maximale ({groupe.max_auditeurs}).")
         return GroupeAuditeur.objects.create(groupe_id=groupe_id, auditeur_id=auditeur_id)
@@ -873,4 +1023,4 @@ class GroupeService:
             raise ValueError(f"Groupe {groupe_id} introuvable.")
         deleted, _ = GroupeAuditeur.objects.filter(groupe_id=groupe_id, auditeur_id=auditeur_id).delete()
         if not deleted:
-            raise ValueError("Cet auditeur n'est pas membre de ce groupe.")
+            raise ValueError("Cet étudiant n'est pas membre de ce groupe.")

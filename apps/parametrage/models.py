@@ -31,8 +31,8 @@ class Grade(models.Model):
     actif = models.BooleanField(default=True)
 
     class Meta:
-        verbose_name = "Grade"
-        verbose_name_plural = "Grades"
+        verbose_name = "Niveau administratif"
+        verbose_name_plural = "Niveaux administratifs"
         ordering = ["ordre", "libelle"]
 
     def __str__(self) -> str:
@@ -204,19 +204,25 @@ PARAMETRES_PLANIFICATION_FIELD_NAMES = (
     "poids_score_ecart_capacite",
     "poids_score_rotation_module",
     "poids_score_equilibrage_global",
+    "mode_repartition",
+    "max_seances_module_par_jour",
+    "max_seances_module_par_semaine",
+    "intervalle_min_jours_module",
 )
 
 
 class ParametresPlanificationMixin(models.Model):
     """Champs de planification partagés entre le modèle global et le modèle par formation."""
 
-    max_auditeurs_groupe_defaut = models.PositiveIntegerField(default=25, validators=[MinValueValidator(1)])
+    max_auditeurs_groupe_defaut = models.PositiveIntegerField(
+        default=25, validators=[MinValueValidator(1)], verbose_name="Nombre maximal d'étudiants par groupe"
+    )
     groupes_auto_mixage_grades = models.BooleanField(
         default=False,
         help_text=(
-            "Génération auto des groupes : autoriser plusieurs grades dans un même groupe "
+            "Génération auto des groupes : autoriser plusieurs niveaux administratifs dans un même groupe "
             "au sein d'une même catégorie (répartition tournante). "
-            "Désactivé = un groupe par grade."
+            "Désactivé = un groupe par niveau administratif."
         ),
     )
     matin_heure_debut_defaut = models.TimeField(default="08:00")
@@ -237,6 +243,48 @@ class ParametresPlanificationMixin(models.Model):
         validators=[MinValueValidator(1)],
         help_text="Nombre maximal de séances autorisées par groupe et par jour",
     )
+    mode_repartition = models.CharField(
+        max_length=20,
+        choices=(
+            ("REGULIER", "Régulier (répartition sur la fenêtre)"),
+            ("SEMI_INTENSIF", "Semi-intensif (plusieurs séances par semaine)"),
+            ("INTENSIF", "Intensif (regroupement explicitement demandé)"),
+        ),
+        default="REGULIER",
+        blank=True,
+        help_text=(
+            "Stratégie de répartition temporelle des séances d'un module. « Régulier » "
+            "répartit sur toute la fenêtre ; « Intensif » regroupe et n'est jamais "
+            "appliqué sans choix explicite. Paramètre de configuration, pas une règle INJS."
+        ),
+    )
+    max_seances_module_par_jour = models.PositiveIntegerField(
+        default=0,
+        null=True,
+        blank=True,
+        help_text=(
+            "Nombre maximal de séances d'un même module dans la même journée. "
+            "0 = valeur du mode de répartition (1 en régulier, 2 en semi-intensif)."
+        ),
+    )
+    max_seances_module_par_semaine = models.PositiveIntegerField(
+        default=0,
+        null=True,
+        blank=True,
+        help_text=(
+            "Nombre maximal de séances d'un même module par semaine. "
+            "0 = valeur du mode de répartition (1 en régulier, 3 en semi-intensif)."
+        ),
+    )
+    intervalle_min_jours_module = models.PositiveIntegerField(
+        default=0,
+        null=True,
+        blank=True,
+        help_text=(
+            "Intervalle minimal, en jours, entre deux séances d'un même module. "
+            "0 = valeur du mode de répartition (0 en régulier, 1 en semi-intensif)."
+        ),
+    )
     max_salles_simultanees_module = models.PositiveIntegerField(
         default=10,
         validators=[MinValueValidator(1)],
@@ -248,9 +296,9 @@ class ParametresPlanificationMixin(models.Model):
     tolerance_capacite_salle = models.PositiveIntegerField(
         default=0,
         help_text=(
-            "Tolérance (auditeurs) pour le veto de capacité salle : une salle est exclue "
+            "Tolérance (étudiants) pour le veto de capacité salle : une salle est exclue "
             "si capacite_max < effectif − tolerance. 0 = veto strict (capacité ≥ effectif). "
-            "Augmenter pour autoriser une légère surcharge (ex. 2 → tolère 2 auditeurs en trop)."
+            "Augmenter pour autoriser une légère surcharge (ex. 2 → tolère 2 étudiants en trop)."
         ),
     )
     verrouiller_salle_groupe_formation = models.BooleanField(
@@ -413,7 +461,7 @@ class ModuleTypeFormation(models.Model):
         max_length=20,
         blank=True,
         default="",
-        help_text="Grade ciblé (laisser vide pour tous les grades)",
+        help_text="Niveau administratif ciblé (laisser vide pour tous les niveaux administratifs)",
     )
     volume_horaire_defaut = models.PositiveIntegerField(
         validators=[MinValueValidator(1)],
@@ -428,6 +476,80 @@ class ModuleTypeFormation(models.Model):
     def __str__(self) -> str:
         suffix_grade = f" [{self.grade_cible}]" if self.grade_cible else ""
         return f"{self.module.titre} → {self.type_formation.code}{suffix_grade} : " f"{self.volume_horaire_defaut}h"
+
+
+class ModuleTypeFormationNiveau(models.Model):
+    """Association académique INJS, distincte des règles de grades historiques.
+
+    Une règle cible soit un semestre, soit un niveau, soit tous les niveaux.
+    Le niveau d'un semestre est toujours celui du référentiel SemestreRef.
+    Une règle par semestre prime sur une règle par niveau, puis sur la règle générale.
+    """
+
+    module = models.ForeignKey(
+        "referentiels.Module",
+        on_delete=models.CASCADE,
+        related_name="niveau_associations",
+    )
+    type_formation = models.ForeignKey(
+        "referentiels.TypeFormation",
+        on_delete=models.CASCADE,
+        related_name="module_niveau_associations",
+    )
+    niveau = models.ForeignKey(
+        "injs_lmd.NiveauRef",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="module_type_associations",
+        help_text="Niveau ciblé ; vide sans semestre signifie tous les niveaux INJS.",
+    )
+    semestre = models.ForeignKey(
+        "injs_lmd.SemestreRef",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="module_type_associations",
+        help_text="Semestre INJS ciblé ; vide signifie tous les semestres du niveau.",
+    )
+    volume_horaire_defaut = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text="Volume horaire par défaut en heures pour ce type, ce niveau ou ce semestre.",
+    )
+
+    class Meta:
+        verbose_name = "Association module / type / niveau INJS"
+        verbose_name_plural = "Associations modules / types / niveaux INJS"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["module", "type_formation", "niveau"],
+                condition=models.Q(niveau__isnull=False, semestre__isnull=True),
+                name="uniq_module_type_niveau_injs",
+            ),
+            models.UniqueConstraint(
+                fields=["module", "type_formation"],
+                condition=models.Q(niveau__isnull=True, semestre__isnull=True),
+                name="uniq_module_type_tous_niveaux",
+            ),
+            models.UniqueConstraint(
+                fields=["module", "type_formation", "semestre"],
+                condition=models.Q(semestre__isnull=False),
+                name="uniq_module_type_semestre_injs",
+            ),
+            models.CheckConstraint(
+                check=models.Q(semestre__isnull=True) | models.Q(niveau__isnull=True),
+                name="module_niveau_ou_semestre",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        if self.semestre_id:
+            cible = f"{self.semestre.niveau.code} / {self.semestre.code}"
+        elif self.niveau_id:
+            cible = f"{self.niveau.code} / tous semestres"
+        else:
+            cible = "Tous niveaux et semestres INJS"
+        return f"{self.module.titre} → {self.type_formation.code} [{cible}] : {self.volume_horaire_defaut}h"
 
 
 class JourFerie(models.Model):

@@ -18,7 +18,7 @@ class SimulationFormationForm(forms.Form):
         widget=forms.NumberInput(attrs={"class": "form-control", "min": 1}),
     )
     capacite_groupe = forms.IntegerField(
-        label="Auditeurs par groupe",
+        label="Étudiants par groupe",
         min_value=1,
         widget=forms.NumberInput(attrs={"class": "form-control", "min": 1}),
     )

@@ -46,7 +46,7 @@ class HomeView(LoginRequiredMixin, View):
                 "sous_texte": None,
             },
             {
-                "label": "Auditeurs",
+                "label": "Étudiants",
                 "valeur": nb_auditeurs,
                 "icon": "bi bi-people-fill",
                 "color": "#10b981",
@@ -99,3 +99,22 @@ class HomeView(LoginRequiredMixin, View):
 def custom_404(request, exception=None):
     """Handler pour les pages 404."""
     return render(request, "404.html", status=404)
+
+
+def csrf_failure_redirect(request, reason=""):
+    """
+    Si un formulaire de connexion échoue pour jeton CSRF expiré / page ouverte trop longtemps
+    (ou cookies tiers bloqués en iframe avant rafraîchissement), redirige proprement en GET
+    vers la page courante avec un jeton neuf au lieu d'afficher une erreur brute 403.
+    """
+    from django.contrib import messages
+    from django.shortcuts import redirect
+
+    target = request.get_full_path() or "/login/"
+    if not target.startswith("/") or target.startswith("//"):
+        target = "/login/"
+    try:
+        messages.info(request, "La session du formulaire a été actualisée. Veuillez valider à nouveau votre connexion.")
+    except Exception:
+        pass
+    return redirect(target)

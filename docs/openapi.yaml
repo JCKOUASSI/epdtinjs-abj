@@ -2,8 +2,15 @@ openapi: 3.0.3
 info:
   title: SYGET-CPFAE API
   description: |
-    API JSON session-based pour l'emploi du temps CPFAE.
-    Authentification par cookie de session Django (connexion via `/login/`).
+    API JSON pour l'emploi du temps CPFAE. Les routes historiques utilisent la
+    session Django (connexion via `/login/`) ; les routes interop acceptent
+    également le jeton de service configuré côté SYGET. Un jeton vide ne permet
+    pas l'accès par jeton ; le jeton unique valide autorise tout le périmètre
+    interop. Les sessions humaines restent soumises aux permissions et aux
+    périmètres décrits ci-dessous. Les méthodes interop non sûres via session
+    exigent un jeton CSRF Django. Un jeton interop invalide ne dispense pas de
+    ce contrôle : si une session autorisée existe, elle peut encore être utilisée
+    avec un CSRF valide. Les contrats inter-systèmes restent à valider.
   version: 1.0.0
 servers:
   - url: /
@@ -11,14 +18,577 @@ servers:
 tags:
   - name: formations
   - name: seances
+  - name: interop-injs-presences-qr
 paths:
+  /api/interop/referentiel-injs/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: État et compteurs du référentiel officiel INJS-LMD chargé dans SYGET
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      responses:
+        "200":
+          description: Résumé du référentiel INJS-LMD
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+  /api/interop/seances/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Liste des séances publiées vers Présences QR (identifiées par seance_uuid)
+      description: |
+        Une séance non lisible entraîne le refus de toute la liste (409). La liste
+        normale ne comprend pas les brouillons, même en quarantaine : elle ne remplace
+        pas l'audit. Les résultats ne sont pas un instantané transactionnel global.
+        Une session à périmètre limité ne voit que les registres autorisés ; les
+        photos dont la formation, le module ou un groupe courant ou historique
+        est hors périmètre sont masquées. La sélection porte sur 500 registres
+        au maximum avant ce contrôle : la liste peut en contenir moins, sans
+        pagination permettant d'obtenir les registres suivants.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: date
+          in: query
+          schema: {type: string, format: date}
+          description: Date ISO valide ; une chaîne vide ne filtre pas.
+        - name: formation_id
+          in: query
+          schema: {type: string}
+          description: Identifiant décimal ASCII sur 19 chiffres maximum, entre 0 et 9223372036854775807 ; une chaîne vide ne filtre pas.
+        - name: statut
+          in: query
+          schema: {type: string}
+          description: Statut demandé ; TOUS exclut les brouillons.
+      responses:
+        "200":
+          description: Séances publiées
+        "400": {description: Date ou identifiant de formation invalide.}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "409":
+          description: Historique absent ou incohérent, ou changement concurrent ; aucune liste partielle.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropConflit"
+  /api/interop/seances/{seance_uuid}/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Payload local d'une séance publiée
+      description: |
+        Après clôture, reprend une copie de l'unique événement de clôture cohérent,
+        avec event_type SNAPSHOT ; avant clôture, les autres référentiels restent dynamiques.
+        Une séance en quarantaine est refusée même si son statut est BROUILLON.
+        Ce contrat local reste à valider avec Présences QR.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: seance_uuid
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Détail de la séance
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Séance publiée introuvable.}
+        "409":
+          description: Historique absent ou incohérent, ou changement concurrent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropConflit"
+  /api/interop/seances/{seance_uuid}/etudiants-attendus/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Étudiants attendus (groupe, sous-groupe TD/TP ou mutualisation)
+      description: |
+        Les membres SYGET sont dédoublonnés ; la liste est figée lors de la réception
+        de l'ouverture ou du premier pointage. Elle ne prouve pas une inscription
+        active ni une autorisation QR. Les mutations concurrentes de membres ne sont
+        pas toutes sérialisées avec la photographie. Toute séance en quarantaine est
+        refusée, y compris un brouillon.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: seance_uuid
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Étudiants attendus
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Séance publiée introuvable.}
+        "409":
+          description: Historique absent ou incohérent, ou changement concurrent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropConflit"
+  /api/interop/seances/{seance_uuid}/notifier-pointage/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Callback Présences QR verrouillant une séance ouverte, déjà pointée ou clôturée
+      description: |
+        Contrat local SYGET, pas encore validé avec le module Présences QR réel.
+        Une session humaine doit posséder le droit de modification et un accès
+        complet à la formation et aux groupes courants du registre ; le jeton
+        de service conserve un accès global. Pour un historique utilisable, un
+        état moins protecteur ne remplace pas l'état enregistré et le nombre
+        signalé ne diminue pas. À la première ouverture ou au
+        premier pointage, les attendus visibles sont figés ; une clôture directe les
+        photographie à réception. Une clôture déjà enregistrée ne crée pas d'autre version.
+
+        Tout signal valide sur un registre déclaré jamais publié (même AUCUN/0), sur
+        un brouillon marqué déjà publié, déjà en quarantaine (y compris une notification
+        sans date associée), ou présentant certaines incohérences d'état ou de photographie,
+        reçoit 409 et déclenche une protection conservatoire. Lors d'une première
+        clôture, une clé Outbox déjà occupée constatée à l'émission annule aussi la
+        transition et met le signal en quarantaine. Un événement courant manquant ou
+        incohérent, y compris après dépublication, annulation ou clôture, met le
+        callback en quarantaine sans faire avancer la séance. L'observation est portée
+        par le signal reçu, même si un autre motif est prioritaire ; le flux local est
+        alors suspendu dès son premier événement visible. Ce contrôle est partiel et
+        ne vérifie pas toutes les versions anciennes. Le couple état/compteur normalisé
+        est conservé, sans appliquer la transition ni
+        réécrire les traces existantes ou inventer une date manquante. Les couples
+        identiques sont dédupliqués faute d'identifiant distant.
+        La réponse mise_en_quarantaine=true et resume_enregistre=true indique ce chemin,
+        pas une clôture appliquée ni un pointage avéré ; un autre conflit 409 peut ne pas
+        avoir ces propriétés. La protection ne devient durable qu'au commit de la
+        transaction englobante. Une barrière Outbox locale limite les nouvelles
+        livraisons, sans révoquer celles déjà en vol ; aucune levée automatique n'est
+        prévue. Une identité déjà supprimée retourne 404.
+
+        Les corrections, réouvertures, reprise, politique des notifications tardives et
+        réactions distantes au 409 restent à convenir. Les courses avec les appartenances
+        ne prouvent pas la liste détenue par le système distant. Ne pas activer avant revue.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: seance_uuid
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [etat_pointage]
+              properties:
+                etat_pointage:
+                  type: string
+                  enum: [AUCUN, OUVERTE_EN_COURS, DEJA_POINTEE, CLOTUREE]
+                  description: Valeur normalisée en majuscules après suppression des espaces périphériques.
+                nb_pointages:
+                  description: |
+                    Entier entre 0 et 2147483647 ; une chaîne entière est acceptée
+                    pour compatibilité. Absent, null ou chaîne vide signifie 0.
+                  oneOf:
+                    - type: integer
+                      nullable: true
+                      minimum: 0
+                      maximum: 2147483647
+                    - type: string
+      responses:
+        "200":
+          description: État conservé par SYGET ; peut être plus avancé que l'état notifié.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  seance_uuid: {type: string, format: uuid}
+                  statut: {type: string}
+                  etat_pointage: {type: string}
+                  nb_pointages_signales: {type: integer}
+                  verrouillee: {type: boolean}
+        "400":
+          description: Corps, état ou nombre de pointages invalide ; aucune modification appliquée.
+        "401":
+          description: Authentification requise.
+        "403":
+          description: Permission insuffisante.
+        "404":
+          description: Séance introuvable.
+        "409":
+          description: |
+            Historique incohérent ou autre conflit. En cas de mise en quarantaine,
+            le signal normalisé et la protection sont enregistrés sans transition métier.
+            Les champs de quarantaine sont absents pour les autres conflits.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropCallbackConflit"
+  /api/interop/seances/syget/{seance_pk}/publier/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Publier une séance SYGET dans l'Outbox locale
+      description: |
+        Un rejeu d'une publication active peut retourner l'événement courant
+        existant sans resynchroniser le registre. Des incohérences de version,
+        de type ou de métadonnées sont refusées en 409 sans réparation. Ce contrôle
+        est partiel : un succès ne prouve ni l'absence de modification hors service
+        ni la réception par Présences QR. Un conflit de rejeu ou d'une autre
+        transition ne crée pas de notification de callback et ne suspend pas
+        automatiquement l'Outbox. Une session doit avoir un accès complet à la
+        formation et aux groupes courants du registre existant. Les transitions
+        couvertes recontrôlent l'événement
+        courant ; un callback effectivement reçu peut conserver la contradiction
+        en quarantaine et suspendre localement la livraison après son commit.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: seance_pk
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: Événement local associé à la publication ou au rejeu.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationSeance"
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Séance introuvable.}
+        "409":
+          description: Séance protégée ou historique contradictoire.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationConflit"
+  /api/interop/groupes/{groupe_pk}/publier/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Publier les séances d'un groupe dans l'Outbox locale
+      description: |
+        Le lot est transactionnel : un rejeu contradictoire annule aussi les
+        publications précédentes du lot. Le nombre et les identifiants renvoyés
+        incluent les événements existants réutilisés ; ils ne prouvent aucune
+        réception distante ni nécessairement la création de nouveaux événements.
+        Une session doit avoir un accès complet à la formation et aux groupes
+        courants des registres concernés ; sinon le groupe est masqué en 404.
+        Un conflit de rejeu ne suspend pas automatiquement l'Outbox.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: groupe_pk
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: Événements locaux associés aux séances du groupe.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groupe_id, nb_evenements, evenements_ids]
+                properties:
+                  groupe_id: {type: integer}
+                  nb_evenements: {type: integer}
+                  evenements_ids:
+                    type: array
+                    items: {type: integer}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Groupe introuvable.}
+        "409":
+          description: Séance protégée ou historique contradictoire ; le lot est annulé.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationConflit"
+  /api/interop/seances/{seance_uuid}/depublier/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Dépublier une séance non protégée
+      description: |
+        La réponse identifie la version et le statut de l'événement de dépublication
+        enregistré localement, pas nécessairement l'état le plus récent après une
+        autre opération concurrente et pas une preuve de réception distante.
+        Une session doit avoir un accès complet à la formation et aux groupes
+        courants du registre ; sinon celui-ci est masqué en 404.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: seance_uuid
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Dépublication enregistrée localement.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationSeance"
+        "400": {description: Séance non dépubliable.}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Registre introuvable.}
+        "409":
+          description: Séance protégée ou historique contradictoire ; aucune modification appliquée.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationConflit"
+  /api/interop/evenements/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Flux local Outbox ordonné par identifiant
+      description: |
+        Au plus 300 événements. Une date de quarantaine ou une notification sans
+        date associée à un événement crée une barrière au plus petit ID concerné ;
+        seul le préfixe antérieur est renvoyé, avec barriere_quarantaine. Si ce
+        préfixe est épuisé, à la barrière ou au-delà, 409 sans événements ; un
+        changement de barrière en cours de construction est aussi refusé. Les
+        événements déjà livrés ou acquittés comptent pour cette barrière.
+        Après une collision de clé ou un historique Outbox incohérent constaté
+        lors d'un callback, la suspension locale commence dès le premier événement
+        visible de toute l'Outbox, y compris les autres registres. Des indicateurs
+        distinguent ces causes de frontière globale ; une transaction annulée ne
+        conserve pas la protection, et l'absence d'événement ne fournit aucun ID.
+
+        Ce comportement ne révoque pas une réponse déjà autorisée. L'ID n'est pas
+        un ordre de commit : un événement commis tardivement peut être manqué par
+        un curseur apres. Aucun protocole fiable de reprise ni contrat distant n'est
+        validé. Le statut d'acquittement est global et partagé avec le push.
+        Le flux est refusé en 403 aux sessions à périmètre limité ; il n'est pas
+        filtré artificiellement. Le jeton interop reste global.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: apres
+          in: query
+          description: Après suppression des espaces périphériques, identifiant décimal ASCII de 0 à 9223372036854775807 (au plus 19 chiffres). Une valeur vide revient à l'absence du paramètre.
+          required: false
+          schema: {type: string}
+        - name: non_consommes
+          in: query
+          description: Les valeurs 1, true ou oui filtrent les événements déjà acquittés ; les autres valeurs ne filtrent pas.
+          required: false
+          schema: {type: string}
+      responses:
+        "200":
+          description: Liste locale, éventuellement limitée par une barrière annoncée.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropListeEvenements"
+        "400": {description: Curseur invalide.}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "409":
+          description: Barrière atteinte ou changée pendant la lecture ; aucun événement dans cette réponse.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropBarriereConflit"
+  /api/interop/evenements/{event_id}/acquitter/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Acquittement pull local d'un événement
+      description: |
+        Acquittement interdit à partir de la frontière de quarantaine, même pour
+        un autre registre. Après une collision de clé ou une incohérence d'historique
+        Outbox constatée par callback, la frontière est le premier événement visible
+        de toute l'Outbox. Les acquittements
+        antérieurs ou déjà autorisés sur d'autres registres ne sont pas rétractés.
+        Le statut est partagé avec le push. Les sessions à périmètre limité
+        reçoivent 403 ; le jeton interop conserve son accès global.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200": {description: Acquittement local enregistré.}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "404": {description: Événement introuvable.}
+        "409":
+          description: Barrière de quarantaine atteinte ; aucun acquittement de cet appel.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropBarriereConflit"
+  /api/interop/outbox/livrer/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Relancer la livraison push locale
+      description: |
+        Une quarantaine peut arrêter le lot au premier événement concerné ; une
+        collision de clé ou une incohérence d'historique Outbox constatée par
+        callback suspend localement dès le premier événement visible de toute
+        l'Outbox. Les compteurs du 409 incluent les tentatives
+        déjà effectuées avant l'arrêt. Les envois admis avant la quarantaine peuvent
+        encore être en vol. Aucun
+        protocole de reprise, d'ordre strict ou de traitement distant n'est validé.
+        Une invocation dans une transaction englobante avec URL push est refusée
+        avant transport ; les vues de relance évitent ATOMIC_REQUESTS. Les
+        sessions à périmètre limité reçoivent 403, car la relance est globale.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      responses:
+        "200":
+          description: Bilan local de relance, qui ne prouve pas le traitement distant.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InteropBilanLivraison"}
+        "401": {description: Authentification requise.}
+        "403": {description: Permission insuffisante.}
+        "409":
+          description: Barrière de quarantaine avec bilan éventuellement partiel, ou transaction englobante interdite avant transport.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/InteropLivraisonConflit"}
+        "503": {description: Configuration push invalide.}
+  /api/interop/reprise/evenements/:
+    get:
+      tags: [interop-injs-presences-qr]
+      summary: Pull de reprise sans curseur (reprise Outbox v1, désactivé par défaut)
+      description: |
+        Sélection **par état du journal du consommateur**, jamais par identifiant :
+        le trou laissé par un événement commis tardivement derrière un curseur
+        `apres` ne s'applique pas ici. Chaque remise incrémente une génération de
+        bail ; l'acquittement doit renvoyer cette génération.
+
+        **Inactif par défaut.** Tant que `INTEROP_REPRISE_OUTBOX_ACTIVE` est faux,
+        l'appel reçoit `503` et aucune ligne n'est écrite. Même activée, l'API ne
+        sert qu'un consommateur listé dans `INTEROP_REPRISE_CONSOMMATEURS`,
+        déclaré sur l'instance (commande `reprise_outbox --declarer`) et actif ;
+        sinon `403`. Aucun consommateur n'est créé implicitement par une requête.
+
+        La page est bornée par `limite` (défaut 100, plafond
+        `INTEROP_REPRISE_LIMITE_MAX`). `204` signifie « rien à remettre maintenant
+        pour ce consommateur » et ne prouve pas que la file du producteur est vide.
+
+        **Non garanti :** l'ordre global et l'unicité d'application. Un acquittement
+        perdu provoque un rejeu ; c'est au consommateur de dédupliquer par
+        `event_uid` (+ `empreinte` s'il le souhaite). R-10 n'est pas levé par cette
+        voie.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: consommateur
+          in: query
+          required: true
+          description: Nom du consommateur déclaré et autorisé par la configuration.
+          schema: {type: string, maxLength: 120}
+        - name: limite
+          in: query
+          description: Taille de page demandée, entier strictement positif (plafonnée par la configuration).
+          schema: {type: integer, minimum: 1, maximum: 300, default: 100}
+      responses:
+        "409":
+          description: |
+            Une anomalie non résolue suspend le consommateur : aucune remise n'est servie
+            tant qu'elle n'est pas levée explicitement (`reprise_outbox --lever`). Le
+            consommateur doit s'arrêter et alerter, pas réessayer en boucle.
+
+        "200":
+          description: Page d'événements à remettre, avec génération et empreinte.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/InteropRepriseRemise"}
+        "204": {description: Rien à remettre pour ce consommateur à cet instant.}
+        "400": {description: Limite invalide.}
+        "401": {description: Authentification requise.}
+        "403": {description: Consommateur non autorisé, non déclaré, inactif, ou session à périmètre limité.}
+        "503": {description: Reprise Outbox non activée sur cette instance.}
+  /api/interop/reprise/evenements/{event_uid}/accuse/:
+    post:
+      tags: [interop-injs-presences-qr]
+      summary: Acquitter une remise de reprise (APPLIQUE ou REJETE)
+      description: |
+        Acquitte **une** remise identifiée par `event_uid` et sa génération. Un
+        acquittement d'une génération antérieure est refusé (`409`) : l'effet d'une
+        remise plus récente ne peut pas être écrasé. Répéter le même acquittement
+        est idempotent. Cette voie ne rend pas le consommateur idempotent ; elle
+        conserve la trace des rejets et des quarantaines.
+      security:
+        - interopBearer: []
+        - interopHeader: []
+        - sessionAuth: []
+      parameters:
+        - name: event_uid
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/InteropRepriseAccuse"}
+      responses:
+        "200":
+          description: Acquittement enregistré (ou répété à l'identique).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event_uid: {type: string, format: uuid}
+                  consommateur: {type: string}
+                  etat: {type: string, enum: [APPLIQUE, REJETE]}
+                  accuse_le: {type: string, format: date-time, nullable: true}
+        "400": {description: Génération ou corps invalide.}
+        "401": {description: Authentification requise.}
+        "403": {description: Consommateur non autorisé, non déclaré ou inactif.}
+        "404": {description: Événement introuvable.}
+        "409": {description: Génération périmée par rapport à la remise courante.}
+        "422": {description: État incohérent (état terminal différent, couple sans remise).}
+        "503": {description: Reprise Outbox non activée sur cette instance.}
   /api/formations/:
     get:
       tags: [formations]
       summary: Liste des formations visibles
       description: |
-        Retourne les formations accessibles à l'utilisateur connecté
-        (périmètre gestionnaire : formations dont il est responsable).
+        Retourne les formations accessibles à l'utilisateur connecté : formations
+        dont il est responsable et formations contenant une unité dont il est RUP.
+        Les rôles se cumulent ; direction et administration disposent du périmètre global.
       security:
         - sessionAuth: []
       responses:
@@ -35,10 +605,13 @@ paths:
                       $ref: "#/components/schemas/FormationSummary"
         "403":
           $ref: "#/components/responses/Forbidden"
-  /api/formations/{id}/seances/:
+  /api/formations/{pk}/seances/:
     get:
       tags: [formations, seances]
       summary: Séances d'une formation
+      description: |
+        Une session ne voit que les séances de ses formations complètes et,
+        pour les autres formations visibles en tant que RUP, celles de ses unités.
       parameters:
         - $ref: "#/components/parameters/FormationId"
       security:
@@ -61,7 +634,7 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
-  /api/seances/{id}/:
+  /api/seances/{pk}/:
     get:
       tags: [seances]
       summary: Détail d'une séance
@@ -87,6 +660,14 @@ paths:
         Champs modifiables : date, horaires, lieux texte, identité formateur texte.
         Validation métier : horaires cohérents, jour férié, salle référencée,
         capacité, disponibilité site, collision salle (sur champs modifiés).
+        Si la séance possède un registre interop, les garde-fous de pointage
+        s'appliquent et une modification significative publiée produit une nouvelle
+        version et un événement Outbox. Une session doit avoir un accès complet
+        à la formation et aux groupes courants du registre, sinon la séance est
+        masquée en 404. Les objets, tableaux, nombres et booléens ne sont pas
+        acceptés comme champs texte ; null conserve le sens historique d'effacement.
+        Une séance imminente ou en cours est refusée : cette API ne propose pas
+        de confirmation pour la fenêtre imminente.
       parameters:
         - $ref: "#/components/parameters/SeanceId"
       security:
@@ -110,6 +691,12 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: Séance enregistrée protégée, en cours ou imminente, ou historique interop contradictoire.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InteropOperationConflit"
 components:
   securitySchemes:
     sessionAuth:
@@ -117,15 +704,24 @@ components:
       in: cookie
       name: sessionid
       description: Cookie de session Django après connexion
+    interopBearer:
+      type: http
+      scheme: bearer
+      description: Jeton interop configuré côté serveur, distinct des données de test.
+    interopHeader:
+      type: apiKey
+      in: header
+      name: X-Interop-Token
+      description: Variante de l'authentification par jeton interop.
   parameters:
     FormationId:
-      name: id
+      name: pk
       in: path
       required: true
       schema:
         type: integer
     SeanceId:
-      name: id
+      name: pk
       in: path
       required: true
       schema:
@@ -202,24 +798,184 @@ components:
           example: "12:00"
         site_nom:
           type: string
+          nullable: true
+          maxLength: 100
         batiment_nom:
           type: string
+          nullable: true
+          maxLength: 100
         salle_nom:
           type: string
+          nullable: true
+          maxLength: 100
         formateur_nom:
           type: string
+          nullable: true
+          maxLength: 150
         formateur_prenom:
           type: string
+          nullable: true
+          maxLength: 150
         formateur_numero:
           type: string
+          nullable: true
+          maxLength: 30
         formateur_email:
           type: string
+          nullable: true
           format: email
+          maxLength: 254
     ErrorDetail:
       type: object
       properties:
         detail:
           type: string
+    InteropConflit:
+      type: object
+      description: |
+        Conflit de lecture. Avec le jeton interop global, `seance_uuid` identifie le
+        registre anormal. Avec une session humaine limitée, la réponse est générique
+        (`detail` seul) afin de ne pas révéler l'UUID d'une séance hors périmètre.
+      required: [detail]
+      properties:
+        detail:
+          type: string
+        seance_uuid:
+          type: string
+          format: uuid
+          description: Présent uniquement pour une lecture authentifiée par jeton global.
+    InteropCallbackConflit:
+      type: object
+      required: [detail, seance_uuid]
+      properties:
+        detail:
+          type: string
+        seance_uuid:
+          type: string
+          format: uuid
+        mise_en_quarantaine:
+          type: boolean
+          enum: [true]
+          description: Présent si le signal a été placé en quarantaine conservatoire.
+        resume_enregistre:
+          type: boolean
+          enum: [true]
+          description: Le couple état/compteur normalisé est conservé ou déjà présent, sous réserve du commit.
+    InteropBarriereQuarantaine:
+      type: object
+      required: [evenement_id, seance_uuid]
+      description: |
+        Frontière locale et séance en quarantaine à examiner. Normalement l'ID
+        appartient à cette séance. En suspension globale pour collision ou historique
+        Outbox incohérent, l'ID est seulement le premier visible de l'Outbox, pas
+        nécessairement lié à la séance. Plusieurs causes peuvent exister : l'UUID
+        indique une cause à examiner. Les indicateurs n'établissent ni l'heure de
+        détection, ni une revue exhaustive, ni une suspension des échanges déjà admis.
+      properties:
+        evenement_id: {type: integer, minimum: 1}
+        seance_uuid: {type: string, format: uuid}
+        suspension_globale_collision_cle:
+          type: boolean
+          enum: [true]
+          description: Présent uniquement si une collision de clé constatée par callback suspend toute l'Outbox locale.
+        suspension_globale_historique_outbox:
+          type: boolean
+          enum: [true]
+          description: Présent uniquement si une notification conserve l'observation d'un historique Outbox incohérent et suspend toute l'Outbox locale.
+    InteropBarriereConflit:
+      type: object
+      required: [detail, suspendue_par_quarantaine, barriere_quarantaine]
+      properties:
+        detail: {type: string}
+        suspendue_par_quarantaine: {type: boolean, enum: [true]}
+        barriere_quarantaine: {$ref: "#/components/schemas/InteropBarriereQuarantaine"}
+    InteropListeEvenements:
+      type: object
+      required: [count, evenements]
+      properties:
+        count: {type: integer, minimum: 0, maximum: 300}
+        barriere_quarantaine: {$ref: "#/components/schemas/InteropBarriereQuarantaine"}
+        evenements:
+          type: array
+          items:
+            type: object
+            required: [id, event_uuid, idempotency_key, event_type, seance_uuid, seance_version, statut_livraison, consomme_par_pull, created_at, payload]
+            properties:
+              id: {type: integer}
+              event_uuid: {type: string, format: uuid}
+              idempotency_key: {type: string}
+              event_type: {type: string}
+              seance_uuid: {type: string, format: uuid}
+              seance_version: {type: integer}
+              statut_livraison: {type: string}
+              consomme_par_pull: {type: boolean}
+              created_at: {type: string, format: date-time}
+              payload: {}
+    InteropRepriseRemise:
+      type: object
+      required: [event_uid, type, seance_uuid, version, payload, empreinte, generation, tentatives]
+      properties:
+        event_uid: {type: string, format: uuid}
+        type: {type: string}
+        seance_uuid: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        payload: {}
+        empreinte:
+          type: string
+          description: Empreinte d'idempotence calculée par SYGET (clé de l'événement).
+        generation:
+          type: integer
+          minimum: 1
+          description: Génération du bail à renvoyer dans l'acquittement.
+        tentatives:
+          type: integer
+          minimum: 1
+    InteropRepriseAccuse:
+      type: object
+      required: [consommateur, etat, generation]
+      properties:
+        consommateur: {type: string, maxLength: 120}
+        etat: {type: string, enum: [APPLIQUE, REJETE]}
+        generation: {type: integer, minimum: 1}
+        motif: {type: string, maxLength: 2000}
+    InteropBilanLivraison:
+      type: object
+      required: [processed, delivered, failed, skipped_no_url]
+      properties:
+        processed: {type: integer, minimum: 0}
+        delivered: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        skipped_no_url: {type: integer, minimum: 0}
+    InteropLivraisonConflit:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        processed: {type: integer, minimum: 0}
+        delivered: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        skipped_no_url: {type: integer, minimum: 0}
+        suspendue_par_quarantaine: {type: boolean, enum: [true]}
+        barriere_quarantaine: {$ref: "#/components/schemas/InteropBarriereQuarantaine"}
+    InteropOperationConflit:
+      type: object
+      required: [detail]
+      properties:
+        detail:
+          type: string
+        seance_uuid:
+          type: string
+          format: uuid
+          description: Présent lorsque l'historique interop est en conflit.
+    InteropOperationSeance:
+      type: object
+      required: [seance_uuid, statut, version, event_id, event_type]
+      properties:
+        seance_uuid: {type: string, format: uuid}
+        statut: {type: string}
+        version: {type: integer}
+        event_id: {type: integer}
+        event_type: {type: string}
   responses:
     Forbidden:
       description: Permission refusée

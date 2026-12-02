@@ -610,7 +610,9 @@ class TestPlanningServiceDatesModules:
         for s in seances:
             assert s.date.day <= 21, f"Séance {s.date} hors override rythme groupe(3) = 3 premières semaines"
         dates = sorted(s.date for s in seances)
-        assert dates == [datetime.date(2025, 1, 6), datetime.date(2025, 1, 13)]
+        # Décision C2 : le mode régulier par défaut répartit 2 séances sur les 3 semaines
+        # disponibles (première et dernière) au lieu de saturer les deux premières.
+        assert dates == [datetime.date(2025, 1, 6), datetime.date(2025, 1, 20)]
 
     def test_module_inactif_n_est_pas_planifie(self, formation, module_referentiel, formateur_general_planning):
         """Un Module marqué inactif est ignoré par l'algorithme (avec log info)."""

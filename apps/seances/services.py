@@ -58,6 +58,7 @@ class PlanningService:
 
     def __init__(self, repo: SeanceRepository) -> None:
         self._repo = repo
+        self.dernier_rapport_interrompu_id: Optional[int] = None
 
     @staticmethod
     def _formations_periodes_se_chevauchent(
@@ -278,12 +279,18 @@ class PlanningService:
           2. Pour chaque groupe, appelle ``generer_pour_groupe`` avec le mode demandé.
           3. Agrège un rapport structuré (statut par groupe, échecs par module, synthèse).
 
-        En ``best_effort`` (défaut) : un groupe en erreur fatale (config invalide) n'arrête
-        pas la génération des suivants ; un module non planifiable est consigné dans le
-        rapport sans interrompre. Les séances réussies de chaque groupe sont persistées
-        (transactions distinctes via ``generer_pour_groupe``).
+        En ``best_effort`` (défaut) : une ``ValueError`` d'un groupe (p. ex. une
+        configuration invalide) n'arrête pas la génération des suivants ; un module
+        non planifiable est consigné dans le rapport sans interrompre. En ``strict``,
+        la première ``ValueError`` est remontée. Les autres exceptions interrompent
+        aussi ``best_effort``.
 
-        En ``strict`` : remonte la première ``ValueError``.
+        Chaque appel à ``generer_pour_groupe`` est atomique, mais sans transaction
+        englobante des groupes peuvent déjà avoir été enregistrés lors d'un échec.
+        Après une exception, ``dernier_rapport_interrompu_id`` indique éventuellement
+        un bilan écrit, sans garantir le commit d'une transaction englobante ; il est
+        réinitialisé à chaque appel. Ce bilan ne prouve pas l'état courant ni le commit
+        de chaque groupe. Un échec de sa sauvegarde ne masque pas l'exception initiale.
 
         Retour :
             {
@@ -316,6 +323,7 @@ class PlanningService:
 
         from .models import PlanningRun
 
+        self.dernier_rapport_interrompu_id = None
         ordre = self.ordonner_groupes_par_difficulte(formation_id)
         noms = dict(Groupe.objects.filter(pk__in=ordre).values_list("pk", "nom"))
 
@@ -328,10 +336,13 @@ class PlanningService:
                 statut=PlanningRun.Statut.EN_COURS,
             )
 
+        rapport_groupes: list[dict] = []
+        nb_seances_total = 0
+        groupe_sans_bilan_id = None
+        phase_interruption = "groupes"
         try:
-            rapport_groupes: list[dict] = []
-            nb_seances_total = 0
             for gid in ordre:
+                groupe_sans_bilan_id = gid
                 try:
                     seances = self.generer_pour_groupe(gid, mode=mode, actor=actor)
                 except ValueError as exc:
@@ -345,54 +356,79 @@ class PlanningService:
                             "error": str(exc),
                         }
                     )
+                    groupe_sans_bilan_id = None
                     if mode == "strict":
                         raise
                     continue
                 echecs = list(getattr(self, "_derniers_echecs_modules", []))
                 status = "ok" if not echecs else "partiel"
+                nb_seances = len(seances)
                 rapport_groupes.append(
                     {
                         "groupe_id": gid,
                         "nom": noms.get(gid, ""),
                         "status": status,
-                        "nb_seances": len(seances),
+                        "nb_seances": nb_seances,
                         "echecs_modules": echecs,
                         "error": None,
                     }
                 )
-                nb_seances_total += len(seances)
+                nb_seances_total += nb_seances
+                groupe_sans_bilan_id = None
+
+            phase_interruption = "finalisation"
+            synthese = {
+                "nb_groupes": len(ordre),
+                "nb_groupes_ok": sum(1 for r in rapport_groupes if r["status"] == "ok"),
+                "nb_groupes_partiels": sum(1 for r in rapport_groupes if r["status"] == "partiel"),
+                "nb_groupes_erreur": sum(1 for r in rapport_groupes if r["status"] == "erreur"),
+                "nb_seances_total": nb_seances_total,
+            }
+            logger.info(
+                "planning generer_pour_formation formation_id=%s mode=%s synthese=%s ordre_groupes=%s "
+                "planning_run_id=%s",
+                formation_id,
+                mode,
+                synthese,
+                ordre,
+                run.pk if run is not None else None,
+            )
+
+            if run is not None:
+                run.statut = PlanningRun.Statut.TERMINE
+                run.synthese = synthese
+                # JSONField : sérialisation compatible — on simplifie les types non sérialisables.
+                run.groupes = self._planning_run_serialiser_groupes(rapport_groupes)
+                run.finished_at = timezone.now()
+                run.save(update_fields=["statut", "synthese", "groupes", "finished_at"])
         except Exception as exc:
             if run is not None:
-                run.statut = PlanningRun.Statut.ERREUR
-                run.synthese = {"error": str(exc)}
-                run.finished_at = timezone.now()
-                run.save(update_fields=["statut", "synthese", "finished_at"])
+                try:
+                    # Un savepoint évite qu'un échec de cette trace ne rende
+                    # inutilisable une transaction englobante encore saine.
+                    # Le résultat reste provisoire jusqu'au commit de l'appelant.
+                    with transaction.atomic(using=run._state.db):
+                        run.statut = PlanningRun.Statut.ERREUR
+                        run.synthese = {
+                            "error": str(exc),
+                            "bilan_incomplet": True,
+                            "phase_interruption": phase_interruption,
+                            "ordre_groupes": ordre,
+                            "nb_groupes_rapportes": len(rapport_groupes),
+                            "nb_seances_rapportees": nb_seances_total,
+                            "groupe_sans_bilan_id": groupe_sans_bilan_id,
+                        }
+                        run.groupes = self._planning_run_serialiser_groupes(rapport_groupes)
+                        run.finished_at = timezone.now()
+                        run.save(using=run._state.db, update_fields=["statut", "synthese", "groupes", "finished_at"])
+                except Exception:
+                    # Ne pas masquer le conflit initial par une panne de la trace.
+                    logger.exception(
+                        "planning sauvegarde du rapport partiel non confirmée formation_id=%s", formation_id
+                    )
+                else:
+                    self.dernier_rapport_interrompu_id = run.pk
             raise
-
-        synthese = {
-            "nb_groupes": len(ordre),
-            "nb_groupes_ok": sum(1 for r in rapport_groupes if r["status"] == "ok"),
-            "nb_groupes_partiels": sum(1 for r in rapport_groupes if r["status"] == "partiel"),
-            "nb_groupes_erreur": sum(1 for r in rapport_groupes if r["status"] == "erreur"),
-            "nb_seances_total": nb_seances_total,
-        }
-        logger.info(
-            "planning generer_pour_formation formation_id=%s mode=%s synthese=%s ordre_groupes=%s "
-            "planning_run_id=%s",
-            formation_id,
-            mode,
-            synthese,
-            ordre,
-            run.pk if run is not None else None,
-        )
-
-        if run is not None:
-            run.statut = PlanningRun.Statut.TERMINE
-            run.synthese = synthese
-            # JSONField : sérialisation compatible — on simplifie les types non sérialisables.
-            run.groupes = self._planning_run_serialiser_groupes(rapport_groupes)
-            run.finished_at = timezone.now()
-            run.save(update_fields=["statut", "synthese", "groupes", "finished_at"])
 
         return {
             "formation_id": formation_id,

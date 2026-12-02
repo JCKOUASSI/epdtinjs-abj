@@ -34,18 +34,23 @@ class Seance(models.Model):
         related_name="seances",
         help_text="Référence référentiel (collisions fiables) ; les champs nom restent le snapshot export.",
     )
-    formateur_nom = models.CharField(max_length=150, blank=True, default="")
-    formateur_prenom = models.CharField(max_length=150, blank=True, default="")
-    formateur_numero = models.CharField(max_length=30, blank=True, default="")
-    formateur_email = models.EmailField(blank=True, default="")
-    formateur_telephone = models.CharField(max_length=30, blank=True, default="")
-    formateur_organisation = models.CharField(max_length=150, blank=True, default="")
+    formateur_nom = models.CharField(max_length=150, blank=True, default="", verbose_name="Nom de l'enseignant")
+    formateur_prenom = models.CharField(max_length=150, blank=True, default="", verbose_name="Prénom de l'enseignant")
+    formateur_numero = models.CharField(max_length=30, blank=True, default="", verbose_name="Numéro de l'enseignant")
+    formateur_email = models.EmailField(blank=True, default="", verbose_name="E-mail de l'enseignant")
+    formateur_telephone = models.CharField(
+        max_length=30, blank=True, default="", verbose_name="Téléphone de l'enseignant"
+    )
+    formateur_organisation = models.CharField(
+        max_length=150, blank=True, default="", verbose_name="Organisation de l'enseignant"
+    )
     formateur_referentiel = models.ForeignKey(
         "formations.Formateur",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="seances_planifiees",
+        verbose_name="Enseignant (référentiel)",
         help_text="Référence référentiel (collisions fiables) ; les champs nom restent le snapshot export.",
     )
     date = models.DateField()

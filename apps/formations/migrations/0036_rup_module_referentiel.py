@@ -8,9 +8,7 @@ def migrer_specialite_vers_module(apps, schema_editor):
     ResponsableUnitePedagogique = apps.get_model("formations", "ResponsableUnitePedagogique")
     Module = apps.get_model("referentiels", "Module")
     for rup in ResponsableUnitePedagogique.objects.exclude(specialite_id__isnull=True).iterator():
-        module = (
-            Module.objects.filter(specialite_id=rup.specialite_id).order_by("titre", "pk").first()
-        )
+        module = Module.objects.filter(specialite_id=rup.specialite_id).order_by("titre", "pk").first()
         if module:
             rup.module_id = module.pk
             rup.save(update_fields=["module_id"])

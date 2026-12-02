@@ -58,7 +58,7 @@ class ImportAuditeursForm(forms.Form):
         queryset=Formation.objects.select_related("type_formation").order_by("-date_debut", "intitule"),
         required=True,
         label="Formation d'inscription",
-        help_text="Les auditeurs créés seront inscrits aux modules de cette formation compatibles avec leur grade.",
+        help_text="Les étudiants créés seront inscrits aux modules de cette formation compatibles avec leur niveau.",
         widget=forms.Select(attrs={"class": "form-select"}),
     )
     fichier = forms.FileField(
@@ -70,6 +70,6 @@ class ImportAuditeursForm(forms.Form):
         formation = self.cleaned_data["formation"]
         if not FormationModule.objects.filter(formation=formation).exists():
             raise ValidationError(
-                "Cette formation n'a aucun module : ajoutez au moins un module avant d'importer des auditeurs."
+                "Cette formation n'a aucun module : ajoutez au moins un module avant d'importer des étudiants."
             )
         return formation

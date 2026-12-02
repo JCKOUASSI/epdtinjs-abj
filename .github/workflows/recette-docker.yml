@@ -1,0 +1,69 @@
+name: Recette Docker
+
+# Recette isolée sous Docker (§6 du cahier des charges) : construit l'image,
+# monte la pile jetable `deploy/recette/docker-compose.recette.yml`, vérifie les
+# contrôles HTTP et l'état des migrations, puis démonte.
+#
+# Aucun secret de production n'est requis : la pile n'a ni volume nommé, ni port
+# hors 127.0.0.1, ni interopérabilité ouverte.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "arena/e42869d7-epdtinjs-abj", channel1]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recette-docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recette-docker:
+    name: Recette isolée (compose jetable)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Docker disponible ?
+        run: docker version && docker compose version
+
+      - name: Valider la configuration compose
+        run: docker compose -p syget-recette -f deploy/recette/docker-compose.recette.yml config >/dev/null
+
+      - name: Exécuter la recette
+        run: |
+          set -o pipefail
+          bash scripts/recette_docker.sh --verifier 2>&1 | tee recette-docker.log
+
+      - name: Journaux des services
+        if: always()
+        run: |
+          docker compose -p syget-recette -f deploy/recette/docker-compose.recette.yml logs --tail 200 \
+            > recette-services.log 2>&1 || true
+
+      - name: Publier l'échec en annotation (journaux inaccessibles depuis le bac à sable)
+        if: failure()
+        run: |
+          for fichier in recette-resume.txt recette-services.log; do
+            [[ -f "${fichier}" ]] || continue
+            while IFS= read -r ligne; do
+              [[ -n "${ligne//[[:space:]]/}" ]] || continue
+              echo "::error::${fichier} | ${ligne:0:280}"
+            done < <(tail -40 "${fichier}")
+          done
+
+      - name: Conserver la trace de recette
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recette-docker-${{ github.run_id }}
+          path: |
+            recette-docker.log
+            recette-resume.txt
+            recette-services.log
+          if-no-files-found: warn

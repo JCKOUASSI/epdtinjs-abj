@@ -1,0 +1,186 @@
+#!/usr/bin/python3.11
+"""Tests déterministes d'un modèle de supervision, sans opérations système.
+
+Le modèle et ce vérificateur sont du même auteur. Les états et erreurs sont
+fictifs : aucun test ne tue ni ne lance un processus et aucun cgroup n'est lu
+ou écrit. Les résultats ne sont pas une preuve de nettoyage réel.
+"""
+import sys
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    raise SystemExit("Python système -I -B -S sans optimisation requis")
+
+import ast
+import copy
+from dataclasses import replace
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+MODELE = Path(__file__).resolve().parent / "modele_supervision_entierement_fictif_a_revoir.py.txt"
+SHA_MODELE = "08dd6b61447f9de514363f3023052b55af48223c36ec0d802a365d8427be9324"
+PRECONDITIONS = (
+    "cgroup_dedie", "superviseur_exterieur", "identite_initiale_epinglee", "placement_sans_fenetre",
+    "migration_hors_perimetre_interdite", "arrivees_externes_interdites", "recolteur_competent",
+)
+CONTROLE = ("simuler_controle_preconditions",)
+DEBUT = CONTROLE + ("simuler_tentative_placement_et_demarrage",)
+PERTE = DEBUT + ("simuler_constat_perte_gardien",)
+AVANT_SIGNAL = DEBUT + ("simuler_fermeture_des_lancements", "simuler_verification_identite_avant_signal")
+SANS_SIGNAL = AVANT_SIGNAL + ("simuler_recolte_des_enfants_connus",)
+SIGNAL = AVANT_SIGNAL + ("simuler_signal_du_cgroup_dedie", "simuler_verification_identite_avant_lecture")
+SANS_LECTURE = SIGNAL + ("simuler_recolte_des_enfants_connus",)
+COMPLET = SIGNAL + ("simuler_lecture_evenements", "simuler_recolte_des_enfants_connus")
+CLE_RESULTAT = {
+    "scenario", "lancement", "observation_fictive", "nettoyage", "decision", "intervention_exterieure_requise_dans_le_modele",
+    "preuve_execution_suite_projet", "confinement_reel_etabli", "autorise_reutilisation_ressource_reelle",
+    "actions_fictives", "erreurs_fictives",
+}
+
+
+def verifier_resultat(resultat, nom, decision, erreurs, actions, observation=None, lancement=None):
+    if type(resultat) is not dict or set(resultat) != CLE_RESULTAT or resultat["scenario"] != nom:
+        raise ValueError("schéma ou nom")
+    if resultat["decision"] != decision or resultat["erreurs_fictives"] != list(erreurs) or resultat["actions_fictives"] != list(actions):
+        raise ValueError("décision, erreurs ou étapes")
+    if any(resultat[k] is not False for k in ("preuve_execution_suite_projet", "confinement_reel_etabli", "autorise_reutilisation_ressource_reelle")):
+        raise ValueError("prétention réelle interdite")
+    intervention = decision == "refus_et_intervention_exterieure"
+    if resultat["intervention_exterieure_requise_dans_le_modele"] is not intervention:
+        raise ValueError("intervention")
+    attendu = {"refus_avant_lancement": "non_requis_dans_le_modele",
+               "refus_et_intervention_exterieure": "non_confirme_dans_le_modele"}.get(
+                   decision, "population_nulle_et_recolte_connue_sous_hypotheses_fictives")
+    if resultat["nettoyage"] != attendu:
+        raise ValueError("nettoyage")
+    if observation is not None and resultat["observation_fictive"] != observation:
+        raise ValueError("observation")
+    if lancement is not None and resultat["lancement"] != lancement:
+        raise ValueError("lancement")
+
+
+def main():
+    if len(sys.argv) != 1 or dict(os.environ) != ENV or os.getuid() == 0 or os.geteuid() == 0 or Path(sys.executable).resolve() != Path("/usr/bin/python3.11"):
+        raise SystemExit("Invocation, environnement ou UID inattendu")
+    if MODELE.is_symlink() or not MODELE.is_file():
+        raise SystemExit("Modèle absent ou indirect")
+    source = MODELE.read_bytes()
+    digest = hashlib.sha256(source).hexdigest()
+    if digest != SHA_MODELE:
+        raise SystemExit("Empreinte du modèle différente")
+    arbre = ast.parse(source)
+    imports = set()
+    for n in ast.walk(arbre):
+        if isinstance(n, ast.Import):
+            imports.update(x.name for x in n.names)
+        elif isinstance(n, ast.ImportFrom):
+            imports.add(n.module)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in {"open", "exec", "eval", "compile", "__import__"}:
+            raise SystemExit("Appel système ou dynamique inattendu dans le modèle")
+    if imports != {"sys", "dataclasses", "json"}:
+        raise SystemExit("Imports inattendus dans le modèle")
+    m = runpy.run_path(str(MODELE), run_name="modele_fictif_charge_sans_main")
+    if m["PRECONDITIONS"] != PRECONDITIONS:
+        raise SystemExit("Préconditions modifiées")
+    S, evaluer = m["Scenario"], m["evaluer"]
+    base = S("normal")
+    cas = []
+
+    def ajouter(nom, decision, erreurs=(), actions=COMPLET, observation=None, lancement=None, **champs):
+        cas.append((replace(base, nom=nom, **champs), decision, tuple(erreurs), tuple(actions), observation, lancement))
+
+    ajouter("normal", "observation_fictive_conforme_seulement", observation="conforme_non_attestee")
+    ajouter("resultat_rejete", "resultat_fictif_rejete", execution="rejet", observation="non_conforme")
+    ajouter("expiration", "execution_interrompue_resultat_inconnu", execution="expiration", observation="inconnue_apres_expiration")
+    ajouter("mort_parent_gardien_vivant", "parent_disparu_resultat_inconnu", execution="parent_disparu", observation="inconnue_apres_mort_parent")
+    for precondition in PRECONDITIONS:
+        ajouter("sans_" + precondition, "refus_avant_lancement", ("precondition_" + precondition,), CONTROLE,
+                observation="aucune", lancement="refuse_avant_tout_demarrage_fictif", **{precondition: False})
+    ajouter("deux_preconditions_absentes", "refus_avant_lancement",
+            ("precondition_cgroup_dedie", "precondition_placement_sans_fenetre"), CONTROLE,
+            observation="aucune", cgroup_dedie=False, placement_sans_fenetre=False)
+    ajouter("placement_incertain", "refus_et_intervention_exterieure", ("placement_initial_non_confirme",),
+            lancement="placement_incertain_dans_le_modele", placement="incertain")
+    ajouter("gardien_perdu", "refus_et_intervention_exterieure", ("gardien_perdu",), PERTE, gardien="perdu")
+    for valeur in ("echec", "inconnue"):
+        ajouter("fermeture_" + valeur, "refus_et_intervention_exterieure", ("fermeture_des_lancements_" + valeur,), porte_lancements=valeur)
+    for valeur in ("changee", "inconnue"):
+        ajouter("identite_signal_" + valeur, "refus_et_intervention_exterieure", ("identite_avant_signal_" + valeur,), SANS_SIGNAL, identite_avant_signal=valeur)
+    for valeur in ("refus", "partiel", "inconnu"):
+        ajouter("signal_" + valeur, "refus_et_intervention_exterieure", ("signal_du_cgroup_" + valeur,), signal_cgroup=valeur)
+    for valeur in ("changee", "inconnue"):
+        ajouter("identite_lecture_" + valeur, "refus_et_intervention_exterieure", ("identite_avant_lecture_" + valeur,), SANS_LECTURE, identite_avant_lecture=valeur)
+    ajouter("population_reste_un", "refus_et_intervention_exterieure", ("population_nulle_non_observee",), evenements=("populated 1\n",))
+    ajouter("aucun_echantillon", "refus_et_intervention_exterieure", ("population_nulle_non_observee",), evenements=())
+    ajouter("population_invalide", "refus_et_intervention_exterieure", ("evenements_invalides",), evenements=("populated 2\n",))
+    ajouter("population_dupliquee", "refus_et_intervention_exterieure", ("evenements_invalides",), evenements=("populated 0\npopulated 0\n",))
+    ajouter("population_absente", "refus_et_intervention_exterieure", ("evenements_invalides",), evenements=("frozen 0\n",))
+    ajouter("ligne_invalide", "refus_et_intervention_exterieure", ("evenements_invalides",), evenements=("populated 0 extra\n",))
+    ajouter("repopulation", "refus_et_intervention_exterieure", ("repopulation_apres_zero",), evenements=("populated 0\n", "populated 1\n"))
+    ajouter("repopulation_puis_zero", "refus_et_intervention_exterieure", ("repopulation_apres_zero",), evenements=("populated 0\n", "populated 1\n", "populated 0\n"))
+    for valeur in ("echec", "inconnue"):
+        ajouter("recolte_" + valeur, "refus_et_intervention_exterieure", ("recolte_" + valeur,), recolte=valeur)
+    ajouter("plusieurs_pannes", "refus_et_intervention_exterieure",
+            ("fermeture_des_lancements_echec", "signal_du_cgroup_refus", "evenements_invalides", "recolte_inconnue"),
+            porte_lancements="echec", signal_cgroup="refus", evenements=("populated ?\n",), recolte="inconnue")
+
+    preuves = []
+    for scenario, decision, erreurs, actions, observation, lancement in cas:
+        resultat = evaluer(scenario)
+        verifier_resultat(resultat, scenario.nom, decision, erreurs, actions, observation, lancement)
+        preuves.append(resultat)
+
+    erreurs_entree = []
+    for nom, scenario in (
+        ("booleen_entier", replace(base, cgroup_dedie=1)),
+        ("enum_inconnu", replace(base, signal_cgroup="autre")),
+        ("liste_non_tuple", replace(base, evenements=["populated 0\n"])),
+        ("trop_echantillons", replace(base, evenements=("populated 0\n",) * 9)),
+    ):
+        try:
+            evaluer(scenario)
+        except ValueError:
+            erreurs_entree.append({"cas": nom, "rejet": True})
+        else:
+            raise SystemExit("Entrée fictive invalide acceptée : " + nom)
+
+    metacontroles = []
+    normal = preuves[0]
+    echec = next(x for x in preuves if x["scenario"] == "signal_refus")
+    mutants = []
+    faux = copy.deepcopy(normal)
+    faux["preuve_execution_suite_projet"] = True
+    mutants.append(("pretention_suite_reelle", faux, cas[0]))
+    faux = copy.deepcopy(echec)
+    faux["nettoyage"] = "population_nulle_et_recolte_connue_sous_hypotheses_fictives"
+    mutants.append(("nettoyage_inconnu_qualifie_confirme", faux, next(x for x in cas if x[0].nom == "signal_refus")))
+    faux = copy.deepcopy(echec)
+    faux["intervention_exterieure_requise_dans_le_modele"] = False
+    mutants.append(("intervention_omise", faux, next(x for x in cas if x[0].nom == "signal_refus")))
+    faux = copy.deepcopy(next(x for x in preuves if x["scenario"] == "identite_signal_changee"))
+    faux["actions_fictives"].insert(-1, "simuler_signal_du_cgroup_dedie")
+    mutants.append(("signal_mauvaise_identite", faux, next(x for x in cas if x[0].nom == "identite_signal_changee")))
+    for nom, faux, scenario in mutants:
+        sc, decision, erreurs, actions, observation, lancement = scenario
+        try:
+            verifier_resultat(faux, sc.nom, decision, erreurs, actions, observation, lancement)
+        except ValueError:
+            metacontroles.append({"cas": nom, "faux_rapport_rejete": True})
+        else:
+            raise SystemExit("Faux rapport fictif accepté : " + nom)
+
+    journal = {
+        "modele_sha256": digest,
+        "nature": "machine à états pure, préconditions et événements intégralement fictifs",
+        "nombre_scenarios": len(preuves), "scenarios": preuves,
+        "entrees_invalides": erreurs_entree, "metacontroles": metacontroles,
+        "processus_cree_par_le_modele": False, "cgroup_lu_ou_ecrit_par_le_modele": False,
+        "preuve_execution_suite_projet": False, "nettoyage_reel_demontre": False,
+    }
+    print(json.dumps(journal, ensure_ascii=False, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,45 @@
+{
+  "secret_test_public": "CLE_PUBLIQUE_FICTIVE_A_NE_JAMAIS_UTILISER",
+  "evenements": [
+    {
+      "fichier": "depublication.json",
+      "sha256": "8915cfd2d2ac49106d552e4bb51791a8ae1b324b97a299f062da358e0e90bc2e",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Idempotency-Key": "syget:c9e3b0ae-2af1-4d40-8b3c-932580bb7b1b:v2:SEANCE_DEPUBLIEE",
+        "X-SYGET-Event-Type": "SEANCE_DEPUBLIEE",
+        "X-SYGET-Signature": "sha256=e776bbd46152539fa27b6a6f54ec1ada5841dfa372b3e345c642710d1dc40d68"
+      }
+    },
+    {
+      "fichier": "republication.json",
+      "sha256": "5759d3df6186faadb2f8c7109219f6714cfd7ac08cc6794f9d04b0dd29c5a162",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Idempotency-Key": "syget:c9e3b0ae-2af1-4d40-8b3c-932580bb7b1b:v3:SEANCE_PUBLIEE",
+        "X-SYGET-Event-Type": "SEANCE_PUBLIEE",
+        "X-SYGET-Signature": "sha256=ed2516b676b714834a1bccfa982356f8a99f63cbd76da71ff4fc6d3778b24cdd"
+      }
+    },
+    {
+      "fichier": "annulation.json",
+      "sha256": "58554aacb337a41256188d237545e6c3b6c0f011f0d3932d3e265f301a99d585",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Idempotency-Key": "syget:c9e3b0ae-2af1-4d40-8b3c-932580bb7b1b:v4:SEANCE_ANNULEE",
+        "X-SYGET-Event-Type": "SEANCE_ANNULEE",
+        "X-SYGET-Signature": "sha256=9a0dce9445a8f82e88034495cb31d63c913033256441e8402cdd80b081009a35"
+      }
+    },
+    {
+      "fichier": "reprogrammation.json",
+      "sha256": "a1b9400d40c8c9248979b009f91ac915cb6f5f287348d732548fefa5b358ad50",
+      "headers": {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Idempotency-Key": "syget:6b08ff97-012e-4ae7-a15f-b108881da121:v1:SEANCE_REPROGRAMMEE",
+        "X-SYGET-Event-Type": "SEANCE_REPROGRAMMEE",
+        "X-SYGET-Signature": "sha256=50990bde053181bbedb3d01afb5fe51c76c19da74ca2d0dd513d1745336b7f6c"
+      }
+    }
+  ]
+}

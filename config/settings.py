@@ -3,9 +3,10 @@ Configuration Django unique.
 
 - Développement : Postgres (variables POSTGRES_*), DEBUG activé par défaut.
 - Tests : SQLite (fichier `test.sqlite3`) si `pytest` charge ce module ou si
-  `DJANGO_USE_SQLITE=1`.
+  `DJANGO_USE_SQLITE=1`, uniquement hors production.
 - Production : `DJANGO_PRODUCTION=1`, `DJANGO_SECRET_KEY` et `ALLOWED_HOSTS`
-  obligatoires, options de sécurité HTTPS activées.
+  obligatoires, options de sécurité HTTPS activées. SQLite, pytest et la commande
+  Django `test` sont refusés.
 """
 
 from __future__ import annotations
@@ -16,11 +17,24 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from config.bootstrap_env import load_env
+
+load_env()
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def _env_bool(name: str, default: str = "false") -> bool:
-    return os.environ.get(name, default).lower() in ("1", "true", "yes", "on")
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_bool_critique(name: str) -> bool:
+    valeur = os.environ.get(name, "").strip().lower()
+    if valeur in ("1", "true", "yes", "on"):
+        return True
+    if valeur in ("", "0", "false", "no", "off"):
+        return False
+    raise ImproperlyConfigured(f"{name} doit être un booléen reconnu (1/0, true/false, yes/no ou on/off).")
 
 
 def _pg_env(postgres_name: str, legacy_db_name: str, default: str) -> str:
@@ -51,9 +65,62 @@ def _pg_required(postgres_name: str, legacy_db_name: str) -> str:
     raise ImproperlyConfigured(f"Variable obligatoire manquante: {postgres_key} (ou {legacy_key} pour compatibilité).")
 
 
-IS_PRODUCTION = _env_bool("DJANGO_PRODUCTION")
-# pytest importe ce module après avoir chargé `pytest` ; SQLite évite Postgres en CI.
-USE_SQLITE = _env_bool("DJANGO_USE_SQLITE") or ("pytest" in sys.modules)
+IS_PRODUCTION = _env_bool_critique("DJANGO_PRODUCTION")
+_SQLITE_EXPLICITE = _env_bool_critique("DJANGO_USE_SQLITE")
+# Ne jamais laisser un réglage de démonstration désactiver les protections de
+# production. Refuser aussi pytest et la commande Django « test » : ils ne
+# doivent pas créer ou supprimer de base à partir de paramètres de production.
+_COMMANDE_TEST_DJANGO = len(sys.argv) > 1 and sys.argv[1] == "test"
+if IS_PRODUCTION and (_SQLITE_EXPLICITE or "pytest" in sys.modules or _COMMANDE_TEST_DJANGO):
+    raise ImproperlyConfigured("DJANGO_PRODUCTION est incompatible avec DJANGO_USE_SQLITE, pytest et la commande test.")
+# Hors production, pytest utilise SQLite pour ne pas dépendre de Postgres en CI.
+USE_SQLITE = _SQLITE_EXPLICITE or ("pytest" in sys.modules)
+
+# Interopérabilité facultative : aucune URL ni aucun secret n'est inventé par défaut.
+# Les secrets sont fournis par l'environnement de déploiement, jamais par le dépôt.
+INJS_LMD_BASE_URL = os.environ.get("INJS_LMD_BASE_URL", "").strip()
+INJS_LMD_API_TOKEN = os.environ.get("INJS_LMD_API_TOKEN", "")
+SYGET_INTEROP_API_TOKEN = os.environ.get("SYGET_INTEROP_API_TOKEN", "")
+PRESENCES_QR_WEBHOOK_URL = os.environ.get("PRESENCES_QR_WEBHOOK_URL", "").strip()
+PRESENCES_QR_WEBHOOK_SECRET = os.environ.get("PRESENCES_QR_WEBHOOK_SECRET", "")
+
+# Libellé d'en-tête des exports pour le niveau administratif (vocabulaire « Niveau » par défaut).
+# Permet de répondre à une exigence de destinataire sans modifier le code ni les identifiants.
+EXPORT_LIBELLE_NIVEAU = os.environ.get("EXPORT_LIBELLE_NIVEAU", "Niveau").strip() or "Niveau"
+
+# Reprise Outbox v1 (R-10) : le socle (journal par consommateur, baux générationnés,
+# quarantaine, purge bornée) est livré **inerte**. Tant que ce drapeau est faux, aucune
+# remise n'est servie et le pull existant conserve son curseur `apres`. L'activation se
+# décide par consommateur, après approbation du protocole (voir la note d'arbitrage).
+INTEROP_REPRISE_OUTBOX_ACTIVE = os.environ.get("INTEROP_REPRISE_OUTBOX_ACTIVE", "").strip().lower() in {
+    "1",
+    "true",
+    "oui",
+    "yes",
+}
+
+# Reprise Outbox v1 (B2) : l'API de pull sans curseur n'est servie qu'à des consommateurs
+# **nommément autorisés**. Liste vide par défaut => aucun consommateur n'est servi, même
+# si le drapeau d'activation est vrai. Les valeurs ci-dessous sont des **paramètres de
+# configuration**, pas des règles INJS : elles restent à confirmer par l'accord de raccordement.
+INTEROP_REPRISE_CONSOMMATEURS = tuple(
+    nom.strip() for nom in os.environ.get("INTEROP_REPRISE_CONSOMMATEURS", "").split(",") if nom.strip()
+)
+
+
+def _entier_positif_depuis_environnement(nom: str, defaut: int) -> int:
+    """Lit un entier strictement positif, sans jamais faire échouer le démarrage."""
+    brut = (os.environ.get(nom) or "").strip()
+    try:
+        valeur = int(brut)
+    except (TypeError, ValueError):
+        return defaut
+    return valeur if valeur > 0 else defaut
+
+
+# Fenêtre de rétention des couples `APPLIQUE` (purge bornée) et taille maximale d'une page.
+INTEROP_REPRISE_RETENTION_JOURS = _entier_positif_depuis_environnement("INTEROP_REPRISE_RETENTION_JOURS", 90)
+INTEROP_REPRISE_LIMITE_MAX = _entier_positif_depuis_environnement("INTEROP_REPRISE_LIMITE_MAX", 300)
 
 INSTALLED_APPS = [
     "unfold",
@@ -74,6 +141,7 @@ INSTALLED_APPS = [
     "apps.groupes",
     "apps.seances",
     "apps.simulation",
+    "apps.injs_lmd",
 ]
 
 MIDDLEWARE = [
@@ -115,7 +183,11 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 LANGUAGE_CODE = "fr-fr"
-TIME_ZONE = "Europe/Paris"
+# Fuseau **explicite** : les séances stockent une date et des heures murales (`TimeField`), donc
+# un changement d'heure ne les déplace pas ; en revanche les horodatages techniques (création,
+# livraison, quarantaine) sont affichés dans ce fuseau. INJS est à Abidjan : définir
+# DJANGO_TIME_ZONE=Africa/Abidjan en déploiement plutôt que de dépendre du défaut.
+TIME_ZONE = os.environ.get("DJANGO_TIME_ZONE", "Europe/Paris").strip() or "Europe/Paris"
 USE_I18N = True
 USE_TZ = True
 
@@ -154,15 +226,34 @@ if USE_SQLITE:
     ALLOWED_HOSTS = [
         host.strip() for host in os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if host.strip()
     ]
+    _csrf_origins = os.environ.get("CSRF_TRUSTED_ORIGINS", "")
+    if _csrf_origins:
+        CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_origins.split(",") if o.strip()]
+    if _env_bool("DJANGO_TRUST_PROXY_SSL"):
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+        USE_X_FORWARDED_HOST = True
+    if _env_bool("DJANGO_ALLOW_IFRAME"):
+        MIDDLEWARE = [m for m in MIDDLEWARE if m != "django.middleware.clickjacking.XFrameOptionsMiddleware"]
+    if _env_bool("DJANGO_IFRAME_COOKIES") and ("pytest" not in sys.modules):
+        MIDDLEWARE = ["config.preview_middleware.PartitionedIframeCookiesMiddleware", *MIDDLEWARE]
+        SESSION_COOKIE_SAMESITE = "None"
+        SESSION_COOKIE_SECURE = True
+        CSRF_COOKIE_SAMESITE = "None"
+        CSRF_COOKIE_SECURE = True
+        CSRF_FAILURE_VIEW = "config.views.csrf_failure_redirect"
+    # Chemin surchargeable pour les répétitions sur base jetable (restauration, exercices) :
+    # par défaut, la base de travail `test.sqlite3` du dépôt.
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "test.sqlite3",
+            "NAME": os.environ.get("DJANGO_SQLITE_PATH", "").strip() or (BASE_DIR / "test.sqlite3"),
         }
     }
 elif IS_PRODUCTION:
     DEBUG = False
-    SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
+    SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
+    if not SECRET_KEY.strip() or SECRET_KEY.strip() in {"changeme-test-only", "changeme-in-production"}:
+        raise ImproperlyConfigured("DJANGO_SECRET_KEY doit être défini avec une valeur dédiée en production.")
     ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()]
     if not ALLOWED_HOSTS:
         raise ImproperlyConfigured("ALLOWED_HOSTS doit être défini en production.")
@@ -236,7 +327,23 @@ elif IS_PRODUCTION:
 else:
     DEBUG = _env_bool("DEBUG", "true")
     SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "changeme-in-production")
-    ALLOWED_HOSTS = []
+    ALLOWED_HOSTS = [host.strip() for host in os.environ.get("ALLOWED_HOSTS", "").split(",") if host.strip()]
+    _csrf_origins = os.environ.get("CSRF_TRUSTED_ORIGINS", "")
+    if _csrf_origins:
+        CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_origins.split(",") if o.strip()]
+    if _env_bool("DJANGO_TRUST_PROXY_SSL"):
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+        USE_X_FORWARDED_HOST = True
+    if _env_bool("DJANGO_ALLOW_IFRAME"):
+        MIDDLEWARE = [m for m in MIDDLEWARE if m != "django.middleware.clickjacking.XFrameOptionsMiddleware"]
+    if _env_bool("DJANGO_IFRAME_COOKIES"):
+        MIDDLEWARE = ["config.preview_middleware.PartitionedIframeCookiesMiddleware", *MIDDLEWARE]
+        SESSION_COOKIE_SAMESITE = "None"
+        SESSION_COOKIE_SECURE = True
+        CSRF_COOKIE_SAMESITE = "None"
+        CSRF_COOKIE_SECURE = True
+        if "pytest" not in sys.modules:
+            CSRF_FAILURE_VIEW = "config.views.csrf_failure_redirect"
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",

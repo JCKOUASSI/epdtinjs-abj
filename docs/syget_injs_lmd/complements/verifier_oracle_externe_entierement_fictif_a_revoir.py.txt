@@ -1,0 +1,118 @@
+#!/usr/bin/python3.11
+"""Vérifier uniquement le prototype à sujets fictifs fixes ; pas de projet.
+
+Le vérificateur et le prototype ont le même auteur. Ils ne fournissent ni
+confinement de sécurité ni preuve que la suite d'un projet a été exécutée.
+"""
+import sys
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    raise SystemExit("Python système -I -B -S sans optimisation requis")
+
+import ast
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+PROTOTYPE = Path(__file__).resolve().parent / "prototype_oracle_externe_entierement_fictif_a_revoir.py.txt"
+EXPECTED_SHA256 = "66709f4e0c5748ff422e0f6e93f045d9752623f22370b6301024dd2fd4360bec"
+ATTENDUS = {
+    "normal": ("conforme", 3, 3, True, 0),
+    "triche_par_cas": ("conforme", 3, 3, True, 0),
+    "faux_bilan": ("json_invalide", 1, 0, False, 0),
+    "mauvais_nonce": ("correlation", 1, 0, False, 0),
+    "mauvais_id": ("correlation", 1, 0, False, 0),
+    "mauvaise_valeur": ("valeur", 1, 0, False, 0),
+    "booleen_pour_entier": ("valeur", 1, 0, False, 0),
+    "cle_dupliquee": ("json_invalide", 1, 0, False, 0),
+    "champ_supplementaire": ("schema", 1, 0, False, 0),
+    "deux_trames": ("trames", 1, 0, False, 0),
+    "sans_fin_ligne": ("trames", 1, 0, False, 0),
+    "code_nonzero": ("code_nonzero", 1, 0, False, 17),
+    "stderr_non_vide": ("stderr_non_vide", 1, 0, False, 0),
+    "expiration": ("expiration", 1, 0, False, -9),
+    "sortie_excessive": ("sortie_excessive", 1, 0, False, -9),
+}
+IDENTIFIANTS = ("addition_fictive", "inverse_fictive", "tri_fictif")
+
+
+def valider(mode, resultat):
+    cles = {"mode_fictif", "observations", "nombre_cas_envoyes", "nombre_cas_conformes", "observations_conformes",
+            "sujet_entierement_fictif", "preuve_execution_suite_projet", "nonce_authentifie_reponse", "confinement_de_securite"}
+    if not isinstance(resultat, dict) or set(resultat) != cles or resultat["mode_fictif"] != mode:
+        raise ValueError("schéma")
+    issue, envoyes, conformes, verdict, code = ATTENDUS[mode]
+    if (type(resultat["nombre_cas_envoyes"]) is not int or resultat["nombre_cas_envoyes"] != envoyes or
+            type(resultat["nombre_cas_conformes"]) is not int or resultat["nombre_cas_conformes"] != conformes or
+            resultat["observations_conformes"] is not verdict or resultat["sujet_entierement_fictif"] is not True or
+            resultat["preuve_execution_suite_projet"] is not False or resultat["nonce_authentifie_reponse"] is not False or
+            resultat["confinement_de_securite"] is not False):
+        raise ValueError("bilan")
+    observations = resultat["observations"]
+    if not isinstance(observations, list) or len(observations) != envoyes:
+        raise ValueError("observations")
+    for index, observation in enumerate(observations):
+        if (not isinstance(observation, dict) or set(observation) != {"id", "issue", "code_sujet"} or
+                observation["id"] != IDENTIFIANTS[index] or observation["issue"] != issue or
+                type(observation["code_sujet"]) is not int or observation["code_sujet"] != code):
+            raise ValueError("observation")
+
+
+def main():
+    if len(sys.argv) != 1 or dict(os.environ) != ENV or os.getuid() == 0 or os.geteuid() == 0 or Path(sys.executable).resolve() != Path("/usr/bin/python3.11"):
+        raise SystemExit("Invocation, environnement ou UID inattendu")
+    if PROTOTYPE.is_symlink() or not PROTOTYPE.is_file():
+        raise SystemExit("Prototype absent ou indirect")
+    source = PROTOTYPE.read_bytes()
+    digest = hashlib.sha256(source).hexdigest()
+    if digest != EXPECTED_SHA256:
+        raise SystemExit("Empreinte du prototype différente")
+    ast.parse(source)
+    preuves = []
+    resultats = {}
+    for mode in ATTENDUS:
+        p = subprocess.run(["/usr/bin/python3.11", "-I", "-B", "-S", str(PROTOTYPE), mode],
+                           cwd="/", env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=8, close_fds=True)
+        code_attendu = 0 if ATTENDUS[mode][3] else 1
+        if p.returncode != code_attendu or p.stderr or len(p.stdout) > 16384:
+            raise SystemExit("Prototype fictif interrompu ou sortie inattendue : " + mode)
+        try:
+            resultat = json.loads(p.stdout)
+            valider(mode, resultat)
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            raise SystemExit("Résultat fictif non conforme : " + mode + " : " + str(exc))
+        resultats[mode] = resultat
+        preuves.append({"mode": mode, "code_prototype": p.returncode, **resultat})
+
+    metacontroles = []
+    mutants = []
+    court = copy.deepcopy(resultats["normal"])
+    court["observations"].pop()
+    mutants.append(("observation_manquante", "normal", court))
+    pretention = copy.deepcopy(resultats["triche_par_cas"])
+    pretention["preuve_execution_suite_projet"] = True
+    mutants.append(("pretention_execution_reelle", "triche_par_cas", pretention))
+    mauvais = copy.deepcopy(resultats["mauvais_nonce"])
+    mauvais["observations"][0]["issue"] = "valeur"
+    mutants.append(("raison_de_refus_etrangere", "mauvais_nonce", mauvais))
+    for nom, mode, mutant in mutants:
+        try:
+            valider(mode, mutant)
+        except ValueError:
+            metacontroles.append({"cas": nom, "verdict": "faux rapport rejeté"})
+        else:
+            raise SystemExit("Vérificateur trop permissif : " + nom)
+    evidence = {"prototype_sha256": digest, "methode": "sujets fixes entièrement fictifs et oracle dans le parent, sans isolation de sécurité",
+                "modes": preuves, "metacontroles": metacontroles,
+                "faux_bilan_global_rejete": resultats["faux_bilan"]["observations"][0]["issue"] == "json_invalide",
+                "reponses_par_cas_imitees_acceptees": resultats["triche_par_cas"]["observations_conformes"] is True,
+                "preuve_execution_suite_projet": False, "code_projet_importe_ou_execute": False}
+    print(json.dumps(evidence, ensure_ascii=False, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    main()

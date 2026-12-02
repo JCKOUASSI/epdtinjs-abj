@@ -7,19 +7,29 @@ Document métier exhaustif décrivant le besoin client et la couverture fonction
 ## 1. Contexte et finalité métier
 
 ### 1.1 Problème adressé
-Le CPFAE organise plusieurs **vagues** de formation (FAC, FAB, etc.) regroupant des centaines d'auditeurs (agents de catégories A/B/C/D, grades A3, A4, B3, B4, C3, C4, D3, D4…). Chaque vague mobilise plusieurs **modules pédagogiques**, plusieurs **formateurs**, plusieurs **sites/bâtiments/salles** et impose un planning compatible avec :
+Le CPFAE organise plusieurs **vagues** de formation (FAC, FAB, etc.) regroupant des centaines d'auditeurs (agents de catégories A/B/C/D, niveaux administratifs A3, A4, B3, B4, C3, C4, D3, D4…). Chaque vague mobilise plusieurs **modules pédagogiques**, plusieurs **formateurs**, plusieurs **sites/bâtiments/salles** et impose un planning compatible avec :
 
 - les contraintes de capacité (effectif vs taille de salle) ;
 - la disponibilité des salles, formateurs, jours ouvrés, jours fériés ;
-- les volumes horaires réglementaires par couple (type de formation × module × grade) ;
+- les volumes horaires réglementaires par couple (type de formation × module × niveau administratif) ;
 - une cadence mensuelle (1, 2, 3 ou 4 semaines/mois) configurable par formation et par groupe ;
 - la non-collision : pas deux groupes au même endroit, pas deux modules le même jour pour un même groupe, plafond quotidien de séances, etc.
 
 La construction manuelle de cet emploi du temps est lente, source d'erreurs et difficilement auditable.
 
+## 1.1.1 Terminologie
+
+L'application affiche « **niveau administratif** » là où les documents historiques parlent de
+« grade » (A3, A4, B3, B4, C3, C4, D3, D4…). Pour une compatibilité sans rupture, les
+identifiants techniques conservent le nom `grade` : champs `Auditeur.grade`, `FormationModule.grade_cible`,
+modèle `parametrage.Grade`, permissions `*.grade`, URLs `/parametrage/grades/…` et en-tête d'import
+`grade` (la colonne `niveau` est également acceptée). Ces niveaux administratifs ne doivent pas être
+confondus avec les niveaux académiques INJS-LMD (L1–M2). Voir
+[GUIDE_TERMINOLOGIE_UI.md](syget_injs_lmd/GUIDE_TERMINOLOGIE_UI.md).
+
 ### 1.2 Objectifs métier (« demande client »)
-1. **Centraliser** les référentiels (sites, bâtiments, salles, grades, vagues, types de formation, modules, spécialités, jours fériés).
-2. **Automatiser** la création des groupes pédagogiques à partir des inscrits, du grade et de la catégorie, avec ou sans mixage des grades.
+1. **Centraliser** les référentiels (sites, bâtiments, salles, niveaux administratifs, vagues, types de formation, modules, spécialités, jours fériés).
+2. **Automatiser** la création des groupes pédagogiques à partir des inscrits, du niveau administratif et de la catégorie, avec ou sans mixage des niveaux.
 3. **Générer automatiquement** un planning de séances respectant l'ensemble des règles métier ci-dessus, avec un score de qualité de l'allocation des salles.
 4. **Détecter et expliquer les conflits** (chevauchements, dépassements, jours fériés, hors-plage horaire).
 5. **Exporter** les emplois du temps (Excel, PDF, synthèse Word par module/groupe/formation).
@@ -43,7 +53,7 @@ L'application est découpée en 7 modules métier (apps Django) :
 
 | App | Rôle métier |
 |---|---|
-| `parametrage` | Référentiels paramétrables : grades, vagues, sites, bâtiments, salles, jours fériés, paramètres généraux, association module ↔ type de formation. |
+| `parametrage` | Référentiels paramétrables : niveaux administratifs (historiquement « grades »), vagues, sites, bâtiments, salles, jours fériés, paramètres généraux, association module ↔ type de formation. |
 | `referentiels` | Référentiels structurels partagés : types de formation, modules, spécialités. |
 | `auditeurs` | Gestion des auditeurs (création manuelle + import Excel). |
 | `formations` | Formations, programme pédagogique (modules de formation), formateurs, inscriptions. |
@@ -102,7 +112,7 @@ Pré-remplissent les formulaires et pilotent le moteur de génération.
 
 ### 4.1 Besoins métier
 - Saisir manuellement un auditeur **ou** importer en masse depuis Excel.
-- Conserver l'identité administrative (matricule, état civil), le canal de contact, le concours, la catégorie et le grade.
+- Conserver l'identité administrative (matricule, état civil), le canal de contact, le concours, la catégorie et le niveau administratif.
 - Servir d'identité unique pour l'inscription aux formations et la constitution des groupes.
 
 ### 4.2 Couverture fonctionnelle
@@ -141,7 +151,7 @@ Ces données ne sont pas stockées sur l'auditeur mais calculées à partir de s
 | Champ dérivé | Source | Règle de calcul |
 |---|---|---|
 | **Groupe** | `MembreGroupe` → `Groupe.nom` | Nom du / des groupe(s) auxquels l'auditeur appartient (ex. « Groupe 1 A3 »). |
-| **Grade-Groupe** (`grade_groupe`) | propriété calculée | Concaténation `{grade}-{nom_groupe}` pour le premier groupe rattaché ; sinon `grade` seul, sinon « — ». |
+| **Niveau-Groupe** (`grade_groupe`) | propriété calculée | Concaténation `{niveau}-{nom_groupe}` pour le premier groupe rattaché ; sinon le niveau seul, sinon « — ». La propriété et le champ conservent leur nom technique historique. |
 | **Vague** | `Formation.vague` | Vague de la / des formation(s) où l'auditeur est inscrit. |
 | **Formation(s)** | `Inscription` → `FormationModule.formation` | Liste distincte des formations actives de l'auditeur (intitulé + type). |
 | **Site** | `Seance.salle.batiment.site` | Site(s) effectivement utilisé(s) pour les séances de l'auditeur (via son groupe). |
@@ -155,7 +165,7 @@ Ces données ne sont pas stockées sur l'auditeur mais calculées à partir de s
 
 ### 5.1 Besoins métier
 - Décrire **chaque vague de formation** (type, intitulé, vague, période, cadence mensuelle).
-- Définir le **programme pédagogique** : liste des modules avec volume horaire, créneau autorisé, sites/bâtiments/salles, formateur, période d'enseignement et grade ciblé.
+- Définir le **programme pédagogique** : liste des modules avec volume horaire, créneau autorisé, sites/bâtiments/salles, formateur, période d'enseignement et niveau administratif ciblé.
 - Inscrire les auditeurs (manuellement, par copie depuis une formation source, par import).
 - Affecter les **formateurs** par couple (groupe, module).
 
@@ -170,13 +180,13 @@ Ces données ne sont pas stockées sur l'auditeur mais calculées à partir de s
 
 #### Modules de la formation (`FormationModule`)
 - Ajout / édition / suppression d'un module (`module_add|edit|delete`).
-- Volume horaire fixe **ou** dérivé du paramétrage `(type × module × grade)`.
+- Volume horaire fixe **ou** dérivé du paramétrage `(type × module × niveau administratif)`.
 - **`creneau_mode`** : matin uniquement / soir uniquement / matin et soir.
 - Sites / bâtiments / salles : nom(s) explicites (CSV) **ou** auto-fallback sur le pool actif filtré par site/bâtiment.
 - **`salle_nombre`** : limite le pool si aucune salle n'est nommée.
 - Formateur affecté (nom, prénom, numéro, e-mail, téléphone, organisation).
 - Période d'enseignement spécifique au module (sinon hérite de la formation).
-- Grade cible : restreint l'éligibilité d'un groupe.
+- Niveau administratif cible : restreint l'éligibilité d'un groupe.
 
 #### Formateurs
 - Référentiel global (`Formateur`) avec **numéro unique**, identité, contact, organisation, **spécialités** (M2M obligatoire ≥ 1).
@@ -194,7 +204,7 @@ Ces données ne sont pas stockées sur l'auditeur mais calculées à partir de s
 ## 6. Groupes pédagogiques (app `groupes`)
 
 ### 6.1 Besoins métier
-- Constituer des groupes équilibrés à partir des inscrits, par grade ou par catégorie (mixage).
+- Constituer des groupes équilibrés à partir des inscrits, par niveau administratif ou par catégorie (mixage).
 - Permettre une saisie manuelle (création vide, ajout/retrait de membres).
 - Configurer pour chaque groupe : créneaux matin/soir, jours actifs, cadence mensuelle (override formation).
 - Reporter les groupes d'une formation source vers une formation cible (homologues).
@@ -218,10 +228,10 @@ Ces données ne sont pas stockées sur l'auditeur mais calculées à partir de s
 Voir `docs/generation_groupes_seances.md`. Grandes lignes :
 
 1. Vérification des modules de la formation.
-2. Backfill des inscriptions selon compatibilité de grade.
+2. Backfill des inscriptions selon compatibilité de niveau administratif.
 3. Dédoublonnage.
-4. Mode mixage off → un groupe par grade (« Groupe N {grade} »).
-5. Mode mixage on → un groupe par catégorie (« Groupe N {cat} ») avec répartition tournante des grades.
+4. Mode mixage off → un groupe par niveau administratif (« Groupe N {niveau} »).
+5. Mode mixage on → un groupe par catégorie (« Groupe N {cat} ») avec répartition tournante des niveaux administratifs.
 6. Création des groupes (capacité = `max_auditeurs_groupe_defaut`) et répartition round-robin des auditeurs.
 7. Lancement de la génération des séances pour chaque nouveau groupe.
 
@@ -358,7 +368,7 @@ Avant de lancer une formation, le gestionnaire doit pouvoir **estimer** :
 ### 10.1 Imports Excel
 - **Auditeurs** (`auditeurs:import`) avec rapport d'import (succès, erreurs, doublons).
 - **Formateurs par formation** (`formations:formateurs_import`).
-- Détection automatique du grade, normalisation des matricules.
+- Détection automatique du niveau administratif, normalisation des matricules.
 
 ### 10.2 Exports
 | Format | Périmètre | Vue |
@@ -376,11 +386,11 @@ Avant de lancer une formation, le gestionnaire doit pouvoir **estimer** :
 ## 11. Parcours métier types
 
 ### 11.1 Démarrage d'une nouvelle vague
-1. **Paramétrage** : créer/valider sites, bâtiments, salles, jours fériés, vagues, grades, paramètres généraux.
+1. **Paramétrage** : créer/valider sites, bâtiments, salles, jours fériés, vagues, niveaux administratifs, paramètres généraux.
 2. **Référentiels** : vérifier modules, types de formation, spécialités.
 3. **Auditeurs** : importer les auditeurs Excel.
 4. **Formation** : créer la formation (type, intitulé, vague, dates, cadence).
-5. **Programme** : ajouter les modules de formation (volume, créneau, sites, formateur, période, grade cible).
+5. **Programme** : ajouter les modules de formation (volume, créneau, sites, formateur, période, niveau administratif cible).
 6. **Inscriptions** : inscrire les auditeurs (manuel, copie d'une formation antérieure, import).
 7. **Groupes** : générer automatiquement (mixage on/off) ou créer manuellement, puis configurer horaires/jours.
 8. **Séances** : génération automatique → consulter la **prévisualisation** → traiter les conflits éventuels → confirmer.
@@ -467,7 +477,7 @@ Bouton **Prévisualiser** sur `seances/preview` → `POST …/preview-htmx/` inj
 | R9 | Plafond salles simultanées par module/jour | Générateur |
 | R10 | Plafond 2 séances/jour par (date, module, salle) | Générateur |
 | R11 | Créneau matin / soir / les deux selon `creneau_mode` | Générateur |
-| R12 | Volume horaire = formation_module ou paramétrage par grade | Générateur |
+| R12 | Volume horaire = formation_module ou paramétrage par niveau administratif | Générateur |
 | R13 | Au plus 1 formateur par (groupe, module) | Modèle (contrainte unicité) |
 | R14 | Matching formateur sur spécialité du module | Affectation |
 | R15 | Compatibilité grade auditeur ↔ grade_cible module | Inscription / génération groupes |
@@ -482,7 +492,7 @@ Bouton **Prévisualiser** sur `seances/preview` → `POST …/preview-htmx/` inj
 Pour considérer la demande métier **satisfaite**, l'application doit démontrer :
 
 - [ ] **Référentiels** : création/édition/suppression de chaque entité avec validation des dépendances.
-- [ ] **Auditeurs** : import Excel avec rapport, CRUD, détection automatique du grade.
+- [ ] **Auditeurs** : import Excel avec rapport, CRUD, détection automatique du niveau administratif.
 - [ ] **Formations** : CRUD complet, gestion du programme pédagogique, copie d'inscriptions, import formateurs.
 - [ ] **Groupes** : génération auto avec/sans mixage, CRUD manuel, configuration horaires/jours/cadence, report depuis formation source.
 - [ ] **Séances** : génération automatique respectant les 18 règles R1–R18, prévisualisation, CRUD manuel, détection des conflits avec messages explicites.

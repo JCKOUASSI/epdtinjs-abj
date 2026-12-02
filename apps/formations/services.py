@@ -12,6 +12,7 @@ from typing import Optional
 
 from django.db import transaction
 
+from shared.export_libelles import libelle_niveau
 from shared.utils.grades import encode_grade_cibles, split_grade_cibles
 from shared.utils.groupes import nom_groupe_sans_grade
 
@@ -55,17 +56,42 @@ class FormationService:
         self._repo = repo
         self._module_repo = module_repo
 
+    @staticmethod
+    def _verifier_niveau_module(formation: Formation, module_id: int, *, periode: FormationPeriode | None = None):
+        from apps.parametrage.services import niveau_formation_id, resoudre_association_niveau, semestre_periode
+
+        niveau_id = niveau_formation_id(formation)
+        semestre = semestre_periode(periode)
+        resolution = resoudre_association_niveau(module_id, formation.type_formation_id, niveau_id, semestre=semestre)
+        if resolution.utilise_niveaux and resolution.association is None:
+            if resolution.semestre_requis:
+                raise ValueError(
+                    "Ce module est associé à des semestres INJS précis. Renseignez le semestre INJS de la période choisie."
+                )
+            if semestre is not None:
+                raise ValueError("Ce module n'est pas associé au semestre INJS de cette période ou à son niveau.")
+            if niveau_id is None:
+                raise ValueError(
+                    "Ce module est associé à des niveaux INJS précis. Renseignez le niveau académique de la formation."
+                )
+            raise ValueError("Ce module n'est pas associé au niveau académique INJS de cette formation.")
+        return resolution
+
     def _volume_horaire_stocke_depuis_parametrage(
-        self, formation: Formation, module_id: int, grade_cible: str
+        self, formation: Formation, module_id: int, grade_cible: str, resolution_niveau=None
     ) -> int | None:
         """
         Volume à enregistrer sur FormationModule (heures ou None).
 
-        None : volumes différents selon les grades au paramétrage — le planning résoudra
-        pour chaque groupe via type × module × grade.
+        None : volumes variables selon les grades ou selon le niveau INJS ; le planning
+        résout alors la règle applicable à chaque groupe lors de la génération.
         """
         from apps.parametrage.models import ModuleTypeFormation
         from apps.parametrage.services import resolve_module_type_formation_association
+
+        resolution = resolution_niveau or self._verifier_niveau_module(formation, module_id)
+        if resolution.utilise_niveaux:
+            return None
 
         assoc_qs = ModuleTypeFormation.objects.filter(
             module_id=module_id,
@@ -77,7 +103,7 @@ class FormationService:
             for grade in grades_cibles:
                 assoc = resolve_module_type_formation_association(assoc_qs, grade, allow_generic_fallback=True)
                 if assoc is None:
-                    raise ValueError(f"Volume horaire introuvable dans le paramétrage pour le grade {grade}.")
+                    raise ValueError(f"Volume horaire introuvable dans le paramétrage pour le niveau {grade}.")
                 assoc_par_grade.append(assoc)
             volumes = {a.volume_horaire_defaut for a in assoc_par_grade}
             if len(volumes) > 1:
@@ -676,8 +702,11 @@ class FormationService:
         batiment_noms = [b.strip() for b in (batiment_noms or []) if b.strip()]
         salle_noms = [s.strip() for s in (salle_noms or []) if s.strip()]
         grade_cible = encode_grade_cibles(grade_cible)
+        resolution_niveau = self._verifier_niveau_module(formation, module_id, periode=periode)
         if volume_horaire is None:
-            volume_horaire = self._volume_horaire_stocke_depuis_parametrage(formation, module_id, grade_cible)
+            volume_horaire = self._volume_horaire_stocke_depuis_parametrage(
+                formation, module_id, grade_cible, resolution_niveau
+            )
         if not site_noms:
             raise ValueError("Le site doit être renseigné pour ce module.")
         if date_debut and date_fin:
@@ -778,9 +807,12 @@ class FormationService:
         batiment_noms = [b.strip() for b in (batiment_noms or []) if b.strip()]
         salle_noms = [s.strip() for s in (salle_noms or []) if s.strip()]
         grade_cible = encode_grade_cibles(grade_cible)
+        resolution_niveau = self._verifier_niveau_module(formation, module_id, periode=periode)
 
         if volume_horaire is None:
-            volume_horaire = self._volume_horaire_stocke_depuis_parametrage(formation, module_id, grade_cible)
+            volume_horaire = self._volume_horaire_stocke_depuis_parametrage(
+                formation, module_id, grade_cible, resolution_niveau
+            )
 
         if not site_noms:
             raise ValueError("Le site doit être renseigné pour ce module.")
@@ -843,7 +875,7 @@ class InscriptionService:
         if formation_module is None:
             raise ValueError(f"Module de formation {formation_module_id} introuvable.")
         if Inscription.objects.filter(formation_module_id=formation_module_id, auditeur_id=auditeur_id).exists():
-            raise ValueError("Cet auditeur est déjà inscrit à ce module.")
+            raise ValueError("Cet étudiant est déjà inscrit à ce module.")
         return self._repo.save(
             Inscription(
                 formation_id=formation_module.formation_id,
@@ -905,7 +937,7 @@ def _exporter_auditeurs_xlsx(
         "Nom",
         "Prénoms",
         "Genre",
-        "Grade",
+        libelle_niveau(),
         "Catégorie",
         "Type concours",
         "Libellé concours",
@@ -915,7 +947,7 @@ def _exporter_auditeurs_xlsx(
         "Date de naissance",
         "Lieu de naissance",
         "Groupe",
-        "Grade-Groupe",
+        "Niveau-Groupe",
         "Formation(s)",
         "Vague",
     ]
@@ -923,7 +955,7 @@ def _exporter_auditeurs_xlsx(
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Étudiants"
+    ws.title = "Auditeurs"
 
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=nb_cols)
     cell_titre = ws.cell(row=1, column=1, value="Export auditeurs")

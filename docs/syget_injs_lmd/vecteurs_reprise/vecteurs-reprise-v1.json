@@ -1,0 +1,130 @@
+{
+  "avertissement": "Secret fictif : ne jamais l'utiliser ailleurs. Ces vecteurs servent à vérifier qu'un récepteur recalcule la même signature et respecte les réponses attendues.",
+  "secret_fictif": "secret-fictif-vecteurs-reprise",
+  "regle_signature": "HMAC-SHA256(secret, json.dumps(corps, sort_keys=True, ensure_ascii=False).encode(\"utf-8\")) puis en-tête X-SYGET-Signature: sha256=<hex>",
+  "consommateur": "presences-qr",
+  "vecteurs": [
+    {
+      "nom": "remise_nominale",
+      "description": "Première remise : le récepteur applique l'effet puis acquitte avec la génération reçue.",
+      "requete": {
+        "methode": "GET",
+        "chemin": "/api/interop/reprise/evenements/?consommateur=presences-qr&limite=50",
+        "en_tetes": {
+          "Authorization": "Bearer <jeton-de-service-fictif>"
+        }
+      },
+      "corps": {
+        "event_uid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "seance_uuid": "11111111-2222-3333-4444-555555555555",
+        "seance_version": 1,
+        "statut": "PUBLIEE",
+        "formation_code": "F01",
+        "module_titre": "Module fictif",
+        "date_seance": "2026-01-12",
+        "heure_debut": "08:00",
+        "heure_fin": "10:00",
+        "salle": "Salle fictive",
+        "groupe_code": "G1"
+      },
+      "signature_attendue": "sha256=83d3b097d8976196006a680ddb0cf0287d467e3804a5a0cb672caabdf89492ad",
+      "reponse_attendue": {
+        "statut": 200,
+        "generation": 1
+      },
+      "acquittement": {
+        "chemin": "/api/interop/reprise/evenements/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/accuse/",
+        "etat": "APPLIQUE",
+        "generation": 1
+      },
+      "non_garanti": "L'unicité d'application dépend du récepteur."
+    },
+    {
+      "nom": "rejeu_apres_acquittement_perdu",
+      "description": "Le récepteur a appliqué mais son acquittement s'est perdu : SYGET remet l'événement avec une génération supérieure.",
+      "requete": {
+        "methode": "GET",
+        "chemin": "/api/interop/reprise/evenements/?consommateur=presences-qr&limite=50"
+      },
+      "corps": {
+        "event_uid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "seance_uuid": "11111111-2222-3333-4444-555555555555",
+        "seance_version": 1,
+        "statut": "PUBLIEE",
+        "formation_code": "F01",
+        "module_titre": "Module fictif",
+        "date_seance": "2026-01-12",
+        "heure_debut": "08:00",
+        "heure_fin": "10:00",
+        "salle": "Salle fictive",
+        "groupe_code": "G1"
+      },
+      "signature_attendue": "sha256=83d3b097d8976196006a680ddb0cf0287d467e3804a5a0cb672caabdf89492ad",
+      "reponse_attendue": {
+        "statut": 200,
+        "generation": 2
+      },
+      "attendu_recepteur": "Dédupliquer par event_uid (et éventuellement l'empreinte) : ne pas réappliquer.",
+      "non_garanti": "SYGET ne détecte pas un doublon appliqué deux fois chez le récepteur."
+    },
+    {
+      "nom": "acquittement_generation_perimee",
+      "description": "Un ancien processus acquitte une génération dépassée.",
+      "requete": {
+        "methode": "POST",
+        "chemin": "/api/interop/reprise/evenements/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/accuse/",
+        "corps": {
+          "consommateur": "presences-qr",
+          "etat": "APPLIQUE",
+          "generation": 1
+        }
+      },
+      "reponse_attendue": {
+        "statut": 409,
+        "detail": "génération périmée"
+      },
+      "non_garanti": "Aucune compensation automatique de l'effet déjà appliqué."
+    },
+    {
+      "nom": "quarantaine_conservee",
+      "description": "Un signal contradictoire suspend la remise du couple sans effacer la trace.",
+      "requete": {
+        "methode": "GET",
+        "chemin": "/api/interop/reprise/evenements/?consommateur=presences-qr&limite=50"
+      },
+      "reponse_attendue": {
+        "statut": 204,
+        "detail": "aucune remise tant que la quarantaine n'est pas levée"
+      },
+      "non_garanti": "Aucune levée automatique : décision humaine, outillée par `reprise_outbox --alerte`."
+    },
+    {
+      "nom": "nouvelle_version_de_seance",
+      "description": "La séance a changé : nouvel événement, version supérieure, même séance.",
+      "requete": {
+        "methode": "GET",
+        "chemin": "/api/interop/reprise/evenements/?consommateur=presences-qr&limite=50"
+      },
+      "corps": {
+        "event_uid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "seance_uuid": "11111111-2222-3333-4444-555555555555",
+        "seance_version": 2,
+        "statut": "MODIFIEE",
+        "formation_code": "F01",
+        "module_titre": "Module fictif",
+        "date_seance": "2026-01-12",
+        "heure_debut": "08:00",
+        "heure_fin": "10:00",
+        "salle": "Salle fictive",
+        "groupe_code": "G1",
+        "motif": "changement de salle"
+      },
+      "signature_attendue": "sha256=357e2e923bd11a7d824a8b8a919de2836c16320f17d5714e387fdcdcd16d741a",
+      "reponse_attendue": {
+        "statut": 200,
+        "generation": 1
+      },
+      "non_garanti": "L'ordre entre deux événements de la même séance n'est pas garanti ; la version fait foi."
+    }
+  ]
+}

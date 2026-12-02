@@ -12,25 +12,38 @@
     {% endfor %}
   </div>
   {% endif %}
-  <form method="post" action="{% url 'referentiels:module_create' %}" class="mb-4 d-flex gap-2">
+  {% if perms.referentiels.add_module %}
+  <form method="post" action="{% url 'referentiels:module_create' %}" class="mb-4 d-flex flex-wrap align-items-end gap-2">
     {% csrf_token %}
-    {{ form.titre }}
+    <div class="flex-grow-1">
+      <label for="{{ form.titre.id_for_label }}" class="form-label">Titre du module</label>
+      {{ form.titre }}
+    </div>
+    <div class="flex-grow-1">
+      <label for="{{ form.specialite.id_for_label }}" class="form-label">Spécialité</label>
+      {{ form.specialite }}
+    </div>
     <button type="submit" class="btn btn-primary">+ Ajouter</button>
   </form>
+  {% endif %}
   <table class="table table-striped">
     <thead><tr><th>Titre</th><th>Actif</th><th class="text-end">Actions</th></tr></thead>
     <tbody>
       {% for m in modules %}
       <tr>
         <td>
+          {% if perms.referentiels.change_module %}
           <form method="post" action="{% url 'referentiels:module_update' m.pk %}" class="d-flex gap-2">
             {% csrf_token %}
-            <input type="text" name="titre" class="form-control form-control-sm" value="{{ m.titre }}" required>
+            <input type="text" name="titre" class="form-control form-control-sm" value="{{ m.titre }}" aria-label="Titre du module" required>
+            <input type="hidden" name="specialite" value="{{ m.specialite_id }}">
             <button type="submit" class="btn btn-sm btn-outline-primary">Enregistrer</button>
           </form>
+          {% else %}{{ m.titre }}{% endif %}
         </td>
         <td>{% if m.actif %}<span class="badge bg-success">Oui</span>{% else %}<span class="badge bg-secondary">Non</span>{% endif %}</td>
         <td class="text-end">
+          {% if perms.referentiels.delete_module %}
           <form method="post" action="{% url 'referentiels:module_delete' m.pk %}" class="d-inline"
                 data-confirm="Supprimer le module {{ m.titre }} ?">
             {% csrf_token %}
@@ -38,6 +51,7 @@
               Supprimer
             </button>
           </form>
+          {% endif %}
         </td>
       </tr>
       {% empty %}

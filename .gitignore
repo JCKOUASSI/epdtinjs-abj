@@ -9,3 +9,9 @@ media/
 *.pot
 *.mo
 
+# Résidu créé par Django quand le nom de base est une URI mémoire (tests).
+file:memorydb_*
+
+# Archives livrées au client : volumineuses et téléchargeables depuis /livrables/.
+# Conservées hors du dépôt ; voir docs/syget_injs_lmd/AUDIT_APPLICATION.md.
+livrables_syget/

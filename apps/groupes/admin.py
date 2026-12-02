@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.db.models import Count
-from shared.admin import AdminModelAdmin
+from shared.admin import AdminModelAdmin, AtomicChangelistActionsMixin
 
 from .models import Groupe, GroupeAuditeur
 
@@ -34,7 +34,7 @@ class GroupeAuditeurAdmin(AdminModelAdmin):
 
 
 @admin.register(Groupe)
-class GroupeAdmin(AdminModelAdmin):
+class GroupeAdmin(AtomicChangelistActionsMixin, AdminModelAdmin):
     list_display = ["nom", "formation", "max_auditeurs", "nb_auditeurs_display"]
     list_filter = ["formation__type_formation", "formation"]
     search_fields = ["nom", "formation__intitule"]
@@ -43,7 +43,7 @@ class GroupeAdmin(AdminModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("formation").annotate(_nb_auditeurs=Count("membres"))
 
-    @admin.display(description="Auditeurs", ordering="_nb_auditeurs")
+    @admin.display(description="Étudiants", ordering="_nb_auditeurs")
     def nb_auditeurs_display(self, obj: Groupe) -> int:
         if hasattr(obj, "_nb_auditeurs"):
             return obj._nb_auditeurs

@@ -1,5 +1,5 @@
 from django.contrib import admin
-from shared.admin import AdminModelAdmin
+from shared.admin import AdminModelAdmin, AtomicChangelistActionsMixin
 
 from .models import (
     Batiment,
@@ -58,7 +58,7 @@ class ModuleTypeFormationAdmin(AdminModelAdmin):
 
 
 @admin.register(Site)
-class SiteAdmin(AdminModelAdmin):
+class SiteAdmin(AtomicChangelistActionsMixin, AdminModelAdmin):
     list_display = ["nom", "actif"]
     list_filter = ["actif"]
     search_fields = ["nom"]
@@ -77,7 +77,7 @@ class PeriodeDisponibiliteSiteAdmin(AdminModelAdmin):
 
 
 @admin.register(Batiment)
-class BatimentAdmin(AdminModelAdmin):
+class BatimentAdmin(AtomicChangelistActionsMixin, AdminModelAdmin):
     list_display = ["nom", "site", "actif"]
     list_filter = ["actif", "site"]
     search_fields = ["nom", "site__nom"]
@@ -88,7 +88,7 @@ class BatimentAdmin(AdminModelAdmin):
 
 
 @admin.register(Salle)
-class SalleAdmin(AdminModelAdmin):
+class SalleAdmin(AtomicChangelistActionsMixin, AdminModelAdmin):
     list_display = ["nom", "batiment", "capacite_max", "actif"]
     list_filter = ["actif", "batiment"]
     search_fields = ["nom", "batiment__nom"]

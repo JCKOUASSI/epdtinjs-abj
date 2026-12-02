@@ -54,7 +54,7 @@ class Module(models.Model):
         on_delete=models.PROTECT,
         related_name="modules",
         help_text=(
-            "Spécialité du module. Pour le dispatch des formateurs : prise en compte de cette "
+            "Spécialité du module. Pour l'affectation des enseignants : prise en compte de cette "
             "spécialité et de toute autre entrée du référentiel dont le code ou le libellé est "
             "identique au titre du module (insensible à la casse)."
         ),

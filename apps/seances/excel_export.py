@@ -7,13 +7,18 @@ from typing import Optional
 
 import openpyxl
 
+from apps.formations.occurrences import occurrence_pour_date
 from apps.parametrage.services import (
+    niveau_groupe_id,
+    semestre_periode,
     volume_horaire_effectif_formation_module,
     volume_horaire_effectif_formation_module_pour_dispatch,
 )
 
 from .models import Seance
 from .repositories import SeanceRepository
+
+from shared.export_libelles import libelle_niveau as _libelle_niveau
 
 
 class ExportSeancesService:
@@ -28,7 +33,7 @@ class ExportSeancesService:
         format_export:
           - "cours" : onglet "Formations" uniquement
           - "seances" : onglet "Séances" uniquement (colonnes grade / groupe en fin de ligne)
-          - "formateurs" : onglet "Enseignants" (formateur / grade / groupe / date / module)
+          - "formateurs" : onglet "Formateurs" (formateur / grade / groupe / date / module)
         """
         seances = self._repo.list_by_groupe(groupe_id)
         return self._exporter_depuis_seances(
@@ -43,7 +48,7 @@ class ExportSeancesService:
         format_export:
           - "cours" : onglet "Formations" uniquement
           - "seances" : onglet "Séances" uniquement (colonnes grade / groupe en fin de ligne)
-          - "formateurs" : onglet "Enseignants" (formateur / grade / groupe / date / module)
+          - "formateurs" : onglet "Formateurs" (formateur / grade / groupe / date / module)
         """
         seances = self._repo.list_by_formation(formation_id)
         return self._exporter_depuis_seances(
@@ -99,7 +104,7 @@ class ExportSeancesService:
             "Téléphone",
             "Organisation",
             "Spécialité",
-            "Grade",
+            _libelle_niveau(),
             "Groupe",
             "Date",
             "module_titre",
@@ -299,7 +304,7 @@ class ExportSeancesService:
         if format_export == "formateurs":
             wb = openpyxl.Workbook()
             ws_formateurs = wb.active
-            ws_formateurs.title = "Enseignants"
+            ws_formateurs.title = "Formateurs"
             ws_formateurs.append(entetes_formateurs)
             for ligne in lignes_formateurs:
                 ws_formateurs.append(ligne)
@@ -324,7 +329,7 @@ class ExportSeancesService:
                     "Date fin",
                     "Volume horaire (h)",
                     "Catégorie",
-                    "Grade",
+                    _libelle_niveau(),
                     "Groupe",
                     "Vague",
                 ]
@@ -342,9 +347,12 @@ class ExportSeancesService:
 
         formation_modules = list(
             FormationModule.objects.filter(formation_id=formation.pk)
-            .select_related("module")
+            .select_related("module", "periode__profil_lmd__semestre")
             .order_by("date_debut", "module__titre")
         )
+        occurrences = defaultdict(list)
+        for fm in formation_modules:
+            occurrences[fm.module_id].append(fm)
 
         groupes = {
             s.groupe_id: s.groupe for s in sorted(seances, key=lambda seance: (seance.groupe.nom, seance.groupe_id))
@@ -363,6 +371,12 @@ class ExportSeancesService:
                     seances_par_module_groupe.get((groupe_id, fm.module_id), []),
                     key=lambda s: (s.date, s.heure_debut, s.heure_fin),
                 )
+                if len(occurrences[fm.module_id]) > 1:
+                    # Une séance historique ne porte pas d'identifiant FormationModule.
+                    # Ne l'affecter à une occurrence que si sa date est non ambiguë.
+                    seances_module = [
+                        s for s in seances_module if occurrence_pour_date(occurrences[fm.module_id], s.date) == fm
+                    ]
                 if seances_module:
                     dt_debut = datetime.datetime.combine(
                         seances_module[0].date,
@@ -394,6 +408,7 @@ class ExportSeancesService:
                             fm,
                             formation,
                             grade_principal,
+                            niveau_id=niveau_groupe_id(groupe),
                         ),
                         categorie,
                         grade_principal,
@@ -419,7 +434,7 @@ class ExportSeancesService:
                 "Date fin",
                 "Volume horaire (h)",
                 "Catégorie",
-                "Grade",
+                _libelle_niveau(),
                 "Groupe",
                 "Vague",
             ]
@@ -470,7 +485,7 @@ class ExportSeancesService:
         )
 
     @staticmethod
-    def _volume_horaire_ligne_onglet_formations(fm, formation, grade_principal: str) -> int:
+    def _volume_horaire_ligne_onglet_formations(fm, formation, grade_principal: str, *, niveau_id=None) -> int:
         """
         Volume horaire affiché dans l'export « Formations ».
 
@@ -486,6 +501,8 @@ class ExportSeancesService:
             formation.type_formation_id,
             grade_principal,
             fm.module.titre,
+            niveau_id=niveau_id,
+            semestre=semestre_periode(fm.periode),
         )
         if v is not None:
             return int(v)
@@ -497,6 +514,8 @@ class ExportSeancesService:
                     formation.type_formation_id,
                     grade_principal,
                     fm.module.titre,
+                    niveau_id=niveau_id,
+                    semestre=semestre_periode(fm.periode),
                 )
             )
         except ValueError:

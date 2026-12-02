@@ -12,8 +12,8 @@ from apps.parametrage.forms import (
     BatimentForm,
     GradeForm,
     JourFerieForm,
-    ModuleForm,
     ModuleTypeFormationForm,
+    ModuleTypeFormationGradeHistoriqueForm,
     ParametreFormationForm,
     ParametreGeneralForm,
     PeriodeDisponibiliteSiteForm,
@@ -66,8 +66,8 @@ def build_parametrage_index_forms(ctx) -> dict:
             ParametreFormationForm(instance=parametres_formation) if parametres_formation else None
         ),
         "parametre_defaut_form": ParametreGeneralForm(instance=ctx.parametres_defaut),
-        "module_form": ModuleForm(),
         "module_type_form": ModuleTypeFormationForm(),
+        "module_grade_historique_form": ModuleTypeFormationGradeHistoriqueForm(auto_id="id_historique_%s"),
         "jour_ferie_form": JourFerieForm(),
         "periode_disponibilite_site_form": PeriodeDisponibiliteSiteForm(),
     }

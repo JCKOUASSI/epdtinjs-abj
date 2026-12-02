@@ -63,29 +63,34 @@ def _tail_transcripts(transcripts_dir: Path, output_file: Path, state_file: Path
         state = {}
 
     while True:
-        for transcript_file in _jsonl_files(transcripts_dir):
-            file_key = str(transcript_file)
-            start_offset = int(state.get(file_key, 0))
-            current_size = transcript_file.stat().st_size
-            if start_offset > current_size:
-                start_offset = 0
+        try:
+            for transcript_file in _jsonl_files(transcripts_dir):
+                file_key = str(transcript_file)
+                start_offset = int(state.get(file_key, 0))
+                current_size = transcript_file.stat().st_size
+                if start_offset > current_size:
+                    start_offset = 0
 
-            with transcript_file.open("r", encoding="utf-8", errors="replace") as src:
-                src.seek(start_offset)
-                new_lines = src.readlines()
-                new_offset = src.tell()
+                with transcript_file.open("r", encoding="utf-8", errors="replace") as src:
+                    src.seek(start_offset)
+                    new_lines = src.readlines()
+                    new_offset = src.tell()
 
-            if new_lines:
-                with output_file.open("a", encoding="utf-8") as out:
-                    for line in new_lines:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        out.write(_format_event(line, transcript_file) + "\n")
+                if new_lines:
+                    output_file.parent.mkdir(parents=True, exist_ok=True)
+                    with output_file.open("a", encoding="utf-8") as out:
+                        for line in new_lines:
+                            line = line.strip()
+                            if not line:
+                                continue
+                            out.write(_format_event(line, transcript_file) + "\n")
 
-            state[file_key] = new_offset
+                state[file_key] = new_offset
 
-        state_file.write_text(json.dumps(state), encoding="utf-8")
+            state_file.parent.mkdir(parents=True, exist_ok=True)
+            state_file.write_text(json.dumps(state), encoding="utf-8")
+        except OSError:
+            pass
         time.sleep(3)
 
 

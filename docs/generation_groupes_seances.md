@@ -19,8 +19,8 @@ Document interne court pour expliquer le flux fonctionnel de generation automati
 3. Construit/complete les inscriptions (backfill) selon compatibilite grade (`grade_cible_matches`).
 4. Dedoublonne les auditeurs.
 5. Selon **mixage des grades** (case a cocher ou `ParametreGeneral.groupes_auto_mixage_grades`) :
-   - **non** : regroupement par grade, groupes nommes « Groupe N {grade} », repartition tournante des types de concours.
-   - **oui** : regroupement par categorie, groupes nommes « Groupe N {cat} », mixage multi-grades a l'interieur de chaque categorie uniquement.
+   - **non** : regroupement par niveau administratif, groupes nommes « Groupe N {niveau} », repartition tournante des types de concours.
+   - **oui** : regroupement par categorie, groupes nommes « Groupe N {cat} », mixage multi-niveaux administratifs a l'interieur de chaque categorie uniquement.
 6. Cree les groupes et repartit les auditeurs (round-robin).
 7. Lance la generation des seances pour chaque nouveau groupe.
 
@@ -49,14 +49,14 @@ Document interne court pour expliquer le flux fonctionnel de generation automati
 ### Entree
 - `groupe_id`
 - config groupe (horaires matin/soir + jours actifs)
-- modules applicables au grade du groupe
+- modules applicables au niveau administratif du groupe
 - parametres (`max_seances_par_jour_defaut`, `duree_seance_defaut_minutes`)
 - jours feries
 - salles disponibles (parametrage)
 
 ### Traitement
 1. Verifie que le groupe est configure (horaires + jours).
-2. Filtre les modules compatibles grade.
+2. Filtre les modules compatibles avec le niveau administratif du groupe.
 3. Pour chaque module:
    - determine la fenetre de dates (module sinon formation),
    - place des seances jour par jour (matin/soir),

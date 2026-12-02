@@ -106,3 +106,37 @@ def test_api_seance_patch(api_client, type_formation, admin_user):
     assert data["heure_fin"] == "13:00"
     seance.refresh_from_db()
     assert seance.site_nom == "Site PATCH"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "corps",
+    [
+        pytest.param(b'{"site_nom":' + b"9" * 5000 + b"}", id="entier-trop-long"),
+        pytest.param(b'{"site_nom":' + b"[" * 2000 + b"0" + b"]" * 2000 + b"}", id="json-trop-imbrique"),
+        b"\xff",
+        b"[]",
+        b"{",
+    ],
+)
+def test_api_seance_patch_refuse_json_illisible_sans_mutation(api_client, formation, module_referentiel, corps):
+    from apps.groupes.models import Groupe
+    from apps.seances.models import Seance
+
+    groupe = Groupe.objects.create(formation=formation, nom="Groupe API fictif")
+    seance = Seance.objects.create(
+        groupe=groupe,
+        module=module_referentiel,
+        date=datetime.date(2099, 1, 5),
+        heure_debut=datetime.time(8),
+        heure_fin=datetime.time(10),
+        duree_minutes=120,
+        site_nom="Site initial",
+    )
+    response = api_client.patch(
+        reverse("api_seance_detail", args=[seance.pk]), data=corps, content_type="application/json"
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Un objet JSON non vide est requis."
+    seance.refresh_from_db()
+    assert seance.site_nom == "Site initial"

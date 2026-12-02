@@ -1,10 +1,15 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - channel1
       - main
+      # Branches de travail : sans cela, une branche de session ne voit la CI que par
+      # l'événement `pull_request`, qui ne s'est pas déclenché pour deux poussées
+      # successives (constaté le 25/11/2026). La CI doit rester vérifiable sur la branche.
+      - "arena/**"
   pull_request:
     branches:
       - channel1
@@ -30,7 +35,7 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Dépendances
-        run: pip install -r requirements.txt
+        run: bash scripts/install_ci_dependencies.sh
 
       - name: Ruff
         run: ruff check .
@@ -43,6 +48,29 @@ jobs:
 
       - name: Django check (développement)
         run: python manage.py check
+
+  postgres-interop-tests:
+    name: Tests PostgreSQL jetable
+    # Cette image fournit les binaires PostgreSQL 16 utilisés par le script.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Dépendances
+        run: bash scripts/install_ci_dependencies.sh
+
+      - name: Suite de tests PostgreSQL privée
+        env:
+          SYGET_TEST_PG_BIN_DIR: /usr/lib/postgresql/16/bin
+        run: bash scripts/tests_postgres_jetable.sh
 
   django-deploy-check:
     name: Django check — production (main uniquement)
@@ -62,7 +90,7 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Dépendances
-        run: pip install -r requirements.txt
+        run: bash scripts/install_ci_dependencies.sh
 
       - name: Check --deploy (DJANGO_PRODUCTION)
         env:

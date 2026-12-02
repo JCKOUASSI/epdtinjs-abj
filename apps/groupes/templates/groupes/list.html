@@ -20,7 +20,7 @@
     <div class="d-flex gap-2 flex-wrap justify-content-end">
       {% if perimetre_partiel and modules_up_rup %}
       <a href="{% url 'formations:rup_unite' formation.pk %}" class="btn btn-primary">
-        <i class="bi bi-mortarboard me-1"></i>Affecter formateurs (mes UP)
+        <i class="bi bi-mortarboard me-1"></i>Affecter les enseignants (mes UP)
       </a>
       {% endif %}
       {% if not perimetre_partiel %}
@@ -31,23 +31,23 @@
       {% endif %}
       {% if formation.nb_groupes and perms.seances.change_seance %}
       <form method="post" action="{% url 'groupes:regenerer_planning' formation.pk %}"
-            data-confirm="Régénérer l'emploi du temps de tous les groupes ? Les séances existantes seront remplacées ; les auditeurs restent dans leurs groupes actuels.">
+            data-confirm="Régénérer l'emploi du temps de tous les groupes ? Les séances existantes seront remplacées ; les étudiants restent dans leurs groupes actuels.">
         {% csrf_token %}
         <button type="submit" class="btn btn-outline-primary">
           <i class="bi bi-calendar-check me-1"></i>Regénérer le planning
         </button>
       </form>
       {% endif %}
-      {% if perms.groupes.add_groupe and perms.groupes.delete_groupe %}
+      {% if perms.groupes.add_groupe and perms.groupes.delete_groupe and perms.seances.change_seance %}
       <form method="post" action="{% url 'groupes:auto_generate' formation.pk %}"
             class="d-flex align-items-center gap-2 flex-wrap"
-            data-confirm="Régénérer automatiquement les groupes ? Les groupes actuels seront remplacés et les auditeurs seront réaffectés.">
+            data-confirm="Régénérer automatiquement les groupes ? Les groupes, configurations, affectations et séances existantes peuvent être supprimés, et certains liens d'audit détachés. L'opération est refusée si des profils ou liens LMD ou des étudiants non réaffectables sont détectés ; ces vérifications ne figent pas les modifications concurrentes. Le nouveau planning peut être incomplet.">
         {% csrf_token %}
         <div class="form-check mb-0">
           <input type="checkbox" class="form-check-input" name="mixage_grades" id="mixageGradesAuto"
                  {% if groupes_auto_mixage_grades %}checked{% endif %}>
-          <label class="form-check-label small text-nowrap" for="mixageGradesAuto" title="Mélanger les grades au sein d'une même catégorie (A, B, C…)">
-            Mixage des grades (par catégorie)
+          <label class="form-check-label small text-nowrap" for="mixageGradesAuto" title="Mélanger les niveaux au sein d'une même catégorie (A, B, C…)">
+            Mixage des niveaux (par catégorie)
           </label>
         </div>
         <button type="submit" class="btn btn-primary">
@@ -127,6 +127,7 @@
               <i class="bi bi-people me-2"></i>Étudiants (Excel)
             </a>
           </li>
+          <li><span class="dropdown-item-text small text-muted px-3 py-1">Onglets Excel historiques : « Auditeurs », « Formateurs ».</span></li>
           {% endif %}
           {% if modules_formation %}
           <li><hr class="dropdown-divider"></li>
@@ -182,7 +183,7 @@
   <div class="alert alert-info py-2 mb-3">
     <i class="bi bi-mortarboard me-1"></i>
     Vue responsable de module : vous consultez les groupes mais ne gérez que votre matière référentiel.
-    <a href="{% url 'formations:rup_unite' formation.pk %}" class="alert-link">Affecter les formateurs</a>.
+    <a href="{% url 'formations:rup_unite' formation.pk %}" class="alert-link">Affecter les enseignants</a>.
   </div>
   {% endif %}
 
@@ -217,7 +218,7 @@
     <div class="d-flex align-items-start gap-2">
       <i class="bi bi-people-fill fs-5 flex-shrink-0"></i>
       <span>
-        Chaque modale n'affiche que les auditeurs du <strong>même groupe</strong> (même nom)
+        Chaque modale n'affiche que les étudiants du <strong>même groupe</strong> (même nom)
         dans <strong>{{ source_formation.intitule }}</strong>{% if source_formation.vague %} — {{ source_formation.vague }}{% endif %},
         non encore affectés ici.
         {% if perms.groupes.add_groupe %}
@@ -238,7 +239,7 @@
     {% endif %}
     {% if perms.groupes.add_groupeauditeur %}
     <form method="post" action="{% url 'groupes:reporter_depuis_source' formation.pk %}" class="mt-2"
-          data-confirm="Créer les groupes manquants (mêmes noms que la source) et affecter tous les auditeurs de la formation source ? Les auditeurs déjà dans un groupe ici seront ignorés.">
+          data-confirm="Créer les groupes manquants (mêmes noms que la source) et affecter tous les étudiants de la formation source ? Les étudiants déjà dans un groupe ici seront ignorés.">
       {% csrf_token %}
       <input type="hidden" name="source_formation" value="{{ source_formation_id }}">
       <button type="submit" class="btn btn-sm btn-primary">
@@ -295,7 +296,7 @@
           {% if perimetre_partiel and module_rup and peut_affecter_formateur %}
           <div class="mt-3 pt-2 border-top">
             <label class="form-label small fw-semibold mb-1">
-              Formateur — {{ module_rup.titre }}
+              Enseignant — {{ module_rup.titre }}
             </label>
             <form method="post"
                   action="{% url 'formations:rup_affectation' formation.pk groupe.pk module_rup.pk %}"
@@ -368,13 +369,13 @@
           {% endif %}
           {% if perms.groupes.view_groupe %}
           <a href="{% url 'groupes:export_auditeurs' groupe.pk %}" class="btn btn-sm btn-outline-success"
-             title="Exporter les auditeurs de ce groupe (Excel)">
+             title="Exporter les étudiants de ce groupe (Excel)">
             <i class="bi bi-file-earmark-excel"></i> Étudiants
           </a>
           {% endif %}
           {% if perms.groupes.delete_groupe %}
           <form method="post" action="{% url 'groupes:groupe_delete' groupe_pk=groupe.pk %}" class="d-inline ms-auto"
-                data-confirm="Supprimer le groupe « {{ groupe.nom }} » ? Les auditeurs seront retirés et les séances associées supprimées.">
+                data-confirm="Supprimer le groupe « {{ groupe.nom }} » ? Les étudiants seront retirés et les séances associées supprimées.">
             {% csrf_token %}
             {% if source_formation_id %}<input type="hidden" name="source_formation" value="{{ source_formation_id }}">{% endif %}
             <button type="submit" class="btn btn-sm btn-outline-danger" title="Supprimer le groupe">
@@ -489,7 +490,7 @@
                 <h6 class="small fw-semibold text-muted text-uppercase">Dans le groupe</h6>
                 <div class="border rounded" style="max-height:280px;overflow:auto;">
                   <table class="table table-sm table-hover mb-0">
-                    <thead class="table-light"><tr><th>Auditeur</th><th>Grade</th><th></th></tr></thead>
+                    <thead class="table-light"><tr><th>Étudiant</th><th>Niveau</th><th></th></tr></thead>
                     <tbody>
                       {% for membre in groupe.membres.all %}
                       <tr>
@@ -501,7 +502,7 @@
                         <td class="text-end">
                           {% if perms.groupes.delete_groupeauditeur %}
                           <form method="post" action="{% url 'groupes:membre_delete' groupe.pk membre.auditeur.pk %}"
-                                class="d-inline" data-confirm="Retirer cet auditeur du groupe ?">
+                                class="d-inline" data-confirm="Retirer cet étudiant du groupe ?">
                             {% csrf_token %}
                             {% if source_formation_id %}
                             <input type="hidden" name="source_formation" value="{{ source_formation_id }}">
@@ -539,8 +540,8 @@
                       <thead class="table-light">
                         <tr>
                           <th style="width:36px;"></th>
-                          <th>Auditeur</th>
-                          <th>Grade</th>
+                          <th>Étudiant</th>
+                          <th>Niveau</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -556,7 +557,7 @@
                           <td class="small">{{ ins.auditeur.grade|default:"—" }}</td>
                         </tr>
                         {% empty %}
-                        <tr><td colspan="3" class="text-center text-muted py-3 small">Aucun auditeur disponible.</td></tr>
+                        <tr><td colspan="3" class="text-center text-muted py-3 small">Aucun étudiant disponible.</td></tr>
                         {% endfor %}
                       </tbody>
                     </table>
@@ -621,7 +622,7 @@
             <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
           </div>
           <div class="modal-body">
-            <p class="text-muted small">Créez un groupe vide, puis affectez-y des auditeurs via <strong>Gérer les membres</strong>.</p>
+            <p class="text-muted small">Créez un groupe vide, puis affectez-y des étudiants via <strong>Gérer les membres</strong>.</p>
             <div class="mb-3">
               <label class="form-label fw-semibold small" for="id_nom">Nom du groupe</label>
               {{ groupe_create_form.nom }}
@@ -642,8 +643,8 @@
   {% endif %}
 
   <div class="alert alert-info mt-4 mb-0">
-    Créez un groupe manuellement, utilisez <strong>Régénérer auto</strong> (par grade ou avec mixage),
-    ou reportez les groupes depuis une formation source. Affectez ensuite les auditeurs via
+    Créez un groupe manuellement, utilisez <strong>Régénérer auto</strong> (par niveau ou avec mixage),
+    ou reportez les groupes depuis une formation source. Affectez ensuite les étudiants via
     <strong>Gérer les membres</strong>.
   </div>
 </div>

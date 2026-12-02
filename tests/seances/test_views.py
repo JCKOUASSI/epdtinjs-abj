@@ -294,6 +294,241 @@ class TestSeancesViews:
         assert seance.heure_debut == datetime.time(13, 0)
         assert seance.duree_minutes == 240
 
+    def test_update_seance_publiee_emet_un_evenement_de_modification(self, logged_client, groupe_avec_module):
+        from apps.injs_lmd.models import SyncOutboxEvent
+        from apps.injs_lmd.services.sync_presences import publier_seance
+
+        groupe, module = groupe_avec_module
+        seance = Seance.objects.create(
+            groupe=groupe,
+            module=module,
+            date=datetime.date(2025, 1, 6),
+            heure_debut=datetime.time(8, 0),
+            heure_fin=datetime.time(10, 0),
+            duree_minutes=120,
+            salle_nom="SALLE-A",
+        )
+        registre, _ = publier_seance(seance)
+        reponse = logged_client.post(
+            reverse("seances:update", kwargs={"pk": seance.pk}),
+            {
+                "module": module.pk,
+                "date": "2025-01-06",
+                "heure_debut": "13:00",
+                "heure_fin": "17:00",
+                "site_nom": "SITE-A",
+                "batiment_nom": "BAT-A",
+                "salle_nom": "SALLE-A",
+            },
+        )
+        assert reponse.status_code == 302
+        seance.refresh_from_db()
+        registre.refresh_from_db()
+        assert seance.heure_debut == datetime.time(13, 0)
+        assert (registre.statut, registre.version) == ("MODIFIEE", 2)
+        evenement = SyncOutboxEvent.objects.get(registre=registre, event_type="SEANCE_MODIFIEE")
+        assert evenement.payload["programmation"]["heure_debut"] == "13:00"
+
+    @pytest.mark.parametrize(
+        ("champ", "nouvelle_valeur", "section_payload", "champ_payload"),
+        [
+            ("site_nom", "SITE-B", "salle", "site_nom"),
+            ("batiment_nom", "BAT-B", "salle", "batiment_nom"),
+            ("formateur_email", "nouveau@example.test", "enseignant", "email"),
+        ],
+    )
+    def test_update_champ_transmis_emet_un_evenement(
+        self, logged_client, groupe_avec_module, champ, nouvelle_valeur, section_payload, champ_payload
+    ):
+        from apps.injs_lmd.models import SyncOutboxEvent
+        from apps.injs_lmd.services.sync_presences import publier_seance
+
+        groupe, module = groupe_avec_module
+        seance = Seance.objects.create(
+            groupe=groupe,
+            module=module,
+            date=datetime.date(2025, 1, 6),
+            heure_debut=datetime.time(8, 0),
+            heure_fin=datetime.time(10, 0),
+            duree_minutes=120,
+            site_nom="SITE-A",
+            batiment_nom="BAT-A",
+            salle_nom="SALLE-A",
+            formateur_email="ancien@example.test",
+        )
+        registre, _ = publier_seance(seance)
+        valeurs = {
+            "module": module.pk,
+            "date": "2025-01-06",
+            "heure_debut": "08:00",
+            "heure_fin": "10:00",
+            "site_nom": "SITE-A",
+            "batiment_nom": "BAT-A",
+            "salle_nom": "SALLE-A",
+            "formateur_email": "ancien@example.test",
+        }
+        valeurs[champ] = nouvelle_valeur
+        reponse = logged_client.post(reverse("seances:update", kwargs={"pk": seance.pk}), valeurs)
+        assert reponse.status_code == 302
+        evenement = SyncOutboxEvent.objects.get(registre=registre, event_type="SEANCE_MODIFIEE")
+        assert evenement.payload[section_payload][champ_payload] == nouvelle_valeur
+
+    def test_update_identique_ne_reecrit_pas_devenement(self, logged_client, groupe_avec_module):
+        from apps.injs_lmd.models import SyncOutboxEvent
+        from apps.injs_lmd.services.sync_presences import publier_seance
+
+        groupe, module = groupe_avec_module
+        seance = Seance.objects.create(
+            groupe=groupe,
+            module=module,
+            date=datetime.date(2025, 1, 6),
+            heure_debut=datetime.time(8, 0),
+            heure_fin=datetime.time(10, 0),
+            duree_minutes=120,
+            salle_nom="SALLE-A",
+        )
+        registre, _ = publier_seance(seance)
+        reponse = logged_client.post(
+            reverse("seances:update", kwargs={"pk": seance.pk}),
+            {
+                "module": module.pk,
+                "date": "2025-01-06",
+                "heure_debut": "08:00",
+                "heure_fin": "10:00",
+                "salle_nom": "SALLE-A",
+            },
+        )
+        assert reponse.status_code == 302
+        registre.refresh_from_db()
+        assert (registre.statut, registre.version) == ("PUBLIEE", 1)
+        assert SyncOutboxEvent.objects.filter(registre=registre).count() == 1
+
+    def test_update_annule_la_sauvegarde_si_la_verification_finale_refuse(
+        self, logged_client, groupe_avec_module, monkeypatch
+    ):
+        from apps.injs_lmd.models import SyncOutboxEvent
+        from apps.injs_lmd.services import sync_presences
+        from apps.injs_lmd.services.sync_presences import SeanceVerrouilleeError, publier_seance
+
+        groupe, module = groupe_avec_module
+        seance = Seance.objects.create(
+            groupe=groupe,
+            module=module,
+            date=datetime.date(2025, 1, 6),
+            heure_debut=datetime.time(8, 0),
+            heure_fin=datetime.time(10, 0),
+            duree_minutes=120,
+            salle_nom="SALLE-A",
+        )
+        registre, _ = publier_seance(seance)
+
+        def refuser(*_args, **_kwargs):
+            raise SeanceVerrouilleeError("Clôture fictive détectée.")
+
+        monkeypatch.setattr(sync_presences, "enregistrer_modification_seance", refuser)
+        reponse = logged_client.post(
+            reverse("seances:update", kwargs={"pk": seance.pk}),
+            {
+                "module": module.pk,
+                "date": "2025-01-06",
+                "heure_debut": "13:00",
+                "heure_fin": "17:00",
+                "site_nom": "SITE-A",
+                "batiment_nom": "BAT-A",
+                "salle_nom": "SALLE-A",
+            },
+        )
+        assert reponse.status_code == 302
+        seance.refresh_from_db()
+        registre.refresh_from_db()
+        assert (seance.heure_debut, seance.heure_fin, seance.duree_minutes) == (
+            datetime.time(8, 0),
+            datetime.time(10, 0),
+            120,
+        )
+        assert (registre.statut, registre.version) == ("PUBLIEE", 1)
+        assert not SyncOutboxEvent.objects.filter(registre=registre, event_type="SEANCE_MODIFIEE").exists()
+        assert not PlanningAuditLog.objects.filter(seance=seance, action=PlanningAuditLog.Action.UPDATE).exists()
+
+    def test_update_annule_la_sauvegarde_si_levenement_echoue(self, logged_client, groupe_avec_module, monkeypatch):
+        from apps.injs_lmd.models import SyncOutboxEvent
+        from apps.injs_lmd.services import sync_presences
+        from apps.injs_lmd.services.sync_presences import publier_seance
+
+        groupe, module = groupe_avec_module
+        seance = Seance.objects.create(
+            groupe=groupe,
+            module=module,
+            date=datetime.date(2025, 1, 6),
+            heure_debut=datetime.time(8, 0),
+            heure_fin=datetime.time(10, 0),
+            duree_minutes=120,
+            salle_nom="SALLE-A",
+        )
+        registre, _ = publier_seance(seance)
+
+        def echec(*_args, **_kwargs):
+            raise RuntimeError("panne synthétique d'outbox")
+
+        monkeypatch.setattr(sync_presences, "_emettre_evenement_outbox", echec)
+        with pytest.raises(RuntimeError, match="panne synthétique"):
+            logged_client.post(
+                reverse("seances:update", kwargs={"pk": seance.pk}),
+                {
+                    "module": module.pk,
+                    "date": "2025-01-06",
+                    "heure_debut": "13:00",
+                    "heure_fin": "17:00",
+                    "salle_nom": "SALLE-A",
+                },
+            )
+        seance.refresh_from_db()
+        registre.refresh_from_db()
+        assert (seance.heure_debut, seance.heure_fin, seance.duree_minutes) == (
+            datetime.time(8, 0),
+            datetime.time(10, 0),
+            120,
+        )
+        assert (registre.statut, registre.version) == ("PUBLIEE", 1)
+        assert SyncOutboxEvent.objects.filter(registre=registre).count() == 1
+        assert not PlanningAuditLog.objects.filter(seance=seance, action=PlanningAuditLog.Action.UPDATE).exists()
+
+    @pytest.mark.parametrize("operation", ["update", "delete"])
+    def test_seance_ui_refuse_photo_orpheline_sans_modification(self, logged_client, groupe_avec_module, operation):
+        from apps.injs_lmd.models import InstantaneAttendusSeance
+        from apps.injs_lmd.services.sync_presences import publier_seance
+
+        groupe, module = groupe_avec_module
+        seance = Seance.objects.create(
+            groupe=groupe,
+            module=module,
+            date=datetime.date(2099, 1, 6),
+            heure_debut=datetime.time(8),
+            heure_fin=datetime.time(10),
+            duree_minutes=120,
+            salle_nom="SALLE-A",
+        )
+        registre, _ = publier_seance(seance)
+        InstantaneAttendusSeance.objects.create(
+            registre=registre, version_seance=registre.version, motif="DEBUT_POINTAGE", attendus_json=[], effectif=0
+        )
+        donnees = {
+            "module": module.pk,
+            "date": "2099-01-06",
+            "heure_debut": "08:00",
+            "heure_fin": "11:00",
+            "salle_nom": "SALLE-A",
+        }
+        response = logged_client.post(reverse(f"seances:{operation}", kwargs={"pk": seance.pk}), donnees)
+        assert response.status_code == 302
+        assert any("historique des attendus" in str(message).lower() for message in response.wsgi_request._messages)
+        seance.refresh_from_db()
+        registre.refresh_from_db()
+        assert seance.heure_fin == datetime.time(10)
+        assert registre.seance_id == seance.pk and registre.version == 1 and registre.statut == "PUBLIEE"
+        assert registre.evenements_sync.count() == 1
+        assert not PlanningAuditLog.objects.filter(seance=seance).exists()
+
     def test_delete_seance_manuel(self, logged_client, groupe_avec_module):
         groupe, module = groupe_avec_module
         seance = Seance.objects.create(
@@ -375,8 +610,8 @@ class TestSeancesViews:
         resp = logged_client.get(f"{url}?format=formateurs")
         assert resp.status_code == 200
         wb = load_workbook(BytesIO(resp.content), data_only=True)
-        assert wb.sheetnames == ["Enseignants"]
-        ws = wb["Enseignants"]
+        assert wb.sheetnames == ["Formateurs"]
+        ws = wb["Formateurs"]
         assert ws.cell(2, 2).value == "DUPONT"
         assert ws.cell(2, 9).value == "GRP-HTTP"
         d = ws.cell(2, 10).value
@@ -408,8 +643,8 @@ class TestSeancesViews:
         resp = logged_client.get(f"{url}?format=formateurs")
         assert resp.status_code == 200
         wb = load_workbook(BytesIO(resp.content), data_only=True)
-        assert wb.sheetnames == ["Enseignants"]
-        ws = wb["Enseignants"]
+        assert wb.sheetnames == ["Formateurs"]
+        ws = wb["Formateurs"]
         assert ws.cell(2, 2).value == "FORMATEUR HTTP"
         assert ws.cell(2, 7).value in (None, "")
         assert ws.cell(2, 8).value in (None, "")

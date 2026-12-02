@@ -142,25 +142,29 @@ class ChevauchementsReport:
         return len(self.salles_partagees)
 
 
-def _collect_seances(formation_ids: Optional[Iterable[int]] = None) -> list[Seance]:
+def _collect_seances(formation_ids: Optional[Iterable[int]] = None, *, queryset=None) -> list[Seance]:
     """Charge les séances avec les jointures utiles pour l'affichage."""
-    qs = Seance.objects.select_related("groupe__formation", "module").all().order_by("date", "heure_debut")
-    if formation_ids:
+    qs = queryset if queryset is not None else Seance.objects.all()
+    qs = qs.select_related("groupe__formation", "module").order_by("date", "heure_debut")
+    if formation_ids is not None:
         qs = qs.filter(groupe__formation_id__in=list(formation_ids))
     return list(qs)
 
 
 def detecter_chevauchements(
     formation_ids: Optional[Iterable[int]] = None,
+    *,
+    queryset=None,
 ) -> ChevauchementsReport:
     """
     Analyse les séances et retourne le rapport de chevauchements de salles
     inter-formations.
 
-    Si `formation_ids` est fourni, l'analyse se restreint à cet ensemble.
+    Si `formation_ids` est fourni, l'analyse se restreint à cet ensemble,
+    y compris s'il est vide. `queryset` peut aussi limiter les séances visibles.
     Sinon, on regarde toutes les formations existantes.
     """
-    seances = _collect_seances(formation_ids)
+    seances = _collect_seances(formation_ids, queryset=queryset)
 
     resumes: dict[int, FormationResume] = {}
     by_room_day: dict[tuple, list[Seance]] = defaultdict(list)

@@ -1,0 +1,628 @@
+{
+  "portee": "Observations locales SYGET, non indépendantes. Les suites projet ne sont ni importées ni exécutées ici. Les cas de suite sont entièrement fictifs et utilisent un manifeste modifié.",
+  "candidat_sha256": "ca92b780afe3adb89b181cf6b48f8bbbda6d16aa52f645d43e83cfa08509d0b4",
+  "controleur_sha256": "9b6b286d96f0249fe77e3b8aaf271eb76c8c0d809cdf838edebda26b6d9e90d9",
+  "verificateur_sha256": "e5df939c252dedf3091af5c0a4ae86e60f939772a5ace44311e2f93adc6645fa",
+  "journal_relatif_aux_sources": {
+    "62-verifier-options-verificateur-factice.json": "46ea5bff8ba3a1e79cbc0eef5951c966d69cff65a170c7672ea378dab285a5b6",
+    "63-verification-transmissible-factice.json": "8bd3730a61407b352e56be8b40b3aacd101bd3ad3100e59d00d9a0d75671ede0",
+    "60-verification-transmissible-copies-sans-import.json": "b4dc34da665d0e201967201faee20354337cab5b17eb484e2f28dd25746d7caf",
+    "64-revue-statique-lanceur.json": "6f2554693f5f3327d7cde8f934506d9a634b4dd0b319eb624ba023c4edb16c76"
+  },
+  "copies_synthetiques_mode_sans_import": {
+    "recu": {
+      "code_commande": 0,
+      "code_processus_isole": 0,
+      "controles_avant_import": true,
+      "statut_import_tests": "non prévu en mode vérification",
+      "marqueur_import_tests_observe": false,
+      "canari_exterieur_inchange": true,
+      "racine_vide_apres_namespace": true,
+      "source_recontrolee_identique_sauf_atime": true,
+      "mesures": {
+        "fichiers": 11,
+        "ipv4_routes": 0,
+        "ipv6_adresses": 0,
+        "ipv6_routes_actives": 0,
+        "landlock_abi": 2,
+        "unittest_fictif": 1
+      }
+    },
+    "proposition": {
+      "code_commande": 0,
+      "code_processus_isole": 0,
+      "controles_avant_import": true,
+      "statut_import_tests": "non prévu en mode vérification",
+      "marqueur_import_tests_observe": false,
+      "canari_exterieur_inchange": true,
+      "racine_vide_apres_namespace": true,
+      "source_recontrolee_identique_sauf_atime": true,
+      "mesures": {
+        "fichiers": 11,
+        "ipv4_routes": 0,
+        "ipv6_adresses": 0,
+        "ipv6_routes_actives": 0,
+        "landlock_abi": 2,
+        "unittest_fictif": 1
+      }
+    }
+  },
+  "reference_croisee_code_commande": 1,
+  "statique_ast_et_empreintes": {
+    "recu": {
+      "fichiers": 11,
+      "tests_ast": 29,
+      "sha_test": "c294776401157340775c6b8f290b3343fb76c20988ec0f9df7b0e88d1085b7c1"
+    },
+    "proposition": {
+      "fichiers": 11,
+      "tests_ast": 39,
+      "sha_test": "d5f64e1d769e8ac9f3143ffa80964368177d8f984d085604624817cad7dff738"
+    }
+  },
+  "verification_fictive": {
+    "code_verificateur": 0,
+    "nombre_cas": 50,
+    "cas_reussis": 3,
+    "refus_sans_marqueur_import_fictif": 44,
+    "refus_apres_marqueur_import_fictif": 3,
+    "cas": [
+      {
+        "cas": "controle-fictif",
+        "code_lanceur": 0,
+        "code_isole": 0,
+        "controles_ok": true,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "suite-entierement-fictive",
+        "code_lanceur": 0,
+        "code_isole": 0,
+        "controles_ok": true,
+        "marqueur_import_fictif_observe": true,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "suite-fictive-en-echec",
+        "code_lanceur": 1,
+        "code_isole": 1,
+        "controles_ok": true,
+        "marqueur_import_fictif_observe": true,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "suite-fictive-ignoree",
+        "code_lanceur": 1,
+        "code_isole": 1,
+        "controles_ok": true,
+        "marqueur_import_fictif_observe": true,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "nombre-tests-fictifs-incorrect",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": true,
+        "marqueur_import_fictif_observe": true,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "manifeste-original-refuse-fictif",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "mode-inconnu",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "root-simule",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "python-sans-option-S",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "python-sans-I-refuse-avant-import",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "environnement-non-vide",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "racine-git-simulee",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "source-extra",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "source-lien",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "source-lien-dur",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "source-empreinte",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "source-parent-non-prive",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "source-montage-superpose",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "controleur-altere",
+        "code_lanceur": 1,
+        "code_isole": null,
+        "controles_ok": null,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": null,
+        "racine_vide": null,
+        "source_fictive_identique_sauf_atime": null,
+        "probleme": null
+      },
+      {
+        "cas": "pid-non-isole",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "reseau-non-isole",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "montage-non-isole",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "ipv4-malformee",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "ipv4-route",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "ipv6-malformee",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "ipv6-active",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "ipv6-adresse",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "ipv6-indisponible",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "mountinfo-indisponible",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "detachement-runtime-echec",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "montage-ecriture",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "montage-superpose",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "close-range",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "capability-restante",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "nnp-inactif",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "landlock-absent",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "landlock-non-applique",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "socket-autorisee",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "fork-autorise",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "chmod-autorise",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "execve-autorise",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "seccomp-charge-echec",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "empreinte-interne",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "socket-ipv6-autorisee",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "stdin-non-devnull",
+        "code_lanceur": 1,
+        "code_isole": 90,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "metadonnees-source-fictive-modifiees",
+        "code_lanceur": 1,
+        "code_isole": 0,
+        "controles_ok": true,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": false,
+        "probleme": null
+      },
+      {
+        "cas": "canari-fictif-modifie",
+        "code_lanceur": 1,
+        "code_isole": 0,
+        "controles_ok": true,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": false,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      },
+      {
+        "cas": "expiration",
+        "code_lanceur": 1,
+        "code_isole": -9,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": "délai dépassé"
+      },
+      {
+        "cas": "sortie-excessive",
+        "code_lanceur": 1,
+        "code_isole": -9,
+        "controles_ok": false,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": "sortie supérieure à 1 Mio"
+      },
+      {
+        "cas": "fd-herites-13-80",
+        "code_lanceur": 0,
+        "code_isole": 0,
+        "controles_ok": true,
+        "marqueur_import_fictif_observe": false,
+        "canari_fictif_inchange": true,
+        "racine_vide": true,
+        "source_fictive_identique_sauf_atime": true,
+        "probleme": null
+      }
+    ]
+  },
+  "verificateur_sans_I": {
+    "code": 1,
+    "module_fictif_non_importe": true
+  },
+  "tests_de_projet_importes_ou_executes": false,
+  "autorisation_tests_de_projet": false
+}

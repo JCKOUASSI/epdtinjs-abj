@@ -8,6 +8,7 @@ from .models import (
     Grade,
     JourFerie,
     ModuleTypeFormation,
+    ModuleTypeFormationNiveau,
     PARAMETRES_PLANIFICATION_FIELD_NAMES,
     ParametreFormation,
     ParametreGeneral,
@@ -52,7 +53,7 @@ class GradeForm(forms.ModelForm):
                 attrs={
                     "class": "form-control",
                     "placeholder": "Ex: A3, A4, B3, C3...",
-                    "title": "Libellé du grade (ex: A3, A4, B3, B4, C3, C4, D3)",
+                    "title": "Libellé du niveau administratif (ex: A3, A4, B3, B4, C3, C4, D3)",
                 }
             ),
         }
@@ -202,6 +203,10 @@ _PARAMETRES_PLANIFICATION_WIDGETS = {
     "poids_score_ecart_capacite": forms.NumberInput(attrs={"class": "form-control", "min": 1}),
     "poids_score_rotation_module": forms.NumberInput(attrs={"class": "form-control", "min": 1}),
     "poids_score_equilibrage_global": forms.NumberInput(attrs={"class": "form-control", "min": 1}),
+    "mode_repartition": forms.Select(attrs={"class": "form-select"}),
+    "max_seances_module_par_jour": forms.NumberInput(attrs={"class": "form-control", "min": 0}),
+    "max_seances_module_par_semaine": forms.NumberInput(attrs={"class": "form-control", "min": 0}),
+    "intervalle_min_jours_module": forms.NumberInput(attrs={"class": "form-control", "min": 0}),
 }
 
 
@@ -237,8 +242,8 @@ class ModuleForm(forms.ModelForm):
         }
 
 
-class ModuleTypeFormationForm(forms.ModelForm):
-    """Formulaire d'association module ↔ type de formation avec volume horaire par défaut.
+class ModuleTypeFormationGradeHistoriqueForm(forms.ModelForm):
+    """Formulaire historique d'association module ↔ type de formation avec volume horaire par défaut.
 
     Le champ ``grade_cible`` permet de sélectionner plusieurs grades à la fois
     (une association distincte sera créée pour chaque grade coché). Cocher
@@ -252,8 +257,8 @@ class ModuleTypeFormationForm(forms.ModelForm):
         choices=[],
         required=False,
         widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
-        label="Grades concernés",
-        help_text="Cochez « Tous grades » ou un ou plusieurs grades spécifiques.",
+        label="Niveaux concernés",
+        help_text="Cochez « Tous les niveaux administratifs » ou un ou plusieurs niveaux administratifs.",
     )
 
     class Meta:
@@ -269,10 +274,17 @@ class ModuleTypeFormationForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # Le sélecteur de paramétrage utilise directement les modules actifs du
+        # même référentiel que les formations, et jamais l'historique du navigateur.
         self.fields["module"].queryset = Module.objects.filter(actif=True).order_by("titre")
+        self.fields["module"].empty_label = "— Choisir un module du référentiel —"
+        self.fields["module"].widget.attrs["aria-describedby"] = "modules-reference-status modules-reference-help"
         self.fields["type_formation"].queryset = TypeFormation.objects.all().order_by("code")
+        self.fields["type_formation"].empty_label = "— Choisir un type de formation —"
         grades = list(Grade.objects.filter(actif=True).order_by("ordre", "libelle").values_list("libelle", flat=True))
-        self.fields["grade_cible"].choices = [(self.TOUS_GRADES_SENTINEL, "Tous grades")] + [(g, g) for g in grades]
+        self.fields["grade_cible"].choices = [(self.TOUS_GRADES_SENTINEL, "Tous les niveaux administratifs")] + [
+            (g, g) for g in grades
+        ]
 
     def clean_grade_cible(self):
         """Renvoie la liste des grades retenus.
@@ -292,6 +304,84 @@ class ModuleTypeFormationForm(forms.ModelForm):
                 seen.add(g)
                 grades.append(g)
         return grades or [""]
+
+
+class ModuleTypeFormationForm(forms.ModelForm):
+    """Associe un module aux niveaux actifs du référentiel INJS, pas aux grades."""
+
+    TOUS_NIVEAUX_SENTINEL = "__ALL__"
+    TOUS_SEMESTRES_SENTINEL = "__ALL__"
+    niveaux_cibles = forms.MultipleChoiceField(
+        choices=[],
+        required=False,
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
+        label="Niveaux académiques INJS concernés",
+        help_text="Sans sélection ou avec « Tous les niveaux », aucune restriction de niveau n'est appliquée.",
+    )
+    semestres_cibles = forms.MultipleChoiceField(
+        choices=[],
+        required=False,
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
+        label="Semestres",
+        help_text="Sans sélection ou avec « Tous les semestres », aucune restriction de semestre n'est appliquée.",
+    )
+
+    class Meta:
+        model = ModuleTypeFormationNiveau
+        fields = ["module", "type_formation", "volume_horaire_defaut"]
+        widgets = {
+            "module": forms.Select(attrs={"class": "form-select"}),
+            "type_formation": forms.Select(attrs={"class": "form-select"}),
+            "volume_horaire_defaut": forms.NumberInput(
+                attrs={"class": "form-control", "min": 1, "placeholder": "Ex: 20"}
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        from apps.injs_lmd.models import NiveauRef, SemestreRef
+
+        super().__init__(*args, **kwargs)
+        self.fields["module"].queryset = Module.objects.filter(actif=True).order_by("titre")
+        self.fields["module"].empty_label = "— Choisir un module du référentiel —"
+        self.fields["module"].widget.attrs["aria-describedby"] = "modules-reference-status modules-reference-help"
+        self.fields["type_formation"].queryset = TypeFormation.objects.all().order_by("code")
+        self.fields["type_formation"].empty_label = "— Choisir un type de formation —"
+        niveaux = NiveauRef.objects.filter(actif=True).order_by("ordre", "code")
+        self.fields["niveaux_cibles"].choices = [(self.TOUS_NIVEAUX_SENTINEL, "Tous les niveaux")] + [
+            (str(n.pk), f"{n.code} — {n.libelle}") for n in niveaux
+        ]
+        semestres = list(
+            SemestreRef.objects.filter(actif=True, niveau__actif=True).select_related("niveau").order_by("numero")
+        )
+        self.fields["semestres_cibles"].choices = [(self.TOUS_SEMESTRES_SENTINEL, "Tous les semestres")] + [
+            (str(s.pk), f"{s.code} — {s.libelle} ({s.niveau.code})") for s in semestres
+        ]
+        self.semestres_niveaux = {str(s.pk): str(s.niveau_id) for s in semestres}
+
+    def clean_niveaux_cibles(self):
+        valeurs = self.cleaned_data.get("niveaux_cibles") or []
+        if not valeurs or self.TOUS_NIVEAUX_SENTINEL in valeurs:
+            return [None]
+        return list(dict.fromkeys(int(valeur) for valeur in valeurs))
+
+    def clean_semestres_cibles(self):
+        valeurs = self.cleaned_data.get("semestres_cibles") or []
+        if not valeurs or self.TOUS_SEMESTRES_SENTINEL in valeurs:
+            return [None]
+        return list(dict.fromkeys(int(valeur) for valeur in valeurs))
+
+    def clean(self):
+        from apps.parametrage.services import verifier_correspondance_niveaux_semestres
+
+        cleaned = super().clean()
+        niveaux = cleaned.get("niveaux_cibles")
+        semestres = cleaned.get("semestres_cibles")
+        if niveaux and semestres:
+            try:
+                verifier_correspondance_niveaux_semestres(niveaux, semestres)
+            except ValueError as exc:
+                self.add_error("semestres_cibles", str(exc))
+        return cleaned
 
 
 class JourFerieForm(forms.ModelForm):

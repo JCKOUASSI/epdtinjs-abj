@@ -151,13 +151,13 @@ def raison_echec_planning_aucune_minute_placee(
     if len(at_max) > 1:
         if at_max == frozenset({"formateurs", "salles"}) and pf == ps and pf > 0:
             return (
-                "à chaque date candidate, une salle du pool peut manquer ou un formateur éligible "
+                "à chaque date candidate, une salle du pool peut manquer ou un enseignant éligible "
                 "(spécialité du module, affectations au groupe, disponibilité) ; "
-                "vérifiez salles actives, effectif, pool formateurs et spécialité du module."
+                "vérifiez salles actives, effectif, pool d'enseignants et spécialité du module."
             )
         return (
             "plusieurs contraintes excluent les créneaux au même niveau (voir les compteurs de rejets) : "
-            "salles, formateurs, un module par jour, priorité entre formations ou jours."
+            "salles, enseignants, un module par jour, priorité entre formations ou jours."
         )
 
     only = next(iter(at_max))
@@ -165,13 +165,13 @@ def raison_echec_planning_aucune_minute_placee(
     if only == "formateurs":
         if len(salles_module) == 0:
             return (
-                "aucun formateur éligible et en plus aucune salle candidate sur le module ; "
-                "configurez le site / les salles actives et les formateurs avec la bonne spécialité."
+                "aucun enseignant éligible et en plus aucune salle candidate sur le module ; "
+                "configurez le site / les salles actives et les enseignants avec la bonne spécialité."
             )
         return (
-            "aucun formateur disponible avec la spécialité requise pour ce module sur les créneaux "
-            "où une salle du pool était libre ; vérifiez les affectations formateurs au groupe, "
-            "le référentiel formateurs (spécialités) et la spécialité du module."
+            "aucun enseignant disponible avec la spécialité requise pour ce module sur les créneaux "
+            "où une salle du pool était libre ; vérifiez les affectations des enseignants au groupe, "
+            "le référentiel des enseignants (spécialités) et la spécialité du module."
         )
 
     if only == "salles":
@@ -212,7 +212,7 @@ def raison_echec_planning_aucune_minute_placee(
         return "les jours de cours utiles dans la fenêtre coïncident avec des jours fériés paramétrés."
 
     return (
-        "aucun créneau planifiable sur la période (salle, formateur, ou autre contrainte du programme) ; "
+        "aucun créneau planifiable sur la période (salle, enseignant, ou autre contrainte du programme) ; "
         "voir le détail des compteurs ci-dessous."
     )
 
@@ -236,12 +236,12 @@ def raison_echec_planning_partielle_reliquat(
         if at_max == frozenset({"formateurs", "salles"}) and pf == ps and pf > 0:
             return (
                 f"{prefix} : pour le reliquat, à chaque date candidate une salle du pool peut manquer ou "
-                "un formateur éligible (spécialité, affectations, disponibilité) ; vérifiez salles actives, "
-                "effectif et pool formateurs."
+                "un enseignant éligible (spécialité, affectations, disponibilité) ; vérifiez salles actives, "
+                "effectif et pool d'enseignants."
             )
         return (
             f"{prefix} : le reliquat bute sur plusieurs contraintes au même niveau (voir compteurs) : "
-            "salles, formateurs, un module par jour, saturation du pool module entre groupes, "
+            "salles, enseignants, un module par jour, saturation du pool module entre groupes, "
             "ou priorité entre formations."
         )
 
@@ -250,13 +250,13 @@ def raison_echec_planning_partielle_reliquat(
     if only == "formateurs":
         if len(salles_module) == 0:
             return (
-                f"{prefix} : le reliquat coïncide surtout avec l'absence de formateur éligible et "
-                "aucune salle candidate sur le module ; complétez site, salles actives et formateurs."
+                f"{prefix} : le reliquat coïncide surtout avec l'absence d'enseignant éligible et "
+                "aucune salle candidate sur le module ; complétez site, salles actives et enseignants."
             )
         return (
-            f"{prefix} : le reliquat coïncide surtout avec l'absence de formateur disponible avec la "
+            f"{prefix} : le reliquat coïncide surtout avec l'absence d'enseignant disponible avec la "
             "spécialité requise sur les créneaux où une salle du pool était encore libre ; vérifiez "
-            "affectations au groupe et référentiel formateurs."
+            "affectations au groupe et référentiel des enseignants."
         )
 
     if only == "salles":
@@ -303,6 +303,6 @@ def raison_echec_planning_partielle_reliquat(
         )
 
     return (
-        f"{prefix} : le reliquat ne trouve pas de créneau (salle, formateur ou autre contrainte) ; "
+        f"{prefix} : le reliquat ne trouve pas de créneau (salle, enseignant ou autre contrainte) ; "
         "voir le détail des compteurs ci-dessous."
     )

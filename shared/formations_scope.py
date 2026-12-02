@@ -51,11 +51,7 @@ def module_rup_id_pour_utilisateur(user: UserLike) -> Optional[int]:
         return None
     from apps.formations.models import ResponsableUnitePedagogique
 
-    return (
-        ResponsableUnitePedagogique.objects.filter(user=user)
-        .values_list("module_id", flat=True)
-        .first()
-    )
+    return ResponsableUnitePedagogique.objects.filter(user=user).values_list("module_id", flat=True).first()
 
 
 def modules_up_ids_pour_utilisateur(user: UserLike) -> frozenset[int]:
@@ -123,6 +119,46 @@ def get_formation_pour_utilisateur(user: UserLike, pk: int, *, queryset: QuerySe
     return get_object_or_404(qs, pk=pk)
 
 
+def queryset_formations_entieres(user: UserLike) -> QuerySet:
+    """Formations visibles dans leur totalité, notamment pour les écritures globales d'un groupe."""
+    qs = queryset_formations(user)
+    if utilisateur_voit_toutes_les_formations(user):
+        return qs
+    if utilisateur_est_gestionnaire(user):
+        return qs.filter(responsable_id=user.pk)
+    return qs.none()
+
+
+def get_formation_entiere_pour_utilisateur(user: UserLike, pk: int, *, queryset: QuerySet | None = None):
+    """Formation intégralement accessible ; la permission métier reste à vérifier."""
+    entieres = queryset_formations_entieres(user)
+    qs = entieres if queryset is None else queryset.filter(pk__in=entieres.values("pk"))
+    return get_object_or_404(qs, pk=pk)
+
+
+def queryset_seances(user: UserLike, *, base: QuerySet | None = None) -> QuerySet:
+    """Séances visibles : formations entières du gestionnaire et module du RUP.
+
+    Les deux périmètres s'additionnent pour un utilisateur cumulant les rôles.
+    La permission Django de lecture ou écriture reste à vérifier par la vue.
+    """
+    from apps.seances.models import Seance
+
+    qs = base if base is not None else Seance.objects.all()
+    if utilisateur_voit_toutes_les_formations(user):
+        return qs
+    if not user or not getattr(user, "is_authenticated", False):
+        return qs.none()
+    filtre = Q(pk__in=[])
+    if utilisateur_est_gestionnaire(user):
+        filtre |= Q(groupe__formation__responsable_id=user.pk)
+    if utilisateur_est_rup(user):
+        module_id = module_rup_id_pour_utilisateur(user)
+        if module_id:
+            filtre |= Q(groupe__formation_id__in=queryset_formations(user).values("pk"), module_id=module_id)
+    return qs.filter(filtre)
+
+
 def queryset_groupes(user: UserLike, *, base: QuerySet | None = None) -> QuerySet:
     """QuerySet des groupes dont la formation est accessible par l'utilisateur."""
     from apps.groupes.models import Groupe
@@ -134,6 +170,14 @@ def queryset_groupes(user: UserLike, *, base: QuerySet | None = None) -> QuerySe
         return qs.none()
     formation_ids = queryset_formations(user).values_list("pk", flat=True)
     return qs.filter(formation_id__in=formation_ids)
+
+
+def queryset_groupes_entiers(user: UserLike, *, base: QuerySet | None = None) -> QuerySet:
+    """Groupes des formations entièrement accessibles, pour les opérations globales au groupe."""
+    from apps.groupes.models import Groupe
+
+    qs = base if base is not None else Groupe.objects.all()
+    return qs.filter(formation_id__in=queryset_formations_entieres(user).values("pk"))
 
 
 def get_groupe_pour_utilisateur(user: UserLike, groupe_pk: int, *, queryset: QuerySet | None = None):

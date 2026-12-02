@@ -4,9 +4,21 @@
 
 {% block extra_css %}
 <style>
+  .modules-table-wrap {
+    max-height: 420px;
+    overflow: auto;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+  }
   .modules-table {
     table-layout: fixed;
     width: 100%;
+  }
+  .modules-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #f8fafc;
   }
   .modules-table th,
   .modules-table td {
@@ -53,9 +65,19 @@
 <div class="container-fluid px-4">
 
   <!-- En-tête -->
-  <div class="mb-4">
-    <h1 class="fw-bold" style="font-size:1.9rem;color:#0f172a;">Paramétrage &amp; référentiels</h1>
-    <p class="text-muted mb-0">Configurez tous les éléments réutilisables de l'application.</p>
+  <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-4">
+    <div>
+      <h1 class="fw-bold" style="font-size:1.9rem;color:#0f172a;">Paramétrage &amp; référentiels</h1>
+      <p class="text-muted mb-0">Configurez tous les éléments réutilisables de l'application.</p>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+      <a href="{% url 'injs_lmd:referentiel_dashboard' %}" class="btn btn-primary rounded-pill px-3">
+        <i class="bi bi-mortarboard-fill me-1"></i>Référentiels INJS-LMD &amp; Géofencing Salles
+      </a>
+      <a href="{% url 'injs_lmd:sync_dashboard' %}" class="btn btn-outline-primary rounded-pill px-3">
+        <i class="bi bi-qr-code-scan me-1"></i>Synchronisation Présences QR
+      </a>
+    </div>
   </div>
 
   <!-- Messages -->
@@ -92,8 +114,8 @@
     <div class="col-6 col-md-3">
       <div class="card text-center border-0 shadow-sm h-100" style="border-left:4px solid #f59e0b !important;">
         <div class="card-body py-3">
-          <div class="fs-2 fw-bold" style="color:#f59e0b;">{{ ctx.stats.nb_grades }}</div>
-          <div class="small text-muted">Grades</div>
+          <div class="fs-2 fw-bold" style="color:#f59e0b;">{{ ctx.stats.nb_niveaux_academiques_actifs }}</div>
+          <div class="small text-muted">Niveaux académiques actifs</div>
         </div>
       </div>
     </div>
@@ -213,12 +235,12 @@
   </div>
 
   <!-- ─── Section 2 : Modules ────────────────────────────────────────── -->
-  <div class="card shadow-sm mb-4">
+  <div id="modules" class="card shadow-sm mb-4" style="scroll-margin-top: 5rem;">
     <div class="card-header py-3 px-4" style="background:linear-gradient(135deg,#0a2540,#0284c7);color:white;">
       <h5 class="mb-0"><i class="bi bi-journal-bookmark-fill me-2"></i>Modules</h5>
     </div>
     <div class="card-body">
-      <div class="table-responsive mb-4">
+      <div class="table-responsive mb-4 modules-table-wrap">
         <table class="table table-hover align-middle mb-0 modules-table">
           <thead class="table-light">
             <tr>
@@ -232,22 +254,46 @@
           <tbody>
             {% for module in ctx.modules %}
             <tr>
-              <td class="px-3 fw-semibold" style="color:#0f172a;">{{ module.titre }}</td>
+              <td class="px-3 fw-semibold" style="color:#0f172a;">
+                {{ module.titre }}
+                {% if not module.actif %}<span class="badge bg-secondary ms-1">Inactif</span>{% endif %}
+              </td>
               {% for tf in ctx.types_formation %}
               <td class="text-center">
                 <div class="modules-badges justify-content-center">
                   {% for assoc in module.type_associations.all %}
                     {% if assoc.type_formation_id == tf.pk %}
-                      <span class="badge bg-info bg-opacity-10 text-info fw-semibold">
-                        {% if assoc.grade_cible %}{{ assoc.grade_cible }} : {% else %}Tous grades : {% endif %}{{ assoc.volume_horaire_defaut }}h
+                      <span class="badge bg-secondary bg-opacity-10 text-secondary fw-semibold">
+                        Niveau administratif {% if assoc.grade_cible %}{{ assoc.grade_cible }}{% else %}— tous{% endif %} (historique) : {{ assoc.volume_horaire_defaut }}h
                       </span>
+                      {% if perms.parametrage.delete_moduletypeformation %}
                       <form method="post" action="{% url 'parametrage:module_dissocier' assoc.pk %}" class="d-inline"
-                            data-confirm="Retirer cette association module/type ?">
+                            data-confirm="Retirer cette association historique par niveau administratif ?">
                         {% csrf_token %}
-                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger" title="Retirer">
+                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger" aria-label="Retirer {{ module.titre }} / {{ tf.code }} / niveau administratif {% if assoc.grade_cible %}{{ assoc.grade_cible }}{% else %}tous{% endif %} historique">
                           <i class="bi bi-x-circle-fill"></i>
                         </button>
                       </form>
+                      {% endif %}
+                    {% endif %}
+                  {% endfor %}
+                  {% for assoc in module.niveau_associations.all %}
+                    {% if assoc.type_formation_id == tf.pk %}
+                      <span class="badge bg-info bg-opacity-10 text-info fw-semibold">
+                        {% if assoc.semestre_id %}Niveau {{ assoc.semestre.niveau.code }} / {{ assoc.semestre.code }}{% if not assoc.semestre.actif or not assoc.semestre.niveau.actif %} (inactif){% endif %}
+                        {% elif assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% if not assoc.niveau.actif %} (inactif){% endif %} / Tous semestres
+                        {% else %}Niveau — tous{% endif %} : {{ assoc.volume_horaire_defaut }}h
+                      </span>
+                      {% if perms.parametrage.delete_moduletypeformation %}
+                      <form method="post" action="{% url 'parametrage:module_niveau_dissocier' assoc.pk %}" class="d-inline"
+                            data-confirm="Retirer cette association par niveau ou semestre INJS ?">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-link btn-sm p-0 text-danger"
+                                aria-label="Retirer {{ module.titre }} / {{ tf.code }} / {% if assoc.semestre_id %}{{ assoc.semestre.code }}{% elif assoc.niveau_id %}{{ assoc.niveau.code }}{% else %}tous niveaux et semestres{% endif %}">
+                          <i class="bi bi-x-circle-fill"></i>
+                        </button>
+                      </form>
+                      {% endif %}
                     {% endif %}
                   {% endfor %}
                 </div>
@@ -256,12 +302,18 @@
               <td>
                 <div class="modules-badges">
                   {% for assoc in module.type_associations.all %}
-                    <span class="badge rounded-pill modules-dispo-badge" style="background:#eff6ff;color:#1d4ed8;">
-                      {{ assoc.type_formation.code }} / {{ assoc.grade_cible|default:"Tous grades" }}
+                    <span class="badge rounded-pill modules-dispo-badge" style="background:#f1f5f9;color:#475569;">
+                      {{ assoc.type_formation.code }} / Niveau administratif {{ assoc.grade_cible|default:"— tous" }} (historique)
                     </span>
-                  {% empty %}
-                    <span class="text-muted small">—</span>
                   {% endfor %}
+                  {% for assoc in module.niveau_associations.all %}
+                    <span class="badge rounded-pill modules-dispo-badge" style="background:#eff6ff;color:#1d4ed8;">
+                      {{ assoc.type_formation.code }} / {% if assoc.semestre_id %}Niveau {{ assoc.semestre.niveau.code }} / {{ assoc.semestre.code }}{% elif assoc.niveau_id %}Niveau {{ assoc.niveau.code }}{% else %}Niveau — tous{% endif %}
+                    </span>
+                  {% endfor %}
+                  {% if not module.type_associations.all and not module.niveau_associations.all %}
+                    <span class="text-muted small">—</span>
+                  {% endif %}
                 </div>
               </td>
             </tr>
@@ -271,89 +323,218 @@
           </tbody>
         </table>
       </div>
+      <p class="small text-muted mb-4">
+        « Niveau — tous » couvre tous les niveaux et semestres INJS, y compris ceux ajoutés plus tard.
+        Les badges « Niveau administratif … (historique) » désignent des règles distinctes, non converties automatiquement.
+      </p>
 
-      <div class="row g-3 border-top pt-3">
-        <div class="col-12 col-md-5">
-          <h6 class="fw-semibold mb-2 text-muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.5px;">
-            Ajouter un module
-          </h6>
-          <form method="post" action="{% url 'parametrage:module_create' %}" class="d-flex gap-2">
-            {% csrf_token %}
-            {{ module_form.titre }}
-            <button type="submit" class="btn btn-primary text-nowrap px-3">+ Ajouter</button>
-          </form>
-        </div>
-        <div class="col-12 col-md-7">
-          <h6 class="fw-semibold mb-2 text-muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.5px;">
-            Associer un module à un type
-          </h6>
-          <form method="post" action="{% url 'parametrage:module_associer' %}" class="d-flex flex-wrap align-items-start gap-2">
-            {% csrf_token %}
-            {{ module_type_form.module }}
-            {{ module_type_form.type_formation }}
-            <div class="border rounded px-2 py-1 bg-white" style="min-width:220px;">
-              <div class="small fw-semibold text-muted mb-1">Grades concernés</div>
-              <div class="d-flex flex-wrap gap-2">
-                {% for choice in module_type_form.grade_cible %}
-                  <div class="form-check form-check-inline m-0">
-                    {{ choice.tag }}
-                    <label class="form-check-label small ms-1" for="{{ choice.id_for_label }}">
-                      {{ choice.choice_label }}
-                    </label>
-                  </div>
-                {% endfor %}
-              </div>
-              <small class="text-muted d-block mt-1" style="font-size:.7rem;">
-                Coche « Tous grades » ou plusieurs grades : une association sera créée pour chacun.
-              </small>
+      <form method="post" action="{% url 'parametrage:module_associer' %}" autocomplete="off" id="module-association-form">
+        {% csrf_token %}
+        <input type="hidden" name="association_mode" value="niveaux">
+        <div class="row g-3 border-top pt-3">
+          <div class="col-12 col-md-5">
+            <h6 class="fw-semibold mb-2 text-muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.5px;">
+              Ajouter un module
+            </h6>
+            <div id="modules-reference-search-wrap" class="mb-2" hidden>
+              <label for="modules-reference-search" class="form-label small fw-semibold mb-1">Rechercher dans le référentiel</label>
+              <input type="search" id="modules-reference-search" class="form-control" autocomplete="off"
+                     placeholder="Rechercher un module INJS" aria-controls="{{ module_type_form.module.id_for_label }}">
             </div>
-            <div style="width:100px">{{ module_type_form.volume_horaire_defaut }}</div>
-            <button type="submit" class="btn btn-outline-primary text-nowrap px-3">Associer</button>
-          </form>
+            <label for="{{ module_type_form.module.id_for_label }}" class="form-label small fw-semibold mb-1">Module du référentiel</label>
+            {{ module_type_form.module }}
+            <small id="modules-reference-status" class="text-muted d-block mt-1" role="status" aria-live="polite">
+              {{ ctx.stats.nb_modules_actifs }} module{{ ctx.stats.nb_modules_actifs|pluralize }} actif{{ ctx.stats.nb_modules_actifs|pluralize }} disponible{{ ctx.stats.nb_modules_actifs|pluralize }}.
+            </small>
+            <small id="modules-reference-help" class="text-muted d-block mt-1">
+              Source :
+              {% if perms.referentiels.view_module %}
+              <a href="{% url 'referentiels:module_list' %}">Référentiels → Modules</a>.
+              {% else %}Référentiels → Modules.{% endif %}
+              {% if not ctx.stats.nb_modules_actifs %}Aucun module actif : vérifiez le référentiel.{% endif %}
+            </small>
+          </div>
+          <div class="col-12 col-md-7">
+            <h6 class="fw-semibold mb-2 text-muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.5px;">
+              Associer un module à un type
+            </h6>
+            <div class="d-flex flex-wrap align-items-end gap-2">
+              <div class="flex-grow-1" style="min-width:180px;">
+                <label for="{{ module_type_form.type_formation.id_for_label }}" class="form-label small fw-semibold mb-1">Type de formation</label>
+                {{ module_type_form.type_formation }}
+              </div>
+              <div class="flex-grow-1" style="min-width:260px;">
+              <fieldset class="border rounded px-2 py-1 bg-white" aria-describedby="niveaux-association-help">
+                <legend class="small fw-semibold text-muted mb-1 float-none w-auto">Niveaux académiques INJS concernés</legend>
+                <div class="d-flex flex-wrap gap-2">
+                  {% for choice in module_type_form.niveaux_cibles %}
+                    <div class="form-check form-check-inline m-0">
+                      {{ choice.tag }}
+                      <label class="form-check-label small ms-1" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+                    </div>
+                  {% endfor %}
+                </div>
+                <small id="niveaux-association-help" class="text-muted d-block mt-1" style="font-size:.7rem;">
+                  Cochez un ou plusieurs niveaux actifs. « Tous les niveaux » ou aucun choix : aucune restriction,
+                  y compris pour les niveaux ajoutés plus tard.
+                  {% if not ctx.stats.nb_niveaux_academiques_actifs %}Aucun niveau actif n'est disponible : vérifiez le référentiel INJS.{% endif %}
+                </small>
+              </fieldset>
+              <fieldset class="border rounded px-2 py-1 mt-2 bg-white" aria-describedby="semestres-association-help">
+                <legend class="small fw-semibold text-muted mb-1 float-none w-auto">Semestres</legend>
+                <div class="d-flex flex-wrap gap-2">
+                  {% for choice in module_type_form.semestres_cibles %}
+                    <div class="form-check form-check-inline m-0">
+                      {{ choice.tag }}
+                      <label class="form-check-label small ms-1" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+                    </div>
+                  {% endfor %}
+                </div>
+                <small id="semestres-association-help" class="text-muted d-block mt-1" style="font-size:.7rem;">
+                  Choisissez au moins un semestre pour chaque niveau coché. « Tous les semestres » ou aucun choix :
+                  aucune restriction de semestre, y compris pour les prochains semestres du référentiel.
+                  {% if module_type_form.fields.semestres_cibles.choices|length == 1 %}Aucun semestre actif associé à un niveau actif n'est disponible.{% endif %}
+                </small>
+              </fieldset>
+              </div>
+              <div style="width:120px;">
+                <label for="{{ module_type_form.volume_horaire_defaut.id_for_label }}" class="form-label small fw-semibold mb-1">Volume (h)</label>
+                {{ module_type_form.volume_horaire_defaut }}
+              </div>
+              <button type="submit" class="btn btn-primary text-nowrap px-3"
+                      {% if not perms.parametrage.add_moduletypeformation or not ctx.stats.nb_modules_actifs %}disabled{% endif %}>
+                + Ajouter et associer
+              </button>
+            </div>
+            <small class="text-muted d-block mt-2">
+              Le module existe déjà dans le référentiel : aucune copie n'est créée. Les niveaux et semestres proviennent du
+              {% if perms.injs_lmd.view_niveauref %}<a href="{% url 'injs_lmd:referentiel_dashboard' %}#niveaux-academiques">référentiel INJS-LMD</a>{% else %}référentiel INJS-LMD{% endif %}
+              {% if perms.injs_lmd.view_semestreref %}(<a href="{% url 'injs_lmd:referentiel_dashboard' %}#semestres">semestres</a>){% endif %}.
+              Une règle par semestre prime sur une règle par niveau, puis sur la règle générale. Les anciennes règles restent actives :
+              retirez une règle « Tous semestres » si vous souhaitez limiter le module à certains semestres.
+              Renseignez le niveau de la formation et le semestre de sa période pour utiliser une association ciblée.
+              Les niveaux administratifs restent distincts et leurs associations historiques sont conservées.
+              {% if not perms.parametrage.add_moduletypeformation %}Vous ne disposez pas du droit d'association.{% endif %}
+            </small>
+          </div>
         </div>
-      </div>
+      </form>
+      {{ module_type_form.semestres_niveaux|json_script:"semestres-niveaux-data" }}
+      {% if perms.parametrage.view_grade or perms.parametrage.add_grade or perms.parametrage.delete_grade %}
+      <details class="border-top mt-3 pt-3" id="grades-historiques">
+        <summary class="small fw-semibold text-muted">Gérer les niveaux administratifs historiques</summary>
+        <p class="small text-muted mt-2">Ces niveaux administratifs sont conservés pour les formations et associations historiques. Ils sont distincts des niveaux académiques INJS.</p>
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          {% for grade in ctx.grades %}
+          <div class="d-inline-flex align-items-center gap-2 rounded-pill px-3 py-1" style="background:#f8fafc;border:1px solid #e2e8f0;">
+            <span class="small fw-semibold">{{ grade.libelle }}</span>
+            {% if not grade.actif %}<span class="badge bg-secondary">Inactif</span>{% endif %}
+            {% if perms.parametrage.delete_grade %}
+            <form method="post" action="{% url 'parametrage:grade_delete' grade.pk %}" class="d-inline m-0"
+                  data-confirm="Supprimer le niveau administratif {{ grade.libelle }} ?">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-link p-0 lh-1 text-danger" aria-label="Supprimer le grade {{ grade.libelle }}">
+                <i class="bi bi-x-lg"></i>
+              </button>
+            </form>
+            {% endif %}
+          </div>
+          {% empty %}<span class="small text-muted">Aucun niveau administratif configuré.</span>{% endfor %}
+        </div>
+        {% if perms.parametrage.add_grade %}
+        <form method="post" action="{% url 'parametrage:grade_create' %}" class="d-flex gap-2 flex-wrap">
+          {% csrf_token %}
+          <div class="flex-grow-1" style="min-width:180px;">
+            <label class="visually-hidden" for="{{ grade_form.libelle.id_for_label }}">Niveau administratif historique</label>
+            {{ grade_form.libelle }}
+          </div>
+          <button type="submit" class="btn btn-sm btn-outline-secondary">Ajouter un niveau administratif</button>
+        </form>
+        {% endif %}
+        {% if perms.parametrage.add_moduletypeformation %}
+        <details class="mt-3">
+          <summary class="small fw-semibold">Associer un module à des niveaux administratifs historiques</summary>
+          <p class="small text-muted mt-2">Pour les formations existantes sans niveau académique. Ces règles ne créent pas de niveaux INJS.</p>
+          <form method="post" action="{% url 'parametrage:module_associer' %}" class="row g-2 align-items-end">
+            {% csrf_token %}
+            <input type="hidden" name="association_mode" value="grades_historiques">
+            <div class="col-md-4">
+              <label class="form-label small" for="{{ module_grade_historique_form.module.id_for_label }}">Module du référentiel</label>
+              {{ module_grade_historique_form.module }}
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small" for="{{ module_grade_historique_form.type_formation.id_for_label }}">Type de formation</label>
+              {{ module_grade_historique_form.type_formation }}
+            </div>
+            <fieldset class="col-md-3">
+              <legend class="small float-none w-auto mb-1">Niveaux administratifs</legend>
+              {% for choice in module_grade_historique_form.grade_cible %}
+              <div class="form-check form-check-inline m-0">
+                {{ choice.tag }}
+                <label class="form-check-label small" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+              </div>
+              {% endfor %}
+            </fieldset>
+            <div class="col-md-1">
+              <label class="form-label small" for="{{ module_grade_historique_form.volume_horaire_defaut.id_for_label }}">Volume (h)</label>
+              {{ module_grade_historique_form.volume_horaire_defaut }}
+            </div>
+            <div class="col-md-1"><button type="submit" class="btn btn-outline-secondary btn-sm">Associer</button></div>
+          </form>
+        </details>
+        {% endif %}
+      </details>
+      {% endif %}
     </div>
   </div>
 
-  <!-- ─── Sections 3 & 4 : Grades + Vagues côte à côte ──────────────── -->
+  <!-- ─── Sections 3 & 4 : Niveaux académiques INJS + Vagues ─────────── -->
   <div class="row g-4 mb-4">
 
-    <!-- Section 3 : Grades -->
-    <div class="col-md-6">
+    <!-- Section 3 : niveaux du référentiel INJS-LMD -->
+    <div class="col-md-6" id="niveaux-academiques" style="scroll-margin-top: 5rem;">
       <div class="card shadow-sm h-100">
         <div class="card-header py-3 px-4" style="background:linear-gradient(135deg,#b45309,#f59e0b);color:white;">
-          <h5 class="mb-0"><i class="bi bi-person-badge-fill me-2"></i>Grades</h5>
+          <h5 class="mb-0"><i class="bi bi-mortarboard-fill me-2"></i>Niveaux académiques INJS</h5>
         </div>
         <div class="card-body">
-          <div class="d-flex flex-wrap gap-2 mb-3">
-            {% for grade in ctx.grades %}
+          <p class="text-muted small mb-3">
+            Niveaux du référentiel INJS-LMD, utilisés dans les dossiers académiques et les qualifications des formations.
+          </p>
+          <div class="d-flex flex-wrap gap-2 mb-3" aria-label="Niveaux académiques du référentiel INJS">
+            {% for niveau in ctx.niveaux_academiques %}
             <div class="d-inline-flex align-items-center gap-2 rounded-pill px-3 py-2"
                  style="background:#fff7ed;border:1px solid #fed7aa;">
-              <span class="fw-semibold" style="color:#92400e;font-size:.9rem;">{{ grade.libelle }}</span>
-              {% if not grade.actif %}
-              <span class="badge bg-secondary" style="font-size:.65rem;">inactif</span>
+              <span class="fw-bold" style="color:#92400e;font-size:.9rem;">{{ niveau.code }}</span>
+              <span class="small" style="color:#92400e;">{{ niveau.libelle }}</span>
+              {% if not niveau.actif %}
+              <span class="badge bg-secondary">Inactif</span>
               {% endif %}
-              <form method="post" action="{% url 'parametrage:grade_delete' grade.pk %}" class="d-inline m-0 p-0"
-                    data-confirm="Supprimer le grade {{ grade.libelle }} ?">
-                {% csrf_token %}
-                <button type="submit" class="btn btn-link p-0 lh-1 text-danger"
-                        title="Supprimer" style="font-size:.75rem;">
-                  <i class="bi bi-x-lg"></i>
-                </button>
-              </form>
             </div>
             {% empty %}
-            <p class="text-muted small">Aucun grade configuré.</p>
+            <p class="text-muted small mb-0">Aucun niveau académique dans le référentiel INJS-LMD.</p>
             {% endfor %}
           </div>
-          <form method="post" action="{% url 'parametrage:grade_create' %}" class="d-flex gap-2">
-            {% csrf_token %}
-            <div style="flex:1;">
-              {{ grade_form.libelle }}
-            </div>
-            <button type="submit" class="btn btn-warning text-nowrap fw-semibold px-3">+ Ajouter</button>
-          </form>
-          <small class="text-muted d-block mt-2">💡 Les grades sont triés automatiquement par ordre d'ajout (A, B, C, D...). Exemple : A3, A4, B3, B4, C3</small>
+          {% if ctx.niveaux_academiques and not ctx.stats.nb_niveaux_academiques_actifs %}
+          <p class="text-muted small">Aucun niveau n'est actif dans le référentiel.</p>
+          {% endif %}
+          <div class="d-flex gap-2 flex-wrap">
+            <a class="btn btn-outline-warning fw-semibold" href="{% url 'injs_lmd:referentiel_dashboard' %}#niveaux-academiques">
+              Voir le référentiel
+            </a>
+            {% if user.is_staff %}
+              {% if perms.injs_lmd.view_niveauref or perms.injs_lmd.change_niveauref %}
+              <a class="btn btn-outline-secondary" href="{% url 'admin:injs_lmd_niveauref_changelist' %}">Gérer les niveaux</a>
+              {% endif %}
+              {% if perms.injs_lmd.add_niveauref %}
+              <a class="btn btn-warning fw-semibold" href="{% url 'admin:injs_lmd_niveauref_add' %}">+ Ajouter un niveau</a>
+              {% endif %}
+            {% endif %}
+          </div>
+          <small class="text-muted d-block mt-2">
+            Source unique : Référentiels INJS-LMD &amp; Synchronisation Présences QR. Les niveaux inactifs
+            ne sont pas proposés dans les formulaires académiques.
+          </small>
         </div>
       </div>
     </div>
@@ -733,14 +914,14 @@
               <p class="text-muted small mb-3">Règles qui limitent la génération des séances pour cette formation.</p>
               <div class="row g-3">
                 <div class="col-md-4 col-6">
-                  <label class="form-label fw-semibold small">Max auditeurs / groupe</label>
+                  <label class="form-label fw-semibold small">Max étudiants / groupe</label>
                   {{ parametre_formation_form.max_auditeurs_groupe_defaut }}
                 </div>
                 <div class="col-md-8 col-6">
                   <div class="form-check mt-4">
                     {{ parametre_formation_form.groupes_auto_mixage_grades }}
                     <label class="form-check-label small" for="{{ parametre_formation_form.groupes_auto_mixage_grades.id_for_label }}">
-                      Mixage des grades dans un groupe (génération auto)
+                      Mixage des niveaux dans un groupe (génération auto)
                     </label>
                   </div>
                 </div>
@@ -874,7 +1055,7 @@
         {% endif %}
         <div class="row g-4">
           <div class="col-md-4 col-6">
-            <label class="form-label fw-semibold small">Max auditeurs / groupe</label>
+            <label class="form-label fw-semibold small">Max étudiants / groupe</label>
             {{ parametre_defaut_form.max_auditeurs_groupe_defaut }}
           </div>
           <div class="col-md-4 col-6">
@@ -889,7 +1070,7 @@
             <div class="form-check">
               {{ parametre_defaut_form.groupes_auto_mixage_grades }}
               <label class="form-check-label small" for="{{ parametre_defaut_form.groupes_auto_mixage_grades.id_for_label }}">
-                Mixage des grades (génération auto des groupes)
+                Mixage des niveaux (génération auto des groupes)
               </label>
             </div>
           </div>
@@ -1128,6 +1309,74 @@
 
 {% block extra_js %}
 <script>
+  (function () {
+    const wrap = document.getElementById("modules-reference-search-wrap");
+    const search = document.getElementById("modules-reference-search");
+    const select = document.getElementById("id_module");
+    const status = document.getElementById("modules-reference-status");
+    if (!wrap || !search || !select || !status || !select.options.length) return;
+
+    // Le select reste utilisable sans JavaScript. La recherche filtre uniquement
+    // les options fournies par le référentiel, sans utiliser l'autocomplétion du navigateur.
+    const placeholder = select.options[0].cloneNode(true);
+    const modules = Array.from(select.options).slice(1).map((option) => option.cloneNode(true));
+    const normaliser = (text) => (text || "").normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().trim();
+
+    wrap.hidden = false;
+    search.addEventListener("input", function () {
+      const query = normaliser(search.value);
+      const previous = select.value;
+      const matching = modules.filter((option) => normaliser(option.textContent).includes(query));
+
+      while (select.options.length) select.remove(0);
+      select.add(placeholder.cloneNode(true));
+      matching.forEach((option) => select.add(option.cloneNode(true)));
+      select.value = matching.some((option) => option.value === previous) ? previous : "";
+
+      if (!matching.length) {
+        status.textContent = "Aucun module ne correspond à votre recherche.";
+      } else {
+        const suffix = matching.length > 1 ? "s" : "";
+        status.textContent = matching.length + " module" + suffix + " actif" + suffix + " disponible" + suffix + ".";
+      }
+    });
+  })();
+
+  (function () {
+    const form = document.getElementById("module-association-form");
+    const donnees = document.getElementById("semestres-niveaux-data");
+    if (!form || !donnees) return;
+    const niveauxParSemestre = JSON.parse(donnees.textContent);
+    const niveaux = Array.from(form.querySelectorAll('input[name="niveaux_cibles"]'));
+    const semestres = Array.from(form.querySelectorAll('input[name="semestres_cibles"]'));
+    const tous = "__ALL__";
+
+    function selectionExclusive(caseModifiee, cases) {
+      if (!caseModifiee.checked) return;
+      cases.forEach((caseOption) => {
+        if (caseOption !== caseModifiee && (caseModifiee.value === tous || caseOption.value === tous)) {
+          caseOption.checked = false;
+        }
+      });
+    }
+    function filtrerSemestres() {
+      const selection = niveaux.filter((n) => n.checked && n.value !== tous).map((n) => n.value);
+      const restreint = selection.length > 0 && !niveaux.some((n) => n.checked && n.value === tous);
+      semestres.forEach((s) => {
+        if (s.value === tous) return;
+        s.disabled = restreint && !selection.includes(niveauxParSemestre[s.value]);
+        if (s.disabled) s.checked = false;
+      });
+    }
+    niveaux.forEach((n) => n.addEventListener("change", () => {
+      selectionExclusive(n, niveaux);
+      filtrerSemestres();
+    }));
+    semestres.forEach((s) => s.addEventListener("change", () => selectionExclusive(s, semestres)));
+    filtrerSemestres();
+  })();
+
   (function () {
     const input = document.getElementById("salles-search-input");
     const table = document.getElementById("salles-table");

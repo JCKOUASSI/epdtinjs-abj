@@ -127,7 +127,7 @@ class AuditeurService:
         """
         auditeur = self._repo.get_by_id(pk)
         if auditeur is None:
-            raise ValueError(f"Auditeur {pk} introuvable.")
+            raise ValueError(f"Étudiant {pk} introuvable.")
         auditeur.nom = nom.strip().upper()
         auditeur.prenom = prenom.strip()
         auditeur.genre = genre.strip()
@@ -152,7 +152,7 @@ class AuditeurService:
         from apps.formations.models import Inscription
 
         if Inscription.objects.filter(auditeur_id=pk).exists():
-            raise ValueError("Cet auditeur est inscrit à un ou plusieurs modules.")
+            raise ValueError("Cet étudiant est inscrit à un ou plusieurs modules.")
         self._repo.delete(pk)
 
     def _inscrire_nouveaux_a_formation(self, matricules: list[str], formation_id: int) -> tuple[int, list[str]]:
@@ -188,8 +188,8 @@ class AuditeurService:
 
         if not inscriptions:
             warn = (
-                "Aucune inscription n'a été créée : vérifiez les grades des lignes importées "
-                "et les grades cibles des modules de la formation."
+                "Aucune inscription n'a été créée : vérifiez les niveaux des lignes importées "
+                "et les niveaux cibles des modules de la formation."
             )
             return 0, [warn] if auditeurs else []
 
@@ -275,6 +275,8 @@ class AuditeurService:
             "categorie_corps": "categorie",
             "cat_corps": "categorie",
             "grade": "grade",
+            "niveau": "grade",
+            "niveaux": "grade",
             "concours": "libelle_concours",
             "libelle_concours": "libelle_concours",
             "type_concours": "type_concours",
@@ -382,7 +384,7 @@ class AuditeurService:
 
             grade = _val(row, "grade").upper()
             if grade and grade not in grades_valides:
-                report.erreurs.append(f"Ligne {idx_label + 2} : grade '{grade}' non reconnu.")
+                report.erreurs.append(f"Ligne {idx_label + 2} : niveau '{grade}' non reconnu.")
                 report.nb_ignores += 1
                 continue
 

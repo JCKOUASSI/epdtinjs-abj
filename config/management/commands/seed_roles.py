@@ -47,6 +47,7 @@ PARAMETRAGE_MODELS = [
     ("parametrage", "parametregeneral"),
     ("parametrage", "parametreformation"),
     ("parametrage", "moduletypeformation"),
+    ("parametrage", "moduletypeformationniveau"),
     ("parametrage", "jourferie"),
     ("parametrage", "periodedisponibilitesite"),
 ]

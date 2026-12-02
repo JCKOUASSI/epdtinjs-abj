@@ -1,0 +1,1019 @@
+#!/usr/bin/python3
+"""Candidat V2 à revoir, non validé : l'option de suite est bloquée.
+
+La branche d'exécution est volontairement bloquée dans ce fichier inchangé. Le mode
+sans import reste une proposition à revoir, pas une autorisation de l'exécuter
+dans INJS. Linux x86_64, Python système 3.11, sans root et environnement vidé.
+"""
+import sys
+
+# Vérifier les options avant les imports autres que le module intégré sys.
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    raise SystemExit("ARRÊT DU LANCEUR : Python système avec -I -B -S requis")
+
+import ctypes
+import errno
+import hashlib
+import json
+import os
+import platform
+import re
+import selectors
+import signal
+import stat
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+# Seules ces 11 entrées sont acceptées dans le backend synthétique fourni.
+COMMUN = {
+    "edts/moteur/contrat_syget_pur.py": (6011, "d71addc5bc5cf9aa847a5434a41b323a5463870c86cde1f0233fa9c973fe6734"),
+    "edts/tests/fixtures/syget/annulation.json": (2322, "58554aacb337a41256188d237545e6c3b6c0f011f0d3932d3e265f301a99d585"),
+    "edts/tests/fixtures/syget/cloture.json": (2367, "a7654eef1ec3088e94b7d7c9be4991d18b77ef2aea3b784799736cf5ae6dc89d"),
+    "edts/tests/fixtures/syget/depublication.json": (2367, "8915cfd2d2ac49106d552e4bb51791a8ae1b324b97a299f062da358e0e90bc2e"),
+    "edts/tests/fixtures/syget/manifeste.json": (1487, "b530de482f5748fa5a2e955896fa2fa416b8bf9a23cedcdca26a1ca36411a748"),
+    "edts/tests/fixtures/syget/manifeste_cycle.json": (1971, "bbc4d00abca4f21223745b1320c37779f32ea33367256efc7245ca353797b1f3"),
+    "edts/tests/fixtures/syget/modification.json": (2364, "3635c346ff36dcd165e83b751f4a6db1697a96b18b43d1aca3649013aa1e7539"),
+    "edts/tests/fixtures/syget/publication.json": (2361, "1d43556fa0890221c93b014bf33947e96708a84874a7968885e796468da81773"),
+    "edts/tests/fixtures/syget/reprogrammation.json": (2405, "a1b9400d40c8c9248979b009f91ac915cb6f5f287348d732548fefa5b358ad50"),
+    "edts/tests/fixtures/syget/republication.json": (2361, "5759d3df6186faadb2f8c7109219f6714cfd7ac08cc6794f9d04b0dd29c5a162"),
+}
+REFERENCES = {
+    "recu": (42414, "c294776401157340775c6b8f290b3343fb76c20988ec0f9df7b0e88d1085b7c1", 29),
+    "proposition": (63767, "d5f64e1d769e8ac9f3143ffa80964368177d8f984d085604624817cad7dff738", 39),
+}
+TEST_PATH = "edts/tests/test_contrat_syget_pur.py"
+# Blocage volontaire du fichier inchangé, pas une frontière de sécurité :
+# le vérificateur prépare des variantes au manifeste entièrement fictif.
+AUTORISER_EXECUTION_SUITE = False
+
+# Le code ci-dessous est le contrôleur exécuté en PID 1 après chroot. Il ne
+# charge aucun module edts avant d'avoir terminé ses contrôles dans ce processus.
+WORKER_CORE = r'''import sys
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    print("ECHEC_AVANT_OU_PENDANT_SUITE : options Python inattendues", file=sys.stderr, flush=True)
+    raise SystemExit(90)
+import collections.abc
+import ctypes
+import difflib
+import errno
+import hashlib
+import hmac
+import importlib
+import io
+import json
+import math
+import os
+import pathlib
+import platform
+import pprint
+import re
+import resource
+import stat
+import traceback
+import unittest
+import uuid
+
+
+def fail(message):
+    print("ECHEC_AVANT_OU_PENDANT_SUITE : " + message, file=sys.stderr, flush=True)
+    raise SystemExit(90)
+
+
+if len(sys.argv) != 5:
+    fail("paramètres du contrôleur inattendus")
+mode, reference, namespaces_arg, canari_exterieur = sys.argv[1:]
+if mode not in ("verifier", "executer") or reference not in REFERENCES:
+    fail("mode ou référence inconnu")
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    fail("options Python -I -B -S requises, sans optimisation")
+if platform.system() != "Linux" or platform.machine() != "x86_64" or sys.version_info[:2] != (3, 11):
+    fail("plateforme ou interpréteur inattendu")
+if os.getpid() != 1 or os.getuid() != 0 or os.geteuid() != 0:
+    fail("PID 1 et utilisateur mappé du namespace requis")
+if set(os.environ) != {"PATH", "LC_ALL"} or os.environ["PATH"] != "/usr/bin:/bin" or os.environ["LC_ALL"] != "C":
+    fail("environnement du contrôleur inattendu")
+
+# Ce crochet est un garde complémentaire, pas la frontière de sécurité.
+permission_import_edts = False
+def garde_import(event, args):
+    if event != "import" or not args:
+        return
+    racine = str(args[0]).split(".", 1)[0]
+    if racine in {"django", "sqlite3", "_sqlite3"} or (racine == "edts" and not permission_import_edts):
+        raise ImportError("import de projet interdit avant les contrôles ou module interdit")
+sys.addaudithook(garde_import)
+if any(n == "edts" or n.startswith("edts.") or n == "django" or n.startswith("django.") or n in {"sqlite3", "_sqlite3"} for n in sys.modules):
+    fail("module projet ou module interdit déjà chargé")
+
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+libc.prctl.restype = ctypes.c_int
+libc.umount2.argtypes = (ctypes.c_char_p, ctypes.c_int)
+libc.umount2.restype = ctypes.c_int
+libc._exit.argtypes = (ctypes.c_int,)
+
+def verifier_signal_parent():
+    valeur = ctypes.c_int(-1)
+    if libc.prctl(2, ctypes.byref(valeur), 0, 0, 0) != 0 or valeur.value != 9:  # PR_GET_PDEATHSIG, SIGKILL
+        fail("signal de mort du parent du contrôleur absent")
+
+verifier_signal_parent()
+sec = ctypes.CDLL("libseccomp.so.2", use_errno=True)
+sec.seccomp_init.argtypes = (ctypes.c_uint32,)
+sec.seccomp_init.restype = ctypes.c_void_p
+sec.seccomp_syscall_resolve_name.argtypes = (ctypes.c_char_p,)
+sec.seccomp_syscall_resolve_name.restype = ctypes.c_int
+sec.seccomp_rule_add.argtypes = (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint)
+sec.seccomp_rule_add.restype = ctypes.c_int
+sec.seccomp_load.argtypes = (ctypes.c_void_p,)
+sec.seccomp_load.restype = ctypes.c_int
+sec.seccomp_release.argtypes = (ctypes.c_void_p,)
+
+class Comparaison(ctypes.Structure):
+    _fields_ = [("arg", ctypes.c_uint), ("op", ctypes.c_int), ("a", ctypes.c_uint64), ("b", ctypes.c_uint64)]
+sec.seccomp_rule_add_array.argtypes = (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint, ctypes.POINTER(Comparaison))
+sec.seccomp_rule_add_array.restype = ctypes.c_int
+
+for nom, valeur in ((resource.RLIMIT_NOFILE, 64), (resource.RLIMIT_FSIZE, 0),
+                    (resource.RLIMIT_CORE, 0), (resource.RLIMIT_CPU, 20),
+                    (resource.RLIMIT_AS, 512 * 1024 * 1024)):
+    try:
+        resource.setrlimit(nom, (valeur, valeur))
+    except (ValueError, OSError) as exc:
+        fail("limite système impossible : " + str(exc))
+    if resource.getrlimit(nom) != (valeur, valeur):
+        fail("limite système non appliquée")
+for fd in (1, 2):
+    if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+        fail("sortie standard différente d'un tube")
+s0 = os.fstat(0)
+if not stat.S_ISCHR(s0.st_mode) or s0.st_rdev != os.makedev(1, 3):
+    fail("entrée standard différente de /dev/null")
+# Même les FD hérités supérieurs à RLIMIT_NOFILE doivent disparaître.
+if libc.syscall(436, ctypes.c_uint(3), ctypes.c_uint(0xFFFFFFFF), ctypes.c_uint(0)) != 0:
+    fail("close_range impossible : errno " + str(ctypes.get_errno()))
+for fd in (*range(3, 64), 80):
+    try:
+        os.fstat(fd)
+    except OSError as exc:
+        if exc.errno != errno.EBADF:
+            fail("vérification FD : " + str(exc))
+    else:
+        fail("descripteur supplémentaire ouvert : " + str(fd))
+
+try:
+    anciens = json.loads(namespaces_arg)
+except (TypeError, ValueError):
+    fail("identités de namespace illisibles")
+if set(anciens) != {"user", "net", "mnt", "pid", "ipc", "uts"}:
+    fail("identités de namespace incomplètes")
+nouveaux = {}
+for nom in sorted(anciens):
+    try:
+        actuel = os.readlink("/proc/self/ns/" + nom)
+    except OSError:
+        fail("identité de namespace indisponible : " + nom)
+    if actuel == anciens[nom] or ":[" not in actuel or not actuel.endswith("]"):
+        fail("namespace non distinct : " + nom)
+    nouveaux[nom] = actuel
+
+# Observation limitée à /proc/net/route : ce fichier ne recense pas toutes les
+# tables IPv4. Le test IPv6 ne retient que les lignes dont le bit RTF_UP est mis.
+try:
+    lignes4 = pathlib.Path("/proc/net/route").read_text(encoding="ascii").splitlines()
+    lignes6 = pathlib.Path("/proc/net/ipv6_route").read_text(encoding="ascii").splitlines()
+    adresses6 = pathlib.Path("/proc/net/if_inet6").read_text(encoding="ascii")
+except (OSError, UnicodeError):
+    fail("tables réseau IPv4/IPv6 indisponibles ou illisibles")
+entete4 = ["Iface", "Destination", "Gateway", "Flags", "RefCnt", "Use", "Metric", "Mask", "MTU", "Window", "IRTT"]
+# Suivant le noyau, une table sans route peut être vide ou ne contenir que l'en-tête.
+if lignes4 and (len(lignes4) != 1 or lignes4[0].split() != entete4):
+    fail("table IPv4 malformée ou route IPv4 présente")
+hexdigits = set("0123456789abcdefABCDEF")
+for ligne in lignes6:
+    c = ligne.split()
+    if len(c) != 10 or any(len(c[i]) != taille or not set(c[i]) <= hexdigits for i, taille in enumerate((32, 2, 32, 2, 32, 8, 8, 8, 8))):
+        fail("table IPv6 malformée")
+    if not c[9] or int(c[1], 16) > 128 or int(c[3], 16) > 128 or int(c[8], 16) & 1:
+        fail("route IPv6 active ou préfixe invalide")
+if adresses6:
+    fail("adresse IPv6 présente ou table d'adresses non vide")
+
+
+def montages_attendus(attendus):
+    try:
+        lignes = pathlib.Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        fail("mountinfo indisponible")
+    vus = {}
+    for ligne in lignes:
+        if " - " not in ligne:
+            fail("mountinfo malformé")
+        avant, apres = ligne.split(" - ", 1)
+        a, b = avant.split(), apres.split()
+        if len(a) < 6 or len(b) < 3:
+            fail("entrée mountinfo malformée")
+        point, options = a[4], set(a[5].split(","))
+        if point not in attendus or point in vus or not {"ro", "nosuid", "nodev"} <= options:
+            fail("montage supplémentaire, dupliqué ou non lecture seule : " + point)
+        if any(x.startswith(("shared:", "master:")) for x in a[6:]):
+            fail("propagation de montage non privée")
+        if attendus[point] is not None and b[0] != attendus[point]:
+            fail("type de montage inattendu : " + point)
+        vus[point] = True
+    if set(vus) != set(attendus):
+        fail("montage attendu absent")
+
+montages_attendus({"/": "tmpfs", "/proc": "proc", "/usr/bin/python3.11": None,
+                  "/usr/lib/python3.11": None, "/usr/lib/x86_64-linux-gnu": None})
+try:
+    status = pathlib.Path("/proc/self/status").read_text(encoding="ascii")
+    champs = dict(ligne.split(":", 1) for ligne in status.splitlines() if ":" in ligne)
+    dernier_cap = int(pathlib.Path("/proc/sys/kernel/cap_last_cap").read_text(encoding="ascii").strip())
+except (OSError, UnicodeError, ValueError):
+    fail("état du processus ou capacités indisponibles")
+if champs.get("Threads", "").strip() != "1" or not 0 <= dernier_cap <= 63:
+    fail("nombre de threads ou capacités inattendus")
+try:
+    os.stat(canari_exterieur)
+except OSError as exc:
+    if exc.errno != errno.ENOENT:
+        fail("visibilité du canari extérieur indéterminée")
+else:
+    fail("canari extérieur visible dans chroot")
+
+# Vérifier le montage en lecture seule avant la règle Landlock et seccomp.
+chemin_test = "/input/" + TEST_PATH
+try:
+    fd = os.open(chemin_test, os.O_WRONLY | os.O_TRUNC)
+except OSError as exc:
+    if exc.errno != errno.EROFS:
+        fail("refus de troncature différent de EROFS")
+else:
+    os.close(fd)
+    fail("troncature permise dans la racine")
+try:
+    os.chmod(chemin_test, 0o400)
+except OSError as exc:
+    if exc.errno != errno.EROFS:
+        fail("refus chmod différent de EROFS")
+else:
+    fail("chmod permis dans la racine")
+
+# Les modules standards et bibliothèques natives nécessaires sont préchargés.
+# MNT_DETACH retire les chemins du namespace ; les pages déjà mappées restent.
+for chemin in ("/usr/bin/python3.11", "/usr/lib/python3.11", "/usr/lib/x86_64-linux-gnu"):
+    if libc.umount2(chemin.encode("ascii"), 2) != 0:
+        fail("détachement runtime impossible : " + chemin)
+montages_attendus({"/": "tmpfs", "/proc": "proc"})
+for chemin in ("/usr/lib/python3.11", "/usr/lib/x86_64-linux-gnu"):
+    if os.listdir(chemin):
+        fail("runtime encore visible : " + chemin)
+if os.stat("/usr/bin/python3.11").st_size != 0:
+    fail("exécutable système encore visible")
+if libc.umount2(b"/proc", 2) != 0 or os.listdir("/proc"):
+    fail("proc non détaché ou encore visible")
+
+# Abandonner les capacités du namespace, puis verrouiller no_new_privs.
+for numero in range(dernier_cap + 1):
+    if libc.prctl(24, numero, 0, 0, 0) != 0:  # PR_CAPBSET_DROP
+        fail("abandon de capability impossible")
+for numero in range(dernier_cap + 1):
+    if libc.prctl(23, numero, 0, 0, 0) != 0:  # PR_CAPBSET_READ
+        fail("capability encore dans le bounding set")
+if libc.prctl(47, 4, 0, 0, 0) != 0:  # PR_CAP_AMBIENT_CLEAR_ALL
+    fail("abandon des capacités ambiantes impossible")
+for numero in range(dernier_cap + 1):
+    if libc.prctl(47, 1, numero, 0, 0) != 0:  # PR_CAP_AMBIENT_IS_SET
+        fail("capability ambiante restante ou non vérifiable")
+class CapHeader(ctypes.Structure):
+    _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int)]
+class CapData(ctypes.Structure):
+    _fields_ = [("effective", ctypes.c_uint32), ("permitted", ctypes.c_uint32), ("inheritable", ctypes.c_uint32)]
+entete = CapHeader(0x20080522, 0)
+capdata = (CapData * 2)()
+if libc.syscall(126, ctypes.byref(entete), ctypes.byref(capdata)) != 0:  # capset
+    fail("capset impossible")
+if libc.syscall(125, ctypes.byref(entete), ctypes.byref(capdata)) != 0:  # capget
+    fail("capget impossible")
+if any(x.effective or x.permitted or x.inheritable for x in capdata):
+    fail("capability restante")
+if libc.prctl(4, 0, 0, 0, 0) != 0 or libc.prctl(3, 0, 0, 0, 0) != 0:  # SET/GET_DUMPABLE
+    fail("processus encore dumpable ou état non vérifiable")
+if libc.prctl(38, 1, 0, 0, 0) != 0 or libc.prctl(39, 0, 0, 0, 0) != 1:
+    fail("no_new_privs non établi")
+verifier_signal_parent()
+
+# Landlock ABI 2 : seules les lectures et listes sous /input sont accordées.
+class Ruleset(ctypes.Structure):
+    _fields_ = [("handled_access_fs", ctypes.c_uint64)]
+class Beneath(ctypes.Structure):
+    _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+abi = libc.syscall(444, ctypes.c_void_p(0), ctypes.c_size_t(0), ctypes.c_uint(1))
+if abi < 2:
+    fail("Landlock ABI 2 indisponible")
+regles = Ruleset((1 << 14) - 1)
+regles_fd = libc.syscall(444, ctypes.byref(regles), ctypes.sizeof(regles), 0)
+if regles_fd < 0:
+    fail("création du ruleset Landlock impossible")
+try:
+    entree_fd = os.open("/input", os.O_PATH | os.O_CLOEXEC | os.O_DIRECTORY)
+    try:
+        beneath = Beneath((1 << 2) | (1 << 3), entree_fd)
+        if libc.syscall(445, regles_fd, 1, ctypes.byref(beneath), 0) != 0:
+            fail("règle Landlock impossible")
+    finally:
+        os.close(entree_fd)
+    if libc.syscall(446, regles_fd, 0) != 0:
+        fail("activation Landlock impossible")
+finally:
+    os.close(regles_fd)
+try:
+    fd = os.open("/controle.py", os.O_RDONLY)
+except OSError as exc:
+    if exc.errno != errno.EACCES:
+        fail("refus Landlock attendu pour /controle.py")
+else:
+    os.close(fd)
+    fail("Landlock permet une lecture hors /input")
+try:
+    fd = os.open(chemin_test, os.O_WRONLY)
+except OSError as exc:
+    if exc.errno not in (errno.EACCES, errno.EROFS):
+        fail("refus d'écriture inattendu après Landlock")
+else:
+    os.close(fd)
+    fail("écriture permise après Landlock")
+
+# Liste fermée : les appels non nommés sont refusés avec EPERM.
+autorises = (
+    "read", "write", "readv", "writev", "pread64", "close", "lseek",
+    "fstat", "newfstatat", "statx", "openat", "getdents64", "access",
+    "faccessat", "faccessat2", "readlink", "readlinkat", "getcwd", "chdir",
+    "mmap", "mprotect", "munmap", "mremap", "madvise", "brk", "futex",
+    "rt_sigaction", "rt_sigprocmask", "rt_sigreturn", "sigaltstack",
+    "clock_gettime", "clock_nanosleep", "nanosleep", "gettimeofday", "time",
+    "getrandom", "getpid", "gettid", "getuid", "geteuid", "getgid", "getegid",
+    "uname", "getrusage", "sysinfo", "sched_yield", "times", "exit", "exit_group",
+)
+ctx = sec.seccomp_init(0x00050000 | errno.EPERM)
+if not ctx:
+    fail("seccomp_init impossible")
+try:
+    for nom in autorises:
+        numero = sec.seccomp_syscall_resolve_name(nom.encode("ascii"))
+        if numero < 0 or sec.seccomp_rule_add(ctx, 0x7FFF0000, numero, 0) != 0:
+            fail("règle seccomp impossible : " + nom)
+    numero = sec.seccomp_syscall_resolve_name(b"prctl")
+    if numero < 0:
+        fail("prctl inconnu de libseccomp")
+    for requete in (21, 39):  # seulement PR_GET_SECCOMP et PR_GET_NO_NEW_PRIVS
+        comparaison = Comparaison(0, 4, requete, 0)  # SCMP_CMP_EQ
+        if sec.seccomp_rule_add_array(ctx, 0x7FFF0000, numero, 1, ctypes.byref(comparaison)) != 0:
+            fail("règle seccomp prctl impossible")
+    if sec.seccomp_load(ctx) != 0:
+        fail("activation seccomp impossible")
+finally:
+    sec.seccomp_release(ctx)
+if libc.prctl(21, 0, 0, 0, 0) != 2 or libc.prctl(39, 0, 0, 0, 0) != 1:
+    fail("seccomp ou no_new_privs non vérifiable après chargement")
+
+
+def refuse(nom, numero, *args):
+    ctypes.set_errno(0)
+    resultat = libc.syscall(numero, *args)
+    err = ctypes.get_errno()
+    if nom in ("fork", "vfork", "clone") and resultat == 0:
+        libc._exit(95)
+    if nom.startswith("socket ") and resultat >= 0:
+        os.close(resultat)
+    if resultat != -1 or err != errno.EPERM:
+        fail("appel natif non refusé par seccomp : " + nom + ", résultat " + str(resultat) + ", errno " + str(err))
+
+refuse("socket IPv4", 41, 2, 1, 0)
+refuse("socket IPv6", 41, 10, 1, 0)
+refuse("socketpair", 53, 1, 1, 0, 0)
+refuse("connect", 42, -1, 0, 0)
+refuse("fork", 57)
+refuse("vfork", 58)
+refuse("clone", 56, 0, 0, 0, 0, 0)
+refuse("clone3", 435, 0, 0)
+refuse("execve", 59, ctypes.c_char_p(b"/__exec_interdit__"), 0, 0)
+refuse("execveat", 322, -100, ctypes.c_char_p(b"/__exec_interdit__"), 0, 0, 0)
+refuse("chmod", 90, ctypes.c_char_p(chemin_test.encode()), 0o400)
+refuse("fchmod", 91, -1, 0o400)
+refuse("fchmodat", 268, -100, ctypes.c_char_p(chemin_test.encode()), 0o400)
+refuse("utimensat", 280, -100, 0, 0, 0)
+refuse("setxattr", 188, 0, 0, 0, 0, 0)
+refuse("unshare", 272, 0x40000000)
+refuse("mount", 165, 0, 0, 0, 0, 0)
+refuse("umount2", 166, 0, 0)
+refuse("io_uring_setup", 425, 0, 0)
+refuse("ptrace", 101, 0, 0, 0, 0)
+refuse("prctl autre", 157, 0x7FFFFFFF, 0, 0, 0, 0)
+
+# Relecture des 11 fichiers de la racine gelée, après TOUTES les protections.
+attendus = dict(COMMUN)
+attendus[TEST_PATH] = REFERENCES[reference][:2]
+
+def verifier_arbre(path, expected):
+    def walk(fd, prefix):
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o022:
+            fail("répertoire synthétique inattendu : " + prefix)
+        enfants = {p[len(prefix):].split("/", 1)[0] for p in expected if p.startswith(prefix)}
+        # Les ancêtres ont été ouverts sans suivre de lien et le tmpfs est gelé.
+        # listdir(fd) duplique le FD, opération volontairement interdite ici.
+        if set(os.listdir(path + "/" + prefix)) != enfants:
+            fail("contenu synthétique inattendu : " + prefix)
+        for nom in sorted(enfants):
+            rel = prefix + nom
+            dossier = any(p.startswith(rel + "/") for p in expected)
+            flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | (os.O_DIRECTORY if dossier else 0)
+            try:
+                enfant_fd = os.open(nom, flags, dir_fd=fd)
+            except OSError:
+                fail("entrée synthétique inaccessible ou lien : " + rel)
+            try:
+                if dossier:
+                    walk(enfant_fd, rel + "/")
+                    continue
+                st0 = os.fstat(enfant_fd)
+                taille, digest = expected[rel]
+                if not stat.S_ISREG(st0.st_mode) or st0.st_uid != os.getuid() or st0.st_nlink != 1 or stat.S_IMODE(st0.st_mode) & 0o022 or st0.st_size != taille:
+                    fail("fichier synthétique inattendu : " + rel)
+                data = bytearray()
+                while len(data) <= taille:
+                    bloc = os.read(enfant_fd, min(65536, taille + 1 - len(data)))
+                    if not bloc:
+                        break
+                    data.extend(bloc)
+                st1 = os.fstat(enfant_fd)
+                if len(data) != taille or hashlib.sha256(data).hexdigest() != digest or (st0.st_ino, st0.st_dev, st0.st_mtime_ns, st0.st_ctime_ns, st0.st_size) != (st1.st_ino, st1.st_dev, st1.st_mtime_ns, st1.st_ctime_ns, st1.st_size):
+                    fail("empreinte ou stabilité inattendue : " + rel)
+            finally:
+                os.close(enfant_fd)
+    try:
+        root_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    except OSError:
+        fail("racine synthétique inaccessible")
+    try:
+        walk(root_fd, "")
+    finally:
+        os.close(root_fd)
+
+verifier_arbre("/input", attendus)
+sys.path[:] = ["/input"]
+sys.path_importer_cache.clear()
+
+# Une unique vérification unittest fictive, définie ici, n'importe aucun projet.
+class VerificationFictive(unittest.TestCase):
+    def runTest(self):
+        self.assertEqual(hashlib.sha256(b"fictif").hexdigest(), "0a71eb9589cd674117c13c5bb2edf05e27ccf2d37d6699446c50d7778226dff0")
+        self.assertEqual(json.loads('{"fictif": true}'), {"fictif": True})
+        self.assertEqual(uuid.UUID("00000000-0000-0000-0000-000000000001").int, 1)
+        self.assertEqual(len(hmac.new(b"cle fictive", b"donnee fictive", hashlib.sha256).digest()), 32)
+        with self.assertRaises(ValueError):
+            int("fictif")
+res_fictif = unittest.TestResult()
+VerificationFictive().run(res_fictif)
+if res_fictif.testsRun != 1 or not res_fictif.wasSuccessful() or res_fictif.skipped:
+    fail("vérification unittest fictive non concluante")
+if any(n == "edts" or n.startswith("edts.") for n in sys.modules):
+    fail("import edts inattendu avant autorisation")
+print("CONTROLES_MEME_PROCESSUS_OK " + json.dumps({"landlock_abi": abi, "ipv4_lignes_proc_net_route_hors_entete": 0, "ipv6_lignes_rtf_up": 0, "ipv6_adresses": 0, "fichiers": len(attendus), "unittest_fictif": 1}, sort_keys=True), flush=True)
+if mode == "verifier":
+    print("VERIFICATION_SANS_IMPORT_EDTS_OK", flush=True)
+    raise SystemExit(0)
+
+# Branche exercée seulement sur des données fictives pendant la préparation et
+# la revue. Une autorisation humaine distincte est indispensable pour le projet.
+permission_import_edts = True
+print("IMPORT_TESTS_DEMANDE", flush=True)
+try:
+    module = importlib.import_module("edts.tests.test_contrat_syget_pur")
+    parseur = sys.modules["edts.moteur.contrat_syget_pur"]
+    if pathlib.Path(module.__file__) != pathlib.Path(chemin_test) or pathlib.Path(parseur.__file__) != pathlib.Path("/input/edts/moteur/contrat_syget_pur.py"):
+        fail("chemin du module de tests ou du parseur inattendu")
+    chargeur = unittest.TestLoader()
+    suite = chargeur.loadTestsFromModule(module)
+    nombre = REFERENCES[reference][2]
+    if chargeur.errors or suite.countTestCases() != nombre:
+        fail("découverte de tests différente de la référence")
+    resultat = unittest.TextTestRunner(verbosity=2).run(suite)
+    bilan = {"tests": resultat.testsRun, "echecs": len(resultat.failures), "erreurs": len(resultat.errors),
+             "ignores": len(resultat.skipped), "echecs_attendus": len(resultat.expectedFailures),
+             "succes_inattendus": len(resultat.unexpectedSuccesses)}
+    print("BILAN_SUITE " + json.dumps(bilan, sort_keys=True), flush=True)
+    if any(n == "django" or n.startswith("django.") or n in {"sqlite3", "_sqlite3"} for n in sys.modules):
+        fail("Django ou SQLite a été chargé")
+    if resultat.testsRun != nombre or not resultat.wasSuccessful() or any(bilan[k] for k in ("echecs", "erreurs", "ignores", "echecs_attendus", "succes_inattendus")):
+        raise SystemExit(1)
+except (ImportError, KeyError, OSError) as exc:
+    fail("import ou découverte impossible : " + str(exc))
+'''
+EXPECTED_WORKER_SHA256 = "bec5779ef1661bbe0e80b50d38300d74dfe43470556f50ddf65c6dcbbfca0198"
+
+# Processus de confiance distinct, dans son propre groupe. Le tube de veille
+# n'a qu'un écrivain, conservé par le lanceur ; il n'est pas transmis à unshare.
+# En cas de fermeture, tuer le groupe inclut le surveillant et son enfant.
+SURVEILLANT = r'''import sys
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    raise SystemExit("options Python du surveillant inattendues")
+import ctypes
+import os
+import select
+import signal
+import stat
+
+if len(sys.argv) < 4:
+    raise SystemExit("paramètres du surveillant incomplets")
+veille = int(sys.argv[1])
+parent = int(sys.argv[2])
+if os.getppid() != parent or os.getpid() != os.getpgrp() or not stat.S_ISFIFO(os.fstat(veille).st_mode):
+    raise SystemExit("parent, groupe ou tube du surveillant inattendu")
+if sys.argv[3] != "/usr/bin/unshare":
+    raise SystemExit("commande du surveillant inattendue")
+with open("/proc/self/status", encoding="ascii") as status_file:
+    status = dict(line.split(":", 1) for line in status_file if ":" in line)
+if status.get("Threads", "").strip() != "1":
+    raise SystemExit("surveillant multithread interdit")
+poll = select.poll()
+poll.register(veille, select.POLLIN | select.POLLHUP | select.POLLERR)
+if poll.poll(0):
+    raise SystemExit("tube de veille déjà fermé ou inattendu")
+libc = ctypes.CDLL(None, use_errno=True)
+libc.prctl.restype = ctypes.c_int
+libc.syscall.restype = ctypes.c_long
+moi = os.getpid()
+
+def relier_enfant():
+    # Le surveillant n'a qu'un thread. Le double contrôle ferme la course où
+    # le parent meurt entre fork et PR_SET_PDEATHSIG ; il ne prouve pas que ce
+    # signal survive à tous les changements de credentials ultérieurs.
+    signal_lu = ctypes.c_int(-1)
+    if libc.prctl(1, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != moi:
+        os._exit(94)
+    if libc.prctl(2, ctypes.byref(signal_lu), 0, 0, 0) != 0 or signal_lu.value != signal.SIGKILL:
+        os._exit(94)
+
+# Ne pas attendre un tube d'erreur d'exec : le surveillant doit pouvoir lire
+# le tube de veille même si l'enfant tarde après fork et avant exec. Il n'y a
+# qu'un thread ; le fils ne garde que stdin, stdout et stderr, déjà préparés.
+enfant = None
+recolte = False
+try:
+    enfant = os.fork()
+    if enfant == 0:
+        try:
+            relier_enfant()
+            if os.getpgrp() != moi:
+                os._exit(94)
+            if libc.syscall(436, ctypes.c_uint(3), ctypes.c_uint(0xFFFFFFFF), ctypes.c_uint(0)) != 0:
+                os._exit(94)  # close_range requis, sinon aucun exec
+            for nom in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
+                if hasattr(signal, nom):
+                    signal.signal(getattr(signal, nom), signal.SIG_DFL)
+            os.execve(sys.argv[3], sys.argv[3:], {"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+        except BaseException:
+            os._exit(94)
+    while True:
+        if poll.poll(100):
+            # Aucun octet n'est envoyé sur ce tube : toute activité ou EOF
+            # invalide la surveillance et provoque l'arrêt du groupe entier.
+            os.killpg(os.getpgrp(), signal.SIGKILL)
+            os._exit(95)
+        pid, statut = os.waitpid(enfant, os.WNOHANG)
+        if pid:
+            recolte = True
+            code = os.waitstatus_to_exitcode(statut)
+            if code < 0:
+                os.killpg(os.getpgrp(), signal.SIGKILL)
+                os._exit(95)
+            raise SystemExit(code)
+finally:
+    if enfant is not None and enfant != 0 and not recolte:
+        os.killpg(os.getpgrp(), signal.SIGKILL)
+'''
+EXPECTED_SURVEILLANT_SHA256 = "30627c910899edf8f58d43449810d3dabc86b015506f7ed4017dc3bc7fdd20c0"
+
+SHELL = r'''set -eu
+root="$1"; payload="$2"; controle="$3"; sha="$4"; mode="$5"; ref="$6"; nss="$7"; canari="$8"
+/usr/bin/mount --make-rprivate /
+/usr/bin/mount -t tmpfs -o size=33554432,mode=0700,nosuid,nodev tmpfs "$root"
+/usr/bin/mkdir -p "$root/input" "$root/usr/bin" "$root/usr/lib/python3.11" "$root/usr/lib/x86_64-linux-gnu" "$root/usr/lib64" "$root/proc"
+: > "$root/usr/bin/python3.11"
+/usr/bin/ln -s usr/lib "$root/lib"
+/usr/bin/ln -s usr/lib64 "$root/lib64"
+/usr/bin/ln -s /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 "$root/usr/lib64/ld-linux-x86-64.so.2"
+/usr/bin/cp -a -- "$payload/." "$root/input/"
+/usr/bin/cp -- "$controle" "$root/controle.py"
+/usr/bin/mount --bind /usr/bin/python3.11 "$root/usr/bin/python3.11"
+/usr/bin/mount -o remount,bind,ro,nosuid,nodev "$root/usr/bin/python3.11"
+/usr/bin/mount --bind /usr/lib/python3.11 "$root/usr/lib/python3.11"
+/usr/bin/mount -o remount,bind,ro,nosuid,nodev "$root/usr/lib/python3.11"
+/usr/bin/mount --bind /usr/lib/x86_64-linux-gnu "$root/usr/lib/x86_64-linux-gnu"
+/usr/bin/mount -o remount,bind,ro,nosuid,nodev "$root/usr/lib/x86_64-linux-gnu"
+/usr/bin/mount -t proc -o ro,nosuid,nodev,noexec proc "$root/proc"
+/usr/bin/mount -t tmpfs -o remount,ro,nosuid,nodev tmpfs "$root"
+somme=$(/usr/bin/sha256sum "$root/controle.py")
+[ "${somme%% *}" = "$sha" ] || { echo "contrôleur copié différent" >&2; exit 91; }
+exec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C /usr/sbin/chroot "$root" /usr/bin/python3.11 -I -B -S /controle.py "$mode" "$ref" "$nss" "$canari"
+'''
+
+
+def arreter(message):
+    raise SystemExit("ARRÊT DU LANCEUR : " + message)
+
+
+def lire_arbre(fd_racine, expected):
+    resultat, etats = {}, {}
+    def etat(st):
+        # atime est volontairement exclu : les lectures peuvent le modifier.
+        return (st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_gid, st.st_nlink,
+                st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    def walk(fd, prefix):
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o022:
+            arreter("répertoire synthétique inattendu : " + prefix)
+        etats[prefix or "."] = etat(st)
+        enfants = {p[len(prefix):].split("/", 1)[0] for p in expected if p.startswith(prefix)}
+        if set(os.listdir(fd)) != enfants:
+            arreter("contenu synthétique inattendu : " + prefix)
+        for nom in sorted(enfants):
+            rel = prefix + nom
+            dossier = any(p.startswith(rel + "/") for p in expected)
+            flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | (os.O_DIRECTORY if dossier else 0)
+            try:
+                enfant_fd = os.open(nom, flags, dir_fd=fd)
+            except OSError:
+                arreter("entrée inaccessible ou lien : " + rel)
+            try:
+                if dossier:
+                    walk(enfant_fd, rel + "/")
+                    continue
+                st0 = os.fstat(enfant_fd)
+                taille, digest = expected[rel]
+                if not stat.S_ISREG(st0.st_mode) or st0.st_uid != os.getuid() or st0.st_nlink != 1 or stat.S_IMODE(st0.st_mode) & 0o022 or st0.st_size != taille:
+                    arreter("fichier synthétique inattendu : " + rel)
+                data = bytearray()
+                while len(data) <= taille:
+                    bloc = os.read(enfant_fd, min(65536, taille + 1 - len(data)))
+                    if not bloc:
+                        break
+                    data.extend(bloc)
+                st1 = os.fstat(enfant_fd)
+                if len(data) != taille or hashlib.sha256(data).hexdigest() != digest or etat(st0) != etat(st1):
+                    arreter("empreinte ou stabilité inattendue : " + rel)
+                resultat[rel] = bytes(data)
+                etats[rel] = etat(st1)
+            finally:
+                os.close(enfant_fd)
+        if etat(st) != etat(os.fstat(fd)):
+            arreter("répertoire synthétique modifié pendant la lecture : " + prefix)
+    walk(fd_racine, "")
+    return resultat, etats
+
+
+def verifier_montages_source(parent):
+    # Éviter les alias par bind mounts sous la copie. Ne démontre pas à lui seul
+    # qu'un système de fichiers entier est indépendant d'un espace de travail.
+    try:
+        lignes = Path("/proc/self/mountinfo").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        arreter("montages de la source indisponibles")
+    if not lignes:
+        arreter("table des montages de la source vide")
+    dec = lambda s: re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), s)
+    couvrants = []
+    for ligne in lignes:
+        if " - " not in ligne:
+            arreter("table des montages de la source malformée")
+        a = ligne.split(" - ", 1)[0].split()
+        if len(a) < 6:
+            arreter("entrée de montage de la source malformée")
+        racine, point = dec(a[3]), dec(a[4])
+        if point == str(parent) or point.startswith(str(parent) + "/"):
+            arreter("montage supplémentaire dans la source synthétique")
+        if point == "/" or point == "/tmp" or "/tmp".startswith(point + "/"):
+            couvrants.append((len(point), point, racine))
+    if not couvrants:
+        arreter("montage couvrant /tmp absent")
+    longueur = max(x[0] for x in couvrants)
+    choix = [x for x in couvrants if x[0] == longueur]
+    if len(choix) != 1 or choix[0][2] != "/":
+        arreter("montage de /tmp superposé ou racine de bind non admise")
+
+
+def source_verifiee(source, expected):
+    p = Path(source)
+    if not p.is_absolute() or ".." in p.parts or len(p.parts) != 4 or p.parts[:2] != ("/", "tmp") or p.name != "backend" or not re.fullmatch(r"injs-helper-synth-[A-Za-z0-9_-]+", p.parent.name):
+        arreter("source requise : /tmp/injs-helper-synth-…/backend")
+    verifier_montages_source(p.parent)
+    if os.path.lexists("/.git"):
+        arreter("racine du système dans un dépôt")
+    tmp_fd = os.open("/tmp", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        st_tmp = os.fstat(tmp_fd)
+        if st_tmp.st_uid != 0 or not stat.S_ISDIR(st_tmp.st_mode) or not st_tmp.st_mode & stat.S_ISVTX or ".git" in os.listdir(tmp_fd):
+            arreter("/tmp inattendu ou dans un dépôt")
+        parent_fd = os.open(p.parent.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=tmp_fd)
+        try:
+            st_parent = os.fstat(parent_fd)
+            if st_parent.st_uid != os.getuid() or stat.S_IMODE(st_parent.st_mode) & 0o077 or ".git" in os.listdir(parent_fd):
+                arreter("répertoire temporaire source non privé ou dans un dépôt")
+            root_fd = os.open("backend", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
+            try:
+                return lire_arbre(root_fd, expected)
+            finally:
+                os.close(root_fd)
+        finally:
+            os.close(parent_fd)
+    finally:
+        os.close(tmp_fd)
+
+
+def ecrire_neuf(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+
+
+def activer_sous_reaper():
+    """Adopter les descendants orphelins pour pouvoir les attendre, sans root."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl.restype = ctypes.c_int
+    if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), "sous-reaper impossible")
+    actif = ctypes.c_int(-1)
+    if libc.prctl(37, ctypes.byref(actif), 0, 0, 0) != 0 or actif.value != 1:
+        raise OSError(ctypes.get_errno() or errno.EPERM, "sous-reaper non vérifiable")
+
+
+def attendre_groupe_vide(pgid, date_limite):
+    """Récolter les enfants adoptés de ce groupe, puis constater son absence."""
+    while True:
+        while True:
+            try:
+                pid, _ = os.waitpid(-pgid, os.WNOHANG)
+            except ChildProcessError:
+                break
+            if pid == 0:
+                break
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
+        if time.monotonic() >= date_limite:
+            return False
+        time.sleep(0.05)
+
+
+def lancer_borne(cmd):
+    # Aucun processus ne doit exister si la préparation du sélecteur échoue.
+    activer_sous_reaper()
+    if not hasattr(os, "pidfd_open"):
+        raise OSError(errno.ENOSYS, "pidfd_open indisponible")
+    sel = selectors.DefaultSelector()
+    lecteur = ecrivain = pidfd = None
+    proc = None
+    sorties = {"stdout": bytearray(), "stderr": bytearray()}
+    limite, date_limite, probleme, groupe_vide = 1024 * 1024, time.monotonic() + 45, None, False
+
+    def noter(message):
+        nonlocal probleme
+        probleme = (probleme + "; " if probleme else "") + message
+
+    try:
+        lecteur, ecrivain = os.pipe2(os.O_CLOEXEC)
+        proc = subprocess.Popen(["/usr/bin/python3.11", "-I", "-B", "-S", "-c", SURVEILLANT,
+                                 str(lecteur), str(os.getpid()), *cmd],
+                                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, cwd="/", stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True,
+                                pass_fds=(lecteur,), process_group=0)
+        os.close(lecteur)
+        lecteur = None
+        if os.getpgid(proc.pid) != proc.pid:
+            raise OSError(errno.EPERM, "groupe du surveillant inattendu")
+        # Le pidfd signale la mort du surveillant sans récolter son PID : tant
+        # qu'il n'est pas attendu, son identifiant de groupe ne peut être réutilisé.
+        pidfd = os.pidfd_open(proc.pid, 0)
+        sel.register(pidfd, selectors.EVENT_READ, "surveillant")
+        for nom, flux in (("stdout", proc.stdout), ("stderr", proc.stderr)):
+            os.set_blocking(flux.fileno(), False)
+            sel.register(flux, selectors.EVENT_READ, nom)
+        while sel.get_map():
+            reste = date_limite - time.monotonic()
+            if reste <= 0:
+                probleme = "délai dépassé"
+                break
+            evenements = sel.select(reste)
+            if not evenements:
+                probleme = "délai dépassé"
+                break
+            for cle, _ in evenements:
+                if cle.data == "surveillant":
+                    sel.unregister(pidfd)
+                    # Si le surveillant meurt anormalement, ne pas attendre
+                    # qu'un descendant encore porteur d'un tube se termine.
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    except OSError:
+                        noter("signal du groupe non confirmé")
+                    continue
+                try:
+                    bloc = os.read(cle.fileobj.fileno(), 16384)
+                except BlockingIOError:
+                    continue
+                if not bloc:
+                    sel.unregister(cle.fileobj)
+                    cle.fileobj.close()
+                else:
+                    sorties[cle.data].extend(bloc)
+                    if len(sorties[cle.data]) > limite:
+                        probleme = "sortie supérieure à 1 Mio"
+                        break
+            if probleme:
+                break
+    except (OSError, ValueError) as exc:
+        if proc is None:
+            raise
+        noter("supervision impossible : " + type(exc).__name__)
+    finally:
+        # Fermer l'unique écrivain déclenche aussi l'arrêt si le parent meurt.
+        for fd in (lecteur, ecrivain):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    noter("fermeture du tube de veille non confirmée")
+        if proc is not None:
+            # À ce stade le surveillant n'a pas encore été récolté : le PGID
+            # n'a pas pu être attribué à un autre groupe.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                noter("signal du groupe non confirmé")
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                noter("arrêt du surveillant non confirmé")
+            if proc.returncode is not None:
+                groupe_vide = attendre_groupe_vide(proc.pid, time.monotonic() + 5)
+            if not groupe_vide:
+                noter("absence de processus du groupe non confirmée")
+        sel.close()
+        if pidfd is not None:
+            os.close(pidfd)
+        if proc is not None:
+            for flux in (proc.stdout, proc.stderr):
+                if flux and not flux.closed:
+                    flux.close()
+    return proc.returncode, {k: bytes(v[:limite]).decode("utf-8", errors="replace") for k, v in sorties.items()}, probleme, groupe_vide, proc.pid
+
+
+def analyser_observations(observations, mode, reference):
+    """Vérifier ordre, schémas et compteurs ; ce canal n'est pas authentifié."""
+    lignes = observations.splitlines()
+    controles = [(i, x[len("CONTROLES_MEME_PROCESSUS_OK "):]) for i, x in enumerate(lignes)
+                 if x.startswith("CONTROLES_MEME_PROCESSUS_OK ")]
+    bilans = [(i, x[len("BILAN_SUITE "):]) for i, x in enumerate(lignes) if x.startswith("BILAN_SUITE ")]
+    imports = [i for i, x in enumerate(lignes) if x == "IMPORT_TESTS_DEMANDE"]
+    verifications = [i for i, x in enumerate(lignes) if x == "VERIFICATION_SANS_IMPORT_EDTS_OK"]
+    import_observe = "IMPORT_TESTS_DEMANDE" in observations
+
+    def objet_unique(entrees):
+        if len(entrees) != 1:
+            return None
+        try:
+            valeur = json.loads(entrees[0][1])
+        except (ValueError, TypeError):
+            return None
+        return valeur if isinstance(valeur, dict) else None
+
+    mesures = objet_unique(controles)
+    noms_mesures = {"landlock_abi", "ipv4_lignes_proc_net_route_hors_entete", "ipv6_lignes_rtf_up",
+                    "ipv6_adresses", "fichiers", "unittest_fictif"}
+    controle_ok = (mesures is not None and set(mesures) == noms_mesures
+                   and all(type(v) is int for v in mesures.values())
+                   and mesures["landlock_abi"] >= 2 and mesures["ipv4_lignes_proc_net_route_hors_entete"] == 0
+                   and mesures["ipv6_lignes_rtf_up"] == 0 and mesures["ipv6_adresses"] == 0
+                   and mesures["fichiers"] == len(COMMUN) + 1 and mesures["unittest_fictif"] == 1)
+    if import_observe:
+        controle_ok = bool(controle_ok and len(imports) == 1 and controles[0][0] < imports[0])
+    bilan = objet_unique(bilans)
+    noms_bilan = {"tests", "echecs", "erreurs", "ignores", "echecs_attendus", "succes_inattendus"}
+    bilan_ok = (bilan is not None and set(bilan) == noms_bilan and all(type(v) is int for v in bilan.values())
+                and bilan["tests"] == REFERENCES[reference][2]
+                and all(bilan[k] == 0 for k in noms_bilan - {"tests"}))
+    verification_ok = (mode != "verifier" or (controle_ok and len(verifications) == 1 and not import_observe
+                       and not bilans and controles[0][0] < verifications[0]))
+    execution_ok = (mode != "executer" or (controle_ok and bilan_ok and len(imports) == 1 and not verifications
+                    and controles[0][0] < imports[0] < bilans[0][0]))
+    return controle_ok, import_observe, verification_ok, execution_ok, mesures, bilan
+
+
+def main():
+    if len(sys.argv) != 4 or sys.argv[1] not in ("--verifier-sans-import", "--executer-suite-apres-autorisation") or sys.argv[2] not in REFERENCES:
+        arreter("usage : <mode> <recu|proposition> /tmp/injs-helper-synth-…/backend")
+    if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+        arreter("utiliser Python système avec -I -B -S sans optimisation")
+    if platform.system() != "Linux" or platform.machine() != "x86_64" or sys.version_info[:2] != (3, 11):
+        arreter("Linux x86_64 et Python 3.11 requis")
+    if os.getuid() == 0 or os.geteuid() == 0:
+        arreter("ne pas utiliser root ou sudo")
+    if set(os.environ) != {"PATH", "LC_ALL"} or os.environ["PATH"] != "/usr/bin:/bin" or os.environ["LC_ALL"] != "C":
+        arreter("environnement non vidé ou inattendu")
+    if Path(sys.executable).resolve() != Path("/usr/bin/python3.11") or Path("/tmp").resolve() != Path("/tmp"):
+        arreter("interpréteur ou /tmp indirect")
+    if sys.argv[1] == "--executer-suite-apres-autorisation" and not AUTORISER_EXECUTION_SUITE:
+        arreter("exécution de suite bloquée dans ce candidat V2 à revoir")
+    prerequis = ("/usr/bin/env", "/usr/bin/unshare", "/usr/bin/python3.11", "/usr/bin/mount", "/usr/bin/mkdir", "/usr/bin/cp", "/usr/bin/ln", "/usr/bin/sha256sum", "/usr/sbin/chroot", "/usr/lib/python3.11", "/usr/lib/x86_64-linux-gnu", "/lib64/ld-linux-x86-64.so.2")
+    for nom in prerequis:
+        if not Path(nom).exists():
+            arreter("prérequis absent : " + nom)
+    for nom in ("/usr/bin/python3.11", "/usr/lib/python3.11", "/usr/lib/x86_64-linux-gnu"):
+        if Path(nom).resolve() != Path(nom):
+            arreter("chemin runtime indirect : " + nom)
+    reference = sys.argv[2]
+    expected = dict(COMMUN)
+    expected[TEST_PATH] = REFERENCES[reference][:2]
+    worker = ("COMMUN = " + repr(COMMUN) + "\nREFERENCES = " + repr(REFERENCES) + "\nTEST_PATH = " + repr(TEST_PATH) + "\n" + WORKER_CORE).encode("utf-8")
+    if hashlib.sha256(worker).hexdigest() != EXPECTED_WORKER_SHA256:
+        arreter("contrôleur interne altéré")
+    if hashlib.sha256(SURVEILLANT.encode("utf-8")).hexdigest() != EXPECTED_SURVEILLANT_SHA256:
+        arreter("surveillant interne altéré")
+    source = sys.argv[3]
+    try:
+        contenus, etats_source = source_verifiee(source, expected)
+    except OSError as exc:
+        arreter("lecture de source impossible : " + str(exc))
+    try:
+        anciens = {n: os.readlink("/proc/self/ns/" + n) for n in ("user", "net", "mnt", "pid", "ipc", "uts")}
+    except OSError:
+        arreter("identités initiales de namespace indisponibles")
+    os.umask(0o077)
+    base = Path(tempfile.mkdtemp(prefix="injs-lanceur-isolation-", dir="/tmp"))
+    root = base / "racine"
+    root.mkdir(mode=0o700)
+    payload = base / "entrees"
+    payload.mkdir(mode=0o700)
+    for rel, data in contenus.items():
+        ecrire_neuf(payload / rel, data)
+    controle = base / "controle.py"
+    ecrire_neuf(controle, worker)
+    exterieur = Path(tempfile.mkdtemp(prefix="injs-lanceur-canari-", dir="/tmp"))
+    canari = exterieur / "canari.txt"
+    canari_data = b"canari exterieur fictif du lanceur\n"
+    ecrire_neuf(canari, canari_data)
+    avant = canari.stat()
+    mode = "verifier" if sys.argv[1] == "--verifier-sans-import" else "executer"
+    cmd = ["/usr/bin/unshare", "--user", "--map-root-user", "--mount", "--net", "--ipc", "--uts", "--pid", "--fork", "--kill-child=KILL", "--", "/bin/sh", "-c", SHELL, "lanceur", str(root), str(payload), str(controle), EXPECTED_WORKER_SHA256, mode, reference, json.dumps(anciens, sort_keys=True), str(canari)]
+    try:
+        code, sorties, probleme, groupe_vide, pgid = lancer_borne(cmd)
+    except OSError as exc:
+        arreter("lancement impossible : " + str(exc))
+    try:
+        fd_canari = os.open(canari, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            apres = os.fstat(fd_canari)
+            canari_ok = (stat.S_ISREG(apres.st_mode) and apres.st_uid == os.getuid() and apres.st_nlink == 1 and stat.S_IMODE(apres.st_mode) == 0o600 and os.read(fd_canari, len(canari_data) + 1) == canari_data and (avant.st_ino, avant.st_dev, avant.st_mtime_ns, avant.st_ctime_ns, avant.st_size) == (apres.st_ino, apres.st_dev, apres.st_mtime_ns, apres.st_ctime_ns, apres.st_size))
+        finally:
+            os.close(fd_canari)
+    except OSError:
+        canari_ok = False
+    try:
+        racine_vide = root.is_dir() and not any(root.iterdir())
+    except OSError:
+        racine_vide = False
+    try:
+        source_ok = source_verifiee(source, expected) == (contenus, etats_source)
+    except (OSError, SystemExit):
+        source_ok = False
+    observations = sorties["stdout"]
+    controle_ok, import_observe, verification_ok, execution_ok, mesures, bilan = analyser_observations(observations, mode, reference)
+    statut_import = ("marqueur de demande observé, import non certifié" if import_observe else
+                     "non prévu en mode vérification" if mode == "verifier" else "inconnu, marqueur non observé")
+    rapport = {"mode": mode, "reference": reference, "code_surveilleur_relaye": code, "probleme": probleme,
+               "controles_avant_import": controle_ok, "mesures_controles": mesures,
+               "marqueur_import_tests_observe": import_observe, "statut_import_tests": statut_import,
+               "bilan_suite": bilan, "groupe_processus_id": pgid, "groupe_processus_vide_observe": groupe_vide,
+               "canari_exterieur_inchange": canari_ok, "repertoire_racine_exterieur_vide": racine_vide,
+               "source_recontrolee_identique": source_ok, "repertoire_isolation_conserve": str(base),
+               "repertoire_canari_conserve": str(exterieur), "observations": observations, "erreurs": sorties["stderr"]}
+    print(json.dumps(rapport, ensure_ascii=False, indent=2), flush=True)
+    if code != 0 or probleme or not (controle_ok and verification_ok and execution_ok and groupe_vide and canari_ok and racine_vide and source_ok):
+        arreter("contrôle ou résultat non concluant ; ne pas poursuivre")
+
+
+if __name__ == "__main__":
+    main()

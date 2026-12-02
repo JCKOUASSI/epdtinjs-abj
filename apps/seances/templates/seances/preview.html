@@ -16,12 +16,12 @@
       {% if perimetre_partiel %}
       <p class="small text-info mb-0 mt-2">
         <i class="bi bi-info-circle me-1"></i>Vue limitée à votre module (matière référentiel).
-        <a href="{% url 'formations:rup_unite' groupe.formation_id %}">Gérer les formateurs</a>.
+        <a href="{% url 'formations:rup_unite' groupe.formation_id %}">Gérer les enseignants</a>.
       </p>
       {% endif %}
     </div>
     <div class="d-flex gap-2 flex-wrap">
-      {% if perms.seances.change_seance %}
+      {% if perms.seances.change_seance and not perimetre_partiel %}
       <form method="post" class="mb-0 d-inline">
         {% csrf_token %}
         <button type="submit" name="mode" value="generate"
@@ -38,7 +38,17 @@
               hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
         <i class="bi bi-search me-2"></i>Prévisualiser
       </button>
+      <form method="post" action="{% url 'injs_lmd:publier_groupe_ui' groupe.pk %}" class="mb-0 d-inline"
+            data-confirm="Publier toutes les séances de ce groupe vers Présences QR ?">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-dark rounded-pill px-3 fw-semibold">
+          <i class="bi bi-qr-code-scan me-2"></i>Publier vers Présences QR
+        </button>
+      </form>
       {% endif %}
+      <a href="{% url 'injs_lmd:sync_dashboard' %}" class="btn btn-outline-dark rounded-pill px-3 fw-semibold" title="Suivi des publications et Outbox Présences QR">
+        <i class="bi bi-broadcast me-1"></i>État Sync QR
+      </a>
       {% if not perimetre_partiel %}
       <div class="dropdown">
         <button class="btn btn-success rounded-pill px-3 fw-semibold dropdown-toggle"
@@ -64,6 +74,7 @@
               <i class="bi bi-person-badge me-2"></i>Enseignants (module)
             </a>
           </li>
+          <li><span class="dropdown-item-text small text-muted px-3 py-1">Onglet Excel historique : « Formateurs ».</span></li>
           <li><hr class="dropdown-divider"></li>
           {% endif %}
           <li>
@@ -199,7 +210,7 @@
   </div>
   {% endif %}
 
-  {% if perms.seances.change_seance %}
+  {% if perms.seances.change_seance and not perimetre_partiel %}
   <div class="card shadow-sm mb-4">
     <div class="card-header py-3 px-4 bg-white border-bottom d-flex justify-content-between align-items-center">
       <h6 class="mb-0 fw-bold" style="color:#0f172a;">
@@ -237,12 +248,12 @@
           {% for err in create_form.heure_fin.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
         </div>
         <div class="col-md-4">
-          <label class="form-label small fw-semibold mb-1" for="{{ create_form.formateur_nom.id_for_label }}">Formateur — nom</label>
+          <label class="form-label small fw-semibold mb-1" for="{{ create_form.formateur_nom.id_for_label }}">Enseignant — nom</label>
           {{ create_form.formateur_nom }}
           {% for err in create_form.formateur_nom.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
         </div>
         <div class="col-md-4">
-          <label class="form-label small fw-semibold mb-1" for="{{ create_form.formateur_prenom.id_for_label }}">Formateur — prénom</label>
+          <label class="form-label small fw-semibold mb-1" for="{{ create_form.formateur_prenom.id_for_label }}">Enseignant — prénom</label>
           {{ create_form.formateur_prenom }}
           {% for err in create_form.formateur_prenom.errors %}<div class="text-danger small">{{ err }}</div>{% endfor %}
         </div>
@@ -311,11 +322,11 @@
             <th>Fin</th>
             <th class="text-center">Durée</th>
             <th>Module</th>
-            <th>Formateur</th>
+            <th>Enseignant</th>
             <th>Site</th>
             <th>Bâtiment</th>
             <th>Salle</th>
-            {% if perms.seances.change_seance %}
+            {% if perms.seances.change_seance and not perimetre_partiel %}
             <th class="text-end px-4">Actions</th>
             {% endif %}
           </tr>
@@ -339,7 +350,7 @@
             <td class="small text-muted">{{ s.site_nom|default:"—" }}</td>
             <td class="small text-muted">{{ s.batiment_nom|default:"—" }}</td>
             <td><span class="badge bg-light text-dark border">{{ s.salle_nom|default:"—" }}</span></td>
-            {% if perms.seances.change_seance %}
+            {% if perms.seances.change_seance and not perimetre_partiel %}
             <td class="text-end px-4">
               <button class="btn btn-sm btn-outline-secondary me-1"
                       data-bs-toggle="modal" data-bs-target="#modalSeanceEdit{{ s.pk }}">
@@ -359,7 +370,7 @@
           <tr>
             <td colspan="11" class="text-center text-muted py-5">
               <i class="bi bi-calendar-x fs-3 d-block mb-2 opacity-25"></i>
-              {% if perms.seances.change_seance %}
+              {% if perms.seances.change_seance and not perimetre_partiel %}
               Aucune séance générée. Cliquez sur <strong>Générer</strong> pour créer le planning.
               {% else %}
               Aucune séance générée pour le moment.
@@ -372,7 +383,7 @@
     </div>
   </div>
 
-  {% if perms.seances.change_seance %}
+  {% if perms.seances.change_seance and not perimetre_partiel %}
   {% for s, edit_form in seances_with_forms %}
   <div class="modal fade" id="modalSeanceEdit{{ s.pk }}" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
@@ -402,11 +413,11 @@
                 {{ edit_form.heure_fin }}
               </div>
               <div class="col-6">
-                <label class="form-label small fw-semibold mb-1" for="{{ edit_form.formateur_nom.id_for_label }}">Formateur — nom</label>
+                <label class="form-label small fw-semibold mb-1" for="{{ edit_form.formateur_nom.id_for_label }}">Enseignant — nom</label>
                 {{ edit_form.formateur_nom }}
               </div>
               <div class="col-6">
-                <label class="form-label small fw-semibold mb-1" for="{{ edit_form.formateur_prenom.id_for_label }}">Formateur — prénom</label>
+                <label class="form-label small fw-semibold mb-1" for="{{ edit_form.formateur_prenom.id_for_label }}">Enseignant — prénom</label>
                 {{ edit_form.formateur_prenom }}
               </div>
               {{ edit_form.formateur_numero.as_hidden }}

@@ -5,10 +5,11 @@ Vues de l'app formations.
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 from django.contrib import messages
-from django.db import DatabaseError
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import DatabaseError, transaction
+from django.db.models.deletion import ProtectedError
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -17,11 +18,13 @@ from django.views import View
 from shared.formations_scope import (
     filtrer_seances_selon_perimetre,
     formateur_eligible_pour_module,
+    get_formation_entiere_pour_utilisateur,
     get_formation_pour_utilisateur,
     get_groupe_pour_utilisateur,
     module_rup_id_pour_utilisateur,
     modules_up_formation_pour_utilisateur,
     queryset_formations,
+    queryset_formations_entieres,
     queryset_formateurs_pour_utilisateur,
     queryset_groupes,
     utilisateur_est_rup,
@@ -38,6 +41,11 @@ from .forms import (
     ImportFormateursForm,
 )
 from .models import AffectationFormateurGroupe, Formateur, Formation, FormationModule, FormationPeriode
+from .repositories import FormationModuleRepository, FormationRepository, InscriptionRepository
+from .services import FormationService, InscriptionService, exporter_auditeurs_formation_xlsx
+from .view_context import build_formation_detail_context, location_json_context
+
+logger = logging.getLogger(__name__)
 
 
 def _utilisateur_peut_affecter_formateur(user) -> bool:
@@ -46,8 +54,22 @@ def _utilisateur_peut_affecter_formateur(user) -> bool:
     )
 
 
+@transaction.atomic
 def _appliquer_formateur_aux_seances(groupe_id: int, module_id: int, formateur=None) -> int:
-    """Met à jour les séances existantes après changement d'affectation formateur."""
+    """Applique une affectation sans contourner le cycle de vie interop.
+
+    Les registres existants sont verrouillés par PK, puis les séances par PK.
+    Une première publication apparue pendant l'attente de ces verrous provoque
+    un refus à réessayer : on ne prend pas un nouveau verrou de registre après
+    celui de la séance. Le lot entier est annulé si une séance est protégée.
+    Les séances sans registre conservent le parcours historique.
+    """
+    from apps.injs_lmd.models import SeancePublicationRegistry
+    from apps.injs_lmd.services.sync_presences import (
+        _empreinte_metier_seance,
+        enregistrer_modification_seance,
+        verifier_seance_modifiable,
+    )
     from apps.seances.models import Seance
     from apps.seances.planning.trainer_allocator import dict_formateur_depuis_instance, dict_formateur_vide
 
@@ -67,18 +89,42 @@ def _appliquer_formateur_aux_seances(groupe_id: int, module_id: int, formateur=N
         "formateur_organisation": data["organisation"],
         "formateur_referentiel_id": ref_id,
     }
-    return Seance.objects.filter(groupe_id=groupe_id, module_id=module_id).update(**update_kw)
+    selection = Seance.objects.filter(groupe_id=groupe_id, module_id=module_id)
+    ids = list(selection.order_by("pk").values_list("pk", flat=True))
+    registres = {
+        reg.seance_id: reg
+        for reg in SeancePublicationRegistry.objects.select_for_update().filter(seance_id__in=ids).order_by("pk")
+    }
+    seances = list(Seance.objects.select_for_update().filter(pk__in=ids).order_by("pk"))
+    ids_actuels = list(selection.order_by("pk").values_list("pk", flat=True))
+    registres_actuels = dict(SeancePublicationRegistry.objects.filter(seance_id__in=ids).values_list("seance_id", "pk"))
+    if (
+        ids_actuels != ids
+        or [seance.pk for seance in seances] != ids
+        or registres_actuels != {seance_id: reg.pk for seance_id, reg in registres.items()}
+    ):
+        raise ValidationError("Les séances ou leurs publications ont changé ; recommencez l'affectation.")
+
+    modifies = 0
+    for seance in seances:
+        if all(getattr(seance, champ) == valeur for champ, valeur in update_kw.items()):
+            continue
+        registre = registres.get(seance.pk)
+        verifier_seance_modifiable(registre or seance)
+        empreinte = _empreinte_metier_seance(seance, registre) if registre else None
+        for champ, valeur in update_kw.items():
+            setattr(seance, champ, valeur)
+        seance.save(update_fields=list(update_kw))
+        if registre:
+            enregistrer_modification_seance(seance, empreinte_avant=empreinte)
+        modifies += 1
+    return modifies
 
 
 def _redirect_apres_affectation_rup(request, formation_pk: int):
     if (request.POST.get("next") or "").strip() == "groupes":
         return redirect("groupes:list", formation_pk=formation_pk)
     return redirect("formations:rup_unite", pk=formation_pk)
-from .repositories import FormationModuleRepository, FormationRepository, InscriptionRepository
-from .services import FormationService, InscriptionService, exporter_auditeurs_formation_xlsx
-from .view_context import build_formation_detail_context, location_json_context
-
-logger = logging.getLogger(__name__)
 
 
 def _executer_import_formateurs(request, fichier) -> HttpResponseRedirect:
@@ -93,11 +139,12 @@ def _executer_import_formateurs(request, fichier) -> HttpResponseRedirect:
             messages.warning(request, err)
     messages.success(
         request,
-        f"Import formateurs terminé: {report.nb_lignes} ligne(s) lue(s), "
-        f"{report.nb_formateurs_importes} formateur(s) importé(s), "
+        f"Import des enseignants terminé : {report.nb_lignes} ligne(s) lue(s), "
+        f"{report.nb_formateurs_importes} enseignant(s) importé(s), "
         f"{report.nb_formateurs_mis_a_jour} mis à jour, {report.nb_erreurs} erreur(s).",
     )
     return redirect(redirect_url)
+
 
 class FormationListView(RoleProtectedMixin, View):
     """Affiche la liste de toutes les formations."""
@@ -194,11 +241,11 @@ class FormationUpdateView(RoleProtectedMixin, View):
     template_name = "formations/edit.html"
 
     def get(self, request, pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         return render(request, self.template_name, {"formation": formation, "form": FormationForm(instance=formation)})
 
     def post(self, request, pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         form = FormationForm(request.POST, instance=formation)
         if form.is_valid():
             try:
@@ -224,10 +271,16 @@ class FormationDeleteView(RoleProtectedMixin, View):
     permission_required = "formations.delete_formation"
 
     def post(self, request, pk: int):
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
         try:
             FormationService(FormationRepository(), FormationModuleRepository()).supprimer(pk)
             messages.success(request, "Formation supprimée.")
+        except (PermissionDenied, ProtectedError, ValidationError):
+            messages.error(
+                request,
+                "Suppression refusée : un registre de séance ou un autre élément protégé est lié à cette formation.",
+            )
+            return redirect("formations:detail", pk=pk)
         except ValueError as e:
             messages.error(request, str(e))
             return redirect("formations:detail", pk=pk)
@@ -246,7 +299,7 @@ class FormationAuditeursExportView(RoleProtectedMixin, View):
         if not Groupe.objects.filter(formation_id=pk).exists():
             return HttpResponse(
                 "Créez d'abord les groupes (par ex. « Régénérer auto » sur la page Groupes) "
-                "avant d'exporter la liste des auditeurs.",
+                "avant d'exporter la liste des étudiants.",
                 status=400,
                 content_type="text/plain; charset=utf-8",
             )
@@ -288,6 +341,30 @@ class FormationDetailView(RoleProtectedMixin, View):
         context["est_rup"] = utilisateur_est_rup(request.user)
         context["perimetre_partiel"] = not utilisateur_voit_formation_entierement(request.user, formation)
         context["modules_up_rup"] = list(modules_up_formation_pour_utilisateur(request.user, pk))
+
+        from apps.injs_lmd.models import (
+            AnneeAcademiqueRef,
+            FiliereRef,
+            FormationProfilLMD,
+            MaquetteLMDRef,
+            NiveauRef,
+            ParcoursRef,
+            SemestreRef,
+        )
+
+        context["profil_lmd"] = (
+            FormationProfilLMD.objects.filter(formation=formation)
+            .select_related("annee_academique", "filiere", "parcours", "niveau", "maquette")
+            .first()
+        )
+        context["injs_annees"] = AnneeAcademiqueRef.objects.filter(actif=True)
+        context["injs_filieres"] = FiliereRef.objects.filter(actif=True).order_by("rang")
+        context["injs_parcours"] = ParcoursRef.objects.filter(actif=True).order_by("nature_cursus", "code")
+        context["injs_niveaux"] = NiveauRef.objects.filter(actif=True).order_by("ordre")
+        context["injs_maquettes"] = MaquetteLMDRef.objects.select_related("filiere", "niveau").order_by(
+            "filiere__rang", "niveau__ordre"
+        )
+        context["injs_semestres"] = SemestreRef.objects.filter(actif=True).order_by("numero")
         return render(
             request,
             self.template_name,
@@ -302,7 +379,7 @@ class FormationModuleAddView(RoleProtectedMixin, View):
 
     def post(self, request, pk: int):
         """Traite l'ajout d'un module."""
-        formation = get_formation_pour_utilisateur(
+        formation = get_formation_entiere_pour_utilisateur(
             request.user,
             pk,
             queryset=queryset_formations(request.user).prefetch_related(
@@ -324,12 +401,13 @@ class FormationModuleAddView(RoleProtectedMixin, View):
                     "batiment_noms": [b.nom for b in form.cleaned_data["batiments"]],
                     "salle_noms": [s.nom for s in form.cleaned_data["salles"]],
                 }
-                for module in form.cleaned_data["modules"]:
-                    service.ajouter_module(
-                        formation_id=pk,
-                        module_id=module.pk,
-                        **common,
-                    )
+                with transaction.atomic():
+                    for module in form.cleaned_data["modules"]:
+                        service.ajouter_module(
+                            formation_id=pk,
+                            module_id=module.pk,
+                            **common,
+                        )
                 nb = len(form.cleaned_data["modules"])
                 messages.success(
                     request,
@@ -366,22 +444,28 @@ class FormationPeriodeAddView(RoleProtectedMixin, View):
     permission_required = "formations.change_formation"
 
     def post(self, request, pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         form = FormationPeriodeForm(request.POST, formation=formation)
         if form.is_valid():
             try:
-                FormationService(FormationRepository(), FormationModuleRepository()).ajouter_periode(
-                    formation_id=pk,
-                    libelle=form.cleaned_data["libelle"],
-                    date_debut=form.cleaned_data["date_debut"],
-                    date_fin=form.cleaned_data["date_fin"],
-                    rythme_mensuel=form.cleaned_data["rythme_mensuel"],
-                )
+                from apps.injs_lmd.models import PeriodeProfilLMD
+
+                with transaction.atomic():
+                    periode = FormationService(FormationRepository(), FormationModuleRepository()).ajouter_periode(
+                        formation_id=pk,
+                        libelle=form.cleaned_data["libelle"],
+                        date_debut=form.cleaned_data["date_debut"],
+                        date_fin=form.cleaned_data["date_fin"],
+                        rythme_mensuel=form.cleaned_data["rythme_mensuel"],
+                    )
+                    if form.cleaned_data["semestre"]:
+                        PeriodeProfilLMD.objects.create(periode=periode, semestre=form.cleaned_data["semestre"])
                 messages.success(request, "Période ajoutée.")
             except ValueError as e:
                 messages.error(request, str(e))
         else:
-            messages.error(request, "Merci de corriger le formulaire de période.")
+            details = " ".join(str(error) for errors in form.errors.values() for error in errors)
+            messages.error(request, f"Période non enregistrée. {details}")
         return redirect("formations:detail", pk=pk)
 
 
@@ -391,24 +475,33 @@ class FormationPeriodeUpdateView(RoleProtectedMixin, View):
     permission_required = "formations.change_formation"
 
     def post(self, request, pk: int, periode_pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         periode = get_object_or_404(FormationPeriode, pk=periode_pk, formation_id=pk)
         form = FormationPeriodeForm(request.POST, instance=periode, formation=formation)
         if form.is_valid():
             try:
-                FormationService(FormationRepository(), FormationModuleRepository()).modifier_periode(
-                    periode_id=periode.pk,
-                    formation_id=pk,
-                    libelle=form.cleaned_data["libelle"],
-                    date_debut=form.cleaned_data["date_debut"],
-                    date_fin=form.cleaned_data["date_fin"],
-                    rythme_mensuel=form.cleaned_data["rythme_mensuel"],
-                )
+                from apps.injs_lmd.models import PeriodeProfilLMD
+
+                with transaction.atomic():
+                    FormationService(FormationRepository(), FormationModuleRepository()).modifier_periode(
+                        periode_id=periode.pk,
+                        formation_id=pk,
+                        libelle=form.cleaned_data["libelle"],
+                        date_debut=form.cleaned_data["date_debut"],
+                        date_fin=form.cleaned_data["date_fin"],
+                        rythme_mensuel=form.cleaned_data["rythme_mensuel"],
+                    )
+                    # Les anciennes soumissions qui n'envoient pas ce champ ne modifient pas la qualification.
+                    if "semestre" in request.POST:
+                        PeriodeProfilLMD.objects.update_or_create(
+                            periode=periode, defaults={"semestre": form.cleaned_data["semestre"]}
+                        )
                 messages.success(request, "Période mise à jour.")
             except ValueError as e:
                 messages.error(request, str(e))
         else:
-            messages.error(request, "Merci de corriger le formulaire de période.")
+            details = " ".join(str(error) for errors in form.errors.values() for error in errors)
+            messages.error(request, f"Période non enregistrée. {details}")
         return redirect("formations:detail", pk=pk)
 
 
@@ -418,7 +511,7 @@ class FormationPeriodeDeleteView(RoleProtectedMixin, View):
     permission_required = "formations.change_formation"
 
     def post(self, request, pk: int, periode_pk: int):
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
         try:
             FormationService(FormationRepository(), FormationModuleRepository()).supprimer_periode(pk, periode_pk)
             messages.success(request, "Période supprimée.")
@@ -456,7 +549,7 @@ class FormationModuleUpdateView(RoleProtectedMixin, View):
         }
 
     def get(self, request, pk: int, module_pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         formation_module = get_object_or_404(
             FormationModule.objects.select_related("formation", "module", "periode"),
             pk=module_pk,
@@ -475,7 +568,7 @@ class FormationModuleUpdateView(RoleProtectedMixin, View):
         return render(request, self.template_name, ctx)
 
     def post(self, request, pk: int, module_pk: int):
-        formation = get_formation_pour_utilisateur(request.user, pk)
+        formation = get_formation_entiere_pour_utilisateur(request.user, pk)
         formation_module = get_object_or_404(
             FormationModule.objects.select_related("formation", "module", "periode"),
             pk=module_pk,
@@ -527,7 +620,8 @@ class FormationModuleDeleteView(RoleProtectedMixin, View):
 
     def post(self, request, pk: int, module_pk: int):
         """Supprime le module identifié par module_pk de la formation pk."""
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
+        get_object_or_404(FormationModule, pk=module_pk, formation_id=pk)
         FormationService(FormationRepository(), FormationModuleRepository()).supprimer_module(module_pk)
         messages.success(request, "Module supprimé.")
         return redirect("formations:detail", pk=pk)
@@ -540,7 +634,7 @@ class InscriptionAddView(RoleProtectedMixin, View):
 
     def post(self, request, pk: int):
         """Traite l'inscription d'un ou plusieurs auditeurs sur un module."""
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
         auditeur_ids = request.POST.getlist("auditeur_ids")
         module_id = int(request.POST.get("module_id", "0") or 0)
         formation_module = get_object_or_404(
@@ -557,7 +651,7 @@ class InscriptionAddView(RoleProtectedMixin, View):
             except ValueError as e:
                 messages.warning(request, str(e))
         if nb_ok:
-            messages.success(request, f"{nb_ok} auditeur(s) inscrit(s).")
+            messages.success(request, f"{nb_ok} étudiant(s) inscrit(s).")
         target = reverse("formations:detail", kwargs={"pk": pk})
         return redirect(target)
 
@@ -569,7 +663,7 @@ class InscriptionDeleteView(RoleProtectedMixin, View):
 
     def post(self, request, pk: int, auditeur_pk: int):
         """Supprime l'inscription d'un auditeur pour le module sélectionné."""
-        get_formation_pour_utilisateur(request.user, pk)
+        get_formation_entiere_pour_utilisateur(request.user, pk)
         module_id = int(request.POST.get("module_id", "0") or 0)
         formation_module = get_object_or_404(
             FormationModule.objects.select_related("formation"),
@@ -580,7 +674,7 @@ class InscriptionDeleteView(RoleProtectedMixin, View):
             formation_module_id=formation_module.pk,
             auditeur_id=auditeur_pk,
         )
-        messages.success(request, "Auditeur désinscrit.")
+        messages.success(request, "Étudiant désinscrit.")
         target = reverse("formations:detail", kwargs={"pk": pk})
         return redirect(target)
 
@@ -595,7 +689,7 @@ class InscriptionCopierView(RoleProtectedMixin, View):
     template_name = "formations/inscription_copier.html"
 
     def _get_formation(self, request, pk: int):
-        return get_formation_pour_utilisateur(
+        return get_formation_entiere_pour_utilisateur(
             request.user,
             pk,
             queryset=queryset_formations(request.user),
@@ -607,7 +701,9 @@ class InscriptionCopierView(RoleProtectedMixin, View):
         from apps.auditeurs.models import Auditeur
 
         formation = self._get_formation(request, pk)
-        toutes_formations = list(queryset_formations(request.user).exclude(pk=pk).order_by("-date_debut", "intitule"))
+        toutes_formations = list(
+            queryset_formations_entieres(request.user).exclude(pk=pk).order_by("-date_debut", "intitule")
+        )
 
         source_formation = None
         auditeurs_source: list = []
@@ -617,7 +713,7 @@ class InscriptionCopierView(RoleProtectedMixin, View):
         if raw:
             try:
                 source_id = int(raw)
-                source_formation = get_formation_pour_utilisateur(request.user, source_id)
+                source_formation = get_formation_entiere_pour_utilisateur(request.user, source_id)
             except (ValueError, TypeError, Formation.DoesNotExist):
                 source_formation = None
 
@@ -675,14 +771,14 @@ class InscriptionCopierView(RoleProtectedMixin, View):
                 pass
 
         if not auditeur_ids:
-            messages.warning(request, "Aucun auditeur sélectionné.")
+            messages.warning(request, "Aucun étudiant sélectionné.")
             return redirect(reverse("formations:inscription_copier", kwargs={"pk": pk}))
 
         modules_cible = list(FormationModule.objects.filter(formation_id=pk).values_list("pk", flat=True))
         if not modules_cible:
             messages.warning(
                 request,
-                "Cette formation n'a pas encore de modules. Ajoutez des modules avant d'inscrire des auditeurs.",
+                "Cette formation n'a pas encore de modules. Ajoutez des modules avant d'inscrire des étudiants.",
             )
             return redirect(reverse("formations:detail", kwargs={"pk": pk}))
 
@@ -707,6 +803,10 @@ class InscriptionCopierView(RoleProtectedMixin, View):
                 source_formation_id = int(raw_source)
             except (ValueError, TypeError):
                 source_formation_id = None
+        if source_formation_id and source_formation_id != pk:
+            # Refusé avant toute écriture : la source conditionne les groupes
+            # homologues créés et les auditeurs reportés.
+            get_formation_entiere_pour_utilisateur(request.user, source_formation_id)
 
         with transaction.atomic():
             Ins.objects.bulk_create(a_creer, ignore_conflicts=True)
@@ -714,7 +814,7 @@ class InscriptionCopierView(RoleProtectedMixin, View):
         nb_inscrits = len({ins.auditeur_id for ins in a_creer})
         messages.success(
             request,
-            f"{nb_inscrits} auditeur(s) inscrit(s) à {len(modules_cible)} module(s) de la formation.",
+            f"{nb_inscrits} étudiant(s) inscrit(s) à {len(modules_cible)} module(s) de la formation.",
         )
 
         if source_formation_id and source_formation_id != pk:
@@ -739,14 +839,14 @@ class InscriptionCopierView(RoleProtectedMixin, View):
             if stats["ajoutes"]:
                 messages.success(
                     request,
-                    f"{stats['ajoutes']} auditeur(s) affecté(s) à leur groupe homologue "
+                    f"{stats['ajoutes']} étudiant(s) affecté(s) à leur groupe homologue "
                     f"(même nom que dans la formation source).",
                 )
             if stats["ignores"]:
                 messages.warning(
                     request,
                     f"{stats['ignores']} affectation(s) de groupe ignorée(s) "
-                    "(groupe homologue absent sur cette formation ou auditeur déjà affecté).",
+                    "(groupe homologue absent sur cette formation ou étudiant déjà affecté).",
                 )
 
         return redirect(reverse("formations:detail", kwargs={"pk": pk}))
@@ -795,9 +895,13 @@ class FormationRupView(RoleProtectedMixin, View):
         assigned_ids = {a.formateur_id for a in affectations.values() if a.formateur_id}
         if assigned_ids:
             formateurs_qs = (
-                Formateur.objects.filter(pk__in=formateurs_qs.values("pk"))
-                | Formateur.objects.filter(pk__in=assigned_ids)
-            ).distinct().order_by("nom", "prenom")
+                (
+                    Formateur.objects.filter(pk__in=formateurs_qs.values("pk"))
+                    | Formateur.objects.filter(pk__in=assigned_ids)
+                )
+                .distinct()
+                .order_by("nom", "prenom")
+            )
         formateurs = list(formateurs_qs.prefetch_related("specialites"))
         seances_qs = (
             Seance.objects.filter(groupe__formation_id=pk, module_id__in=module_ids)
@@ -844,7 +948,7 @@ class RupAffectationFormateurView(RoleProtectedMixin, View):
         return _utilisateur_peut_affecter_formateur(self.request.user)
 
     def post(self, request, formation_pk: int, groupe_pk: int, module_pk: int):
-        from django.core.exceptions import PermissionDenied
+        from apps.injs_lmd.services.sync_presences import LectureInteropConflit
 
         if not utilisateur_peut_gerer_module_up(request.user, module_pk):
             raise PermissionDenied
@@ -856,33 +960,47 @@ class RupAffectationFormateurView(RoleProtectedMixin, View):
             raise Http404
 
         raw = (request.POST.get("formateur_id") or "").strip()
-        if raw:
-            formateur = get_object_or_404(Formateur, pk=int(raw))
-            if utilisateur_est_rup(request.user) and not formateur_eligible_pour_module(formateur, module_pk):
-                messages.error(
-                    request,
-                    "Ce formateur n'a pas la spécialité requise pour ce module.",
-                )
-                return _redirect_apres_affectation_rup(request, formation_pk)
-            AffectationFormateurGroupe.objects.update_or_create(
-                groupe_id=groupe_pk,
-                module_id=module_pk,
-                defaults={"formateur_id": formateur.pk},
+        formateur = get_object_or_404(Formateur, pk=int(raw)) if raw else None
+        if formateur and utilisateur_est_rup(request.user) and not formateur_eligible_pour_module(formateur, module_pk):
+            messages.error(
+                request,
+                "Cet enseignant n'a pas la spécialité requise pour ce module.",
             )
-            nb = _appliquer_formateur_aux_seances(groupe_pk, module_pk, formateur)
-            msg = f"Formateur affecté pour {groupe.nom}."
-            if nb:
-                msg += f" {nb} séance(s) mise(s) à jour."
-            messages.success(request, msg)
-        else:
-            deleted, _ = AffectationFormateurGroupe.objects.filter(
-                groupe_id=groupe_pk,
-                module_id=module_pk,
-            ).delete()
-            if deleted:
-                nb = _appliquer_formateur_aux_seances(groupe_pk, module_pk, None)
-                msg = f"Affectation retirée pour {groupe.nom}."
-                if nb:
+            return _redirect_apres_affectation_rup(request, formation_pk)
+
+        # L'affectation, les séances, leurs snapshots et leurs événements
+        # constituent une seule opération : aucun succès partiel si une garde
+        # refuse une séance ou si l'émission d'un événement échoue.
+        try:
+            with transaction.atomic():
+                # Verrouiller les registres/séances avant la ligne d'affectation.
+                # La suppression d'un formateur verrouille aussi ses séances
+                # avant de supprimer ses affectations ; l'ordre inverse peut
+                # provoquer un deadlock PostgreSQL.
+                affectations = AffectationFormateurGroupe.objects.filter(groupe_id=groupe_pk, module_id=module_pk)
+                if formateur:
+                    nb = _appliquer_formateur_aux_seances(groupe_pk, module_pk, formateur)
+                    AffectationFormateurGroupe.objects.update_or_create(
+                        groupe_id=groupe_pk,
+                        module_id=module_pk,
+                        defaults={"formateur_id": formateur.pk},
+                    )
+                    msg = f"Enseignant affecté pour {groupe.nom}."
+                elif affectations.exists():
+                    nb = _appliquer_formateur_aux_seances(groupe_pk, module_pk, None)
+                    deleted, _ = affectations.delete()
+                    msg = f"Affectation retirée pour {groupe.nom}." if deleted else ""
+                else:
+                    nb, msg = 0, ""
+                if msg and nb:
                     msg += f" {nb} séance(s) mise(s) à jour."
-                messages.info(request, msg)
+        except ValidationError as exc:
+            messages.error(request, "Affectation refusée : " + " ".join(exc.messages))
+            return _redirect_apres_affectation_rup(request, formation_pk)
+        except LectureInteropConflit as exc:
+            messages.error(request, f"Affectation refusée : {exc}")
+            return _redirect_apres_affectation_rup(request, formation_pk)
+
+        if msg:
+            (messages.success if formateur else messages.info)(request, msg)
         return _redirect_apres_affectation_rup(request, formation_pk)

@@ -64,4 +64,20 @@ class ModuleRepository(BaseRepository[Module]):
         Retourne tous les modules avec leurs associations de type prefetchées.
         Utilisé par la page paramétrage pour afficher les volumes horaires par type.
         """
-        return Module.objects.prefetch_related("type_associations__type_formation").all().order_by("titre")
+        from django.db.models import Prefetch
+
+        from apps.parametrage.models import ModuleTypeFormation, ModuleTypeFormationNiveau
+
+        return (
+            Module.objects.prefetch_related(
+                Prefetch("type_associations", queryset=ModuleTypeFormation.objects.select_related("type_formation")),
+                Prefetch(
+                    "niveau_associations",
+                    queryset=ModuleTypeFormationNiveau.objects.select_related(
+                        "type_formation", "niveau", "semestre__niveau"
+                    ).order_by("niveau__ordre", "niveau__code", "semestre__numero"),
+                ),
+            )
+            .all()
+            .order_by("titre")
+        )

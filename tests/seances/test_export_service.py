@@ -84,7 +84,7 @@ def test_export_seances_format_import_attendu(formation, specialite_generale):
         "Date fin",
         "Volume horaire (h)",
         "Catégorie",
-        "Grade",
+        "Niveau",
         "Groupe",
         "Vague",
     ]
@@ -264,8 +264,8 @@ def test_export_formateurs_contient_formateur_et_module(formation, specialite_ge
 
     contenu = ExportSeancesService(SeanceRepository()).exporter(groupe.pk, format_export="formateurs")
     wb = load_workbook(BytesIO(contenu), data_only=True)
-    assert wb.sheetnames == ["Enseignants"]
-    ws_formateurs = wb["Enseignants"]
+    assert wb.sheetnames == ["Formateurs"]
+    ws_formateurs = wb["Formateurs"]
     headers = [ws_formateurs.cell(1, c).value for c in range(1, ws_formateurs.max_column + 1)]
     assert headers == [
         "Numéro",
@@ -275,7 +275,7 @@ def test_export_formateurs_contient_formateur_et_module(formation, specialite_ge
         "Téléphone",
         "Organisation",
         "Spécialité",
-        "Grade",
+        "Niveau",
         "Groupe",
         "Date",
         "module_titre",
@@ -295,7 +295,7 @@ def test_export_formateurs_contient_formateur_et_module(formation, specialite_ge
 
 @pytest.mark.django_db
 def test_export_formateurs_colonne_groupe_sans_grade_redondant(formation, specialite_generale):
-    """Même logique que l'export « cours » : « Groupe 10 A3 » -> colonne Groupe « Groupe 10 », Grade « A3 »."""
+    """Même logique que l'export « cours » : « Groupe 10 A3 » -> colonne Groupe « Groupe 10 », Niveau « A3 »."""
     groupe = Groupe.objects.create(formation=formation, nom="Groupe 10 A3", max_auditeurs=25)
     auditeur = Auditeur.objects.create(
         matricule="A3EXP902",
@@ -319,7 +319,7 @@ def test_export_formateurs_colonne_groupe_sans_grade_redondant(formation, specia
 
     contenu = ExportSeancesService(SeanceRepository()).exporter(groupe.pk, format_export="formateurs")
     wb = load_workbook(BytesIO(contenu), data_only=True)
-    ws = wb["Enseignants"]
+    ws = wb["Formateurs"]
     assert ws.cell(2, 8).value == "A3"
     assert ws.cell(2, 9).value == "A3_GROUPE10"
     _date_cellule_excel(ws.cell(2, 10).value, datetime.date(2026, 5, 20))
@@ -357,7 +357,7 @@ def test_export_formateurs_lignes_triees_par_date_pas_par_module(formation, spec
 
     contenu = ExportSeancesService(SeanceRepository()).exporter(groupe.pk, format_export="formateurs")
     wb = load_workbook(BytesIO(contenu), data_only=True)
-    ws = wb["Enseignants"]
+    ws = wb["Formateurs"]
     assert ws.max_row == 3
     assert ws.cell(2, 11).value == "ZZZ Tard en alpha"
     _date_cellule_excel(ws.cell(2, 10).value, datetime.date(2026, 6, 1))
@@ -409,7 +409,7 @@ def test_export_formateurs_remplit_depuis_affectation_si_seance_sans_nom(formati
 
     contenu = ExportSeancesService(SeanceRepository()).exporter(groupe.pk, format_export="formateurs")
     wb = load_workbook(BytesIO(contenu), data_only=True)
-    ws = wb["Enseignants"]
+    ws = wb["Formateurs"]
     assert ws.max_row >= 2
     assert ws.cell(2, 1).value == "+2250999111001"
     assert ws.cell(2, 2).value == "AFFO"
@@ -449,7 +449,7 @@ def test_export_formateurs_formation_sans_seance_mais_avec_affectation(formation
 
     contenu = ExportSeancesService(SeanceRepository()).exporter_par_formation(formation.pk, format_export="formateurs")
     wb = load_workbook(BytesIO(contenu), data_only=True)
-    ws = wb["Enseignants"]
+    ws = wb["Formateurs"]
     assert ws.max_row == 2
     assert ws.cell(2, 2).value == "SEUL"
     _date_cellule_excel(ws.cell(2, 10).value, datetime.date(2026, 6, 1))
@@ -493,7 +493,7 @@ def test_export_formateurs_date_depuis_seance_si_module_formation_sans_dates(for
 
     contenu = ExportSeancesService(SeanceRepository()).exporter(groupe.pk, format_export="formateurs")
     wb = load_workbook(BytesIO(contenu), data_only=True)
-    ws = wb["Enseignants"]
+    ws = wb["Formateurs"]
     assert ws.max_row == 2
     assert ws.cell(2, 2).value == "SANS"
     _date_cellule_excel(ws.cell(2, 10).value, datetime.date(2026, 8, 15))
@@ -528,7 +528,7 @@ def test_export_formateurs_date_depuis_formation_si_fm_vide_et_aucune_seance(for
 
     contenu = ExportSeancesService(SeanceRepository()).exporter_par_formation(formation.pk, format_export="formateurs")
     wb = load_workbook(BytesIO(contenu), data_only=True)
-    ws = wb["Enseignants"]
+    ws = wb["Formateurs"]
     assert ws.max_row == 2
     _date_cellule_excel(ws.cell(2, 10).value, datetime.date(2025, 1, 6))
 

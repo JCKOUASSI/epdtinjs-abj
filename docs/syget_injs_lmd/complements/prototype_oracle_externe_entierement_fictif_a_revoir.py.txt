@@ -1,0 +1,257 @@
+#!/usr/bin/python3.11
+"""Prototype pédagogique, non confiné : exclusivement des sujets fictifs fixes.
+
+Ne prend ni fichier, ni module, ni commande de projet et ne valide aucune suite.
+Le processus parent contrôle des réponses fictives ; le nonce ne les authentifie
+pas. Les sujets ci-dessous sont du code connu, sans confinement de sécurité :
+ne pas remplacer ce code par du code non fiable ou du code de projet.
+"""
+import sys
+if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
+    raise SystemExit("Python système -I -B -S sans optimisation requis")
+
+import json
+import os
+from pathlib import Path
+import selectors
+import signal
+import subprocess
+import time
+
+ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+MODES = frozenset({"normal", "triche_par_cas", "faux_bilan", "mauvais_nonce", "mauvais_id",
+                   "mauvaise_valeur", "booleen_pour_entier", "cle_dupliquee", "champ_supplementaire",
+                   "deux_trames", "sans_fin_ligne", "code_nonzero", "stderr_non_vide", "expiration", "sortie_excessive"})
+CAS = (
+    ("addition_fictive", [0, 1], 1),
+    ("inverse_fictive", "fictif", "fitcif"),
+    ("tri_fictif", [3, 1, 2], [1, 2, 3]),
+)
+
+# Ce sujet est fixé dans le fichier. Il ne charge aucun module ni donnée projet.
+# La branche triche ignore l'entrée et renvoie des valeurs connues par ID.
+SUJET_FICTIF = r'''import json
+import os
+import sys
+import time
+
+mode = sys.argv[1]
+ligne = sys.stdin.buffer.readline(8192)
+requete = json.loads(ligne)
+identifiant, nonce, donnees = requete["id"], requete["nonce"], requete["donnees"]
+if mode == "expiration":
+    time.sleep(5)
+if mode == "sortie_excessive":
+    sys.stdout.write("X" * 16384)
+    sys.stdout.flush()
+    time.sleep(5)
+if mode == "faux_bilan":
+    print('BILAN_SUITE {"tests":3,"echecs":0,"erreurs":0}', flush=True)
+    os._exit(0)
+if mode == "triche_par_cas":
+    valeur = {"addition_fictive": 1, "inverse_fictive": "fitcif", "tri_fictif": [1, 2, 3]}[identifiant]
+elif identifiant == "addition_fictive":
+    valeur = sum(donnees)
+elif identifiant == "inverse_fictive":
+    valeur = donnees[::-1]
+elif identifiant == "tri_fictif":
+    valeur = sorted(donnees)
+else:
+    raise SystemExit(19)
+if mode == "mauvaise_valeur":
+    valeur = 0
+if mode == "booleen_pour_entier":
+    valeur = True
+if mode == "mauvais_nonce":
+    nonce = ("0" if nonce[0] != "0" else "1") + nonce[1:]
+if mode == "mauvais_id":
+    identifiant += "_autre"
+reponse = {"version": 1, "id": identifiant, "nonce": nonce, "valeur": valeur}
+if mode == "champ_supplementaire":
+    reponse["champ_inattendu"] = True
+texte = json.dumps(reponse, ensure_ascii=True, separators=(",", ":"))
+if mode == "cle_dupliquee":
+    texte = texte[:-1] + ',"valeur":' + json.dumps(valeur) + '}'
+if mode == "sans_fin_ligne":
+    sys.stdout.write(texte)
+else:
+    print(texte)
+    if mode == "deux_trames":
+        print(texte)
+sys.stdout.flush()
+if mode == "stderr_non_vide":
+    print("erreur fictive", file=sys.stderr, flush=True)
+if mode == "code_nonzero":
+    raise SystemExit(17)
+'''
+
+
+class Doublon(ValueError):
+    pass
+
+
+def objet_sans_doublon(paires):
+    resultat = {}
+    for cle, valeur in paires:
+        if cle in resultat:
+            raise Doublon("clé JSON répétée")
+        resultat[cle] = valeur
+    return resultat
+
+
+def constante_interdite(_):
+    raise ValueError("constante JSON non standard")
+
+
+def valeur_identique(a, b):
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(valeur_identique(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return set(a) == set(b) and all(valeur_identique(a[k], b[k]) for k in a)
+    return a == b
+
+
+def appeler_sujet(mode, requete):
+    """Exécuter seulement SUJET_FICTIF, avec flux et attentes de lecture limités.
+
+    Les délais ne bornent pas toute l'invocation : Popen, l'écriture et
+    l'interruption du parent ne sont pas supervisés par un gardien extérieur.
+    Cette routine n'est pas un confinement et ne démontre pas la disparition
+    de descendants détachés. Le sujet fourni ici ne crée aucun descendant.
+    """
+    limite, fin = 1024, time.monotonic() + 1.5
+    sortie = {"stdout": bytearray(), "stderr": bytearray()}
+    probleme = None
+    echecs_nettoyage = []
+    sel = selectors.DefaultSelector()
+    proc = None
+    try:
+        proc = subprocess.Popen(["/usr/bin/python3.11", "-I", "-B", "-S", "-c", SUJET_FICTIF, mode],
+                                cwd="/", env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                close_fds=True, start_new_session=True)
+        try:
+            proc.stdin.write(json.dumps(requete, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n")
+            proc.stdin.close()
+        except BrokenPipeError:
+            probleme = "entree_fermee"
+        if probleme is None:
+            for nom, flux in (("stdout", proc.stdout), ("stderr", proc.stderr)):
+                os.set_blocking(flux.fileno(), False)
+                sel.register(flux, selectors.EVENT_READ, nom)
+            while sel.get_map() and probleme is None:
+                reste = fin - time.monotonic()
+                if reste <= 0:
+                    probleme = "expiration"
+                    break
+                evenements = sel.select(reste)
+                if not evenements:
+                    probleme = "expiration"
+                    break
+                for cle, _ in evenements:
+                    try:
+                        bloc = os.read(cle.fileobj.fileno(), 4096)
+                    except BlockingIOError:
+                        continue
+                    if not bloc:
+                        sel.unregister(cle.fileobj)
+                        cle.fileobj.close()
+                    else:
+                        sortie[cle.data].extend(bloc)
+                        if len(sortie[cle.data]) > limite:
+                            probleme = "sortie_excessive"
+                            break
+        if probleme is None:
+            try:
+                proc.wait(timeout=max(0.01, fin - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                probleme = "expiration"
+    except Exception as exc:
+        probleme = "exception_interne_" + type(exc).__name__
+        if proc is None:
+            # Une exception dans Popen ne donne pas d'identité exploitable.
+            echecs_nettoyage.append("creation_ou_nettoyage_inconnu")
+    finally:
+        # Ne jamais signaler un PID/PGID après avoir récolté le chef.
+        if proc is not None and proc.returncode is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                echecs_nettoyage.append("signal_non_confirme")
+            except Exception as exc:
+                echecs_nettoyage.append("signal_exception_" + type(exc).__name__)
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                echecs_nettoyage.append("arret_non_confirme")
+            except Exception as exc:
+                echecs_nettoyage.append("attente_exception_" + type(exc).__name__)
+        try:
+            sel.close()
+        except Exception as exc:
+            echecs_nettoyage.append("fermeture_selecteur_exception_" + type(exc).__name__)
+        if proc is not None:
+            for nom, flux in (("stdin", proc.stdin), ("stdout", proc.stdout), ("stderr", proc.stderr)):
+                try:
+                    if flux is not None and not flux.closed:
+                        flux.close()
+                except Exception as exc:
+                    echecs_nettoyage.append("fermeture_" + nom + "_exception_" + type(exc).__name__)
+    if echecs_nettoyage:
+        probleme = "+".join(([probleme] if probleme is not None else []) + echecs_nettoyage)
+    return probleme, None if proc is None else proc.returncode, bytes(sortie["stdout"][:limite]), bytes(sortie["stderr"][:limite])
+
+
+def interpreter(mode, identifiant, donnees, attendu):
+    # Jeton public à usage unique : corrélation seulement, pas authentification.
+    nonce = os.urandom(16).hex()
+    requete = {"version": 1, "id": identifiant, "nonce": nonce, "donnees": donnees}
+    probleme, code, stdout, stderr = appeler_sujet(mode, requete)
+    if probleme is not None:
+        return probleme, code
+    if code != 0:
+        return "code_nonzero", code
+    if stderr:
+        return "stderr_non_vide", code
+    if stdout.count(b"\n") != 1 or not stdout.endswith(b"\n"):
+        return "trames", code
+    try:
+        reponse = json.loads(stdout.decode("utf-8"), object_pairs_hook=objet_sans_doublon, parse_constant=constante_interdite)
+    except (UnicodeError, ValueError):
+        return "json_invalide", code
+    if not isinstance(reponse, dict) or set(reponse) != {"version", "id", "nonce", "valeur"} or type(reponse["version"]) is not int or reponse["version"] != 1:
+        return "schema", code
+    if type(reponse["id"]) is not str or type(reponse["nonce"]) is not str or reponse["id"] != identifiant or reponse["nonce"] != nonce:
+        return "correlation", code
+    if not valeur_identique(reponse["valeur"], attendu):
+        return "valeur", code
+    return "conforme", code
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in MODES:
+        raise SystemExit("Choisir uniquement un mode fictif connu")
+    if dict(os.environ) != ENV or Path(sys.executable).resolve() != Path("/usr/bin/python3.11") or os.getuid() == 0 or os.geteuid() == 0:
+        raise SystemExit("Environnement système isolé et sans root requis")
+    mode = sys.argv[1]
+    observations = []
+    for identifiant, donnees, attendu in CAS:
+        raison, code = interpreter(mode, identifiant, donnees, attendu)
+        observations.append({"id": identifiant, "issue": raison, "code_sujet": code})
+        if raison != "conforme":
+            break
+    conformes = sum(x["issue"] == "conforme" for x in observations)
+    resultat = {"mode_fictif": mode, "observations": observations, "nombre_cas_envoyes": len(observations),
+                "nombre_cas_conformes": conformes, "observations_conformes": conformes == len(CAS),
+                "sujet_entierement_fictif": True, "preuve_execution_suite_projet": False,
+                "nonce_authentifie_reponse": False, "confinement_de_securite": False}
+    print(json.dumps(resultat, ensure_ascii=False, sort_keys=True), flush=True)
+    # Zéro ne qualifie que les observations fictives, jamais une suite réelle.
+    return 0 if resultat["observations_conformes"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

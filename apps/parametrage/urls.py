@@ -12,6 +12,7 @@ from .views import (
     ModuleAssocierView,
     ModuleCreateView,
     ModuleDissocierView,
+    ModuleNiveauDissocierView,
     ParametrageIndexView,
     ParametreFormationUpdateView,
     ParametreGeneralUpdateView,
@@ -86,4 +87,9 @@ urlpatterns = [
     path("modules/create/", ModuleCreateView.as_view(), name="module_create"),
     path("modules/associer/", ModuleAssocierView.as_view(), name="module_associer"),
     path("modules/associations/<int:association_id>/delete/", ModuleDissocierView.as_view(), name="module_dissocier"),
+    path(
+        "modules/associations-niveaux/<int:association_id>/delete/",
+        ModuleNiveauDissocierView.as_view(),
+        name="module_niveau_dissocier",
+    ),
 ]

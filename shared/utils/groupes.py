@@ -128,7 +128,7 @@ def nom_groupe_sans_grade(nom_groupe: str, grade: str) -> str:
 
 
 def grade_principal_groupe(groupe) -> str:
-    """Grade du nom canonique, ou majoritaire des auditeurs, ou préfixe hérité."""
+    """Niveau administratif du nom canonique, ou majoritaire des auditeurs, ou préfixe hérité."""
     if groupe is not None:
         parsed = parse_nom_groupe_canonique(getattr(groupe, "nom", "") or "")
         if parsed:

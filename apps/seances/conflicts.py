@@ -118,7 +118,7 @@ def detecter_conflits_planning(groupe: Groupe, seances: list) -> list[ConflitPla
                 seance_id=seance_ref.pk if seance_ref and seance_ref.pk else 0,
                 type="MAX_SEANCES_FORMATEUR_JOUR",
                 message=(
-                    f"Trop de séances le {date_saturee:%d/%m/%Y} pour le formateur '{formateur_norm}' "
+                    f"Trop de séances le {date_saturee:%d/%m/%Y} pour l'enseignant '{formateur_norm}' "
                     f"({counts_formateurs[(date_saturee, formateur_norm)]} > {max_seances_jour})."
                 ),
             )
@@ -187,7 +187,7 @@ def detecter_conflits_planning(groupe: Groupe, seances: list) -> list[ConflitPla
                         type="CAPACITE_SALLE",
                         message=(
                             f"Capacité insuffisante en salle « {seance.salle_nom} » "
-                            f"({capacite} places pour {effectif} auditeur(s), tolérance {tolerance_capacite})."
+                            f"({capacite} places pour {effectif} étudiant(s), tolérance {tolerance_capacite})."
                         ),
                     )
                 )

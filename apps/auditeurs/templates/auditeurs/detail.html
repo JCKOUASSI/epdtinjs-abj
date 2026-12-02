@@ -82,6 +82,69 @@
 
   <!-- Fiche concours & classification -->
   <div class="card shadow-sm mb-4">
+    <div class="card-header py-3 px-4" style="background:linear-gradient(135deg,#0f766e,#14b8a6);color:white;">
+      <h6 class="mb-0 fw-bold"><i class="bi bi-mortarboard-fill me-2"></i>Qualification Académique INJS-LMD</h6>
+    </div>
+    <div class="card-body">
+      {% if perms.auditeurs.change_auditeur %}
+      <form method="post" class="row g-3 align-items-end">
+        {% csrf_token %}
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">Année académique</label>
+          <select name="annee_academique" class="form-select form-select-sm">
+            <option value="">—</option>
+            {% for a in injs_annees %}
+            <option value="{{ a.pk }}" {% if profil_lmd and profil_lmd.annee_academique_id == a.pk %}selected{% endif %}>{{ a.code }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label small fw-semibold mb-1">Filière INJS</label>
+          <select name="filiere" class="form-select form-select-sm">
+            <option value="">—</option>
+            {% for f in injs_filieres %}
+            <option value="{{ f.pk }}" {% if profil_lmd and profil_lmd.filiere_id == f.pk %}selected{% endif %}>{{ f.code }} ({{ f.sigle }}) — {{ f.libelle }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">Niveau LMD</label>
+          <select name="niveau" class="form-select form-select-sm">
+            <option value="">—</option>
+            {% for n in injs_niveaux %}
+            <option value="{{ n.pk }}" {% if profil_lmd and profil_lmd.niveau_id == n.pk %}selected{% endif %}>{{ n.code }} — {{ n.libelle }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">Statut académique</label>
+          <select name="statut_etudiant" class="form-select form-select-sm">
+            {% for sc, sl in injs_statuts %}
+            <option value="{{ sc }}" {% if profil_lmd and profil_lmd.statut_etudiant == sc %}selected{% endif %}>{{ sl }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small fw-semibold mb-1">Sport de spécialité</label>
+          <input type="text" name="sport_specialite" class="form-control form-control-sm" value="{{ profil_lmd.sport_specialite|default:'' }}" placeholder="Football, Judo...">
+        </div>
+        <div class="col-md-1">
+          <button type="submit" class="btn btn-sm btn-primary w-100">OK</button>
+        </div>
+      </form>
+      {% else %}
+      <div class="small">
+        Année : <strong>{{ profil_lmd.annee_academique.code|default:"—" }}</strong> •
+        Filière : <strong>{{ profil_lmd.filiere|default:"—" }}</strong> •
+        Niveau : <strong>{{ profil_lmd.niveau.code|default:"—" }}</strong> •
+        Statut : <strong>{{ profil_lmd.get_statut_etudiant_display|default:"—" }}</strong>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Fiche concours & classification -->
+  <div class="card shadow-sm mb-4">
     <div class="card-header py-3 px-4" style="background:linear-gradient(135deg,#b45309,#d97706);color:white;">
       <h6 class="mb-0 fw-bold"><i class="bi bi-award-fill me-2"></i>Concours &amp; Classification</h6>
     </div>
@@ -100,11 +163,11 @@
           <div>{{ auditeur.categorie|default:"—" }}</div>
         </div>
         <div class="col-md-2 col-6">
-          <div class="text-muted small fw-semibold mb-1">GRADE</div>
+          <div class="text-muted small fw-semibold mb-1">NIVEAU</div>
           <div>{{ auditeur.grade|default:"—" }}</div>
         </div>
         <div class="col-md-3 col-6">
-          <div class="text-muted small fw-semibold mb-1">GRADE-GROUPE</div>
+          <div class="text-muted small fw-semibold mb-1">NIVEAU-GROUPE</div>
           <div>{{ auditeur.grade_groupe }}</div>
         </div>
       </div>

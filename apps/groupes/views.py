@@ -6,6 +6,8 @@ import logging
 from typing import Optional
 
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models.deletion import ProtectedError
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -16,10 +18,13 @@ from apps.formations.services import exporter_auditeurs_groupe_xlsx
 from apps.formations.models import Inscription
 from apps.parametrage.repositories import ParametreFormationRepository
 from shared.formations_scope import (
+    get_formation_entiere_pour_utilisateur,
     get_formation_pour_utilisateur,
     get_groupe_pour_utilisateur,
     queryset_formations,
+    queryset_formations_entieres,
     queryset_groupes,
+    utilisateur_voit_formation_entierement,
 )
 from shared.permissions import RoleProtectedMixin
 from shared.services.pool_inscriptions import (
@@ -100,7 +105,10 @@ class GroupeCreateView(RoleProtectedMixin, View):
     permission_required = "groupes.add_groupe"
 
     def post(self, request, formation_pk: int):
-        get_formation_pour_utilisateur(request.user, formation_pk)
+        formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        if not utilisateur_voit_formation_entierement(request.user, formation):
+            # Créer un groupe modifie la structure de toute la formation.
+            raise PermissionDenied
         form = GroupeForm(request.POST)
         source_formation_id = _parse_source_formation_id(request.POST.get("source_formation"))
         if not form.is_valid():
@@ -137,6 +145,12 @@ class GroupeDeleteView(RoleProtectedMixin, View):
         source_formation_id = _parse_source_formation_id(request.POST.get("source_formation"))
         try:
             nom = _make_service().supprimer(groupe_pk)
+        except (PermissionDenied, ProtectedError, ValidationError):
+            messages.error(
+                request,
+                "Suppression refusée : un registre de séance ou un autre élément protégé est lié à ce groupe.",
+            )
+            return _redirect_liste_groupes(groupe.formation_id, source_formation_id=source_formation_id)
         except ValueError as exc:
             messages.error(request, str(exc))
             return _redirect_liste_groupes(groupe.formation_id, source_formation_id=source_formation_id)
@@ -146,13 +160,17 @@ class GroupeDeleteView(RoleProtectedMixin, View):
 
 
 class GroupeAutoGenerateView(RoleProtectedMixin, View):
-    """Régénère les groupes automatiquement par grade."""
+    """Régénère les groupes et leur planning automatiquement par grade."""
 
-    permission_required = ("groupes.add_groupe", "groupes.delete_groupe")
+    permission_required = ("groupes.add_groupe", "groupes.delete_groupe", "seances.change_seance")
 
     def post(self, request, formation_pk: int):
         """Supprime et régénère les groupes d'une formation."""
-        get_formation_pour_utilisateur(request.user, formation_pk)
+        formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        # La génération affecte toute la formation, pas seulement l'UP d'un RUP.
+        # Le template masque déjà cette action pour un périmètre partiel.
+        if not utilisateur_voit_formation_entierement(request.user, formation):
+            raise PermissionDenied
         logger.info(
             "GROUPES_AUTO_HTTP_POST formation_id=%s user_id=%s username=%s",
             formation_pk,
@@ -161,6 +179,10 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
         )
         mixage_grades = request.POST.get("mixage_grades") == "on"
         service = _make_service()
+        avertissement = (
+            "Les groupes, affectations et plannings ont pu être modifiés. "
+            "Vérifiez toute la formation avant toute relance et contactez un administrateur."
+        )
         try:
             nb_crees = service.generer_automatiquement_par_grade(
                 formation_pk,
@@ -168,13 +190,21 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
                 mixage_grades=mixage_grades,
                 actor=request.user if request.user.is_authenticated else None,
             )
-        except ValueError as e:
-            messages.error(request, str(e))
-            logger.warning(
-                "GROUPES_AUTO_HTTP_RESULT formation_id=%s created=0 error=%s",
-                formation_pk,
-                e,
+        except (PermissionDenied, ProtectedError, ValidationError):
+            logger.warning("GROUPES_AUTO_HTTP_PROTECTION_OU_VALIDATION formation_id=%s", formation_pk, exc_info=True)
+            messages.error(
+                request,
+                "Une protection (registre de séance ou autre élément) ou une validation a signalé une erreur. "
+                f"{avertissement}",
             )
+            return redirect("groupes:list", formation_pk=formation_pk)
+        except ValueError as e:
+            logger.warning("GROUPES_AUTO_HTTP_RESULT formation_id=%s resultat=non_confirme error=%s", formation_pk, e)
+            messages.error(request, f"Régénération non confirmée : {e} {avertissement}")
+            return redirect("groupes:list", formation_pk=formation_pk)
+        except Exception:
+            logger.exception("GROUPES_AUTO_HTTP_FAILURE formation_id=%s", formation_pk)
+            messages.error(request, f"Une erreur inattendue a été signalée pendant la régénération. {avertissement}")
             return redirect("groupes:list", formation_pk=formation_pk)
 
         echecs = list(getattr(service, "derniers_echecs_planning", []) or [])
@@ -184,10 +214,13 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
                 request,
                 rapport_groupes=rapport.get("groupes", echecs),
                 synthese=rapport.get("synthese", {}),
+                affectations_inchangees=False,
             )
 
         if nb_crees:
-            mode = "avec mixage des grades par catégorie" if mixage_grades else "par grade (sans mixage inter-grades)"
+            mode = (
+                "avec mixage des niveaux par catégorie" if mixage_grades else "par niveau (sans mixage inter-niveaux)"
+            )
             messages.success(
                 request,
                 f"{nb_crees} groupe(s) régénéré(s) automatiquement ({mode}).",
@@ -200,7 +233,8 @@ class GroupeAutoGenerateView(RoleProtectedMixin, View):
         else:
             messages.warning(
                 request,
-                "Aucun groupe généré (vérifiez les inscriptions et les grades des auditeurs).",
+                "Aucun groupe généré : le remplacement en base par cette opération a été annulé. "
+                "Vérifiez les modules, les inscriptions et les niveaux des étudiants.",
             )
             logger.warning(
                 "GROUPES_AUTO_HTTP_RESULT formation_id=%s created=0",
@@ -215,7 +249,10 @@ class GroupeNormaliserNomsView(RoleProtectedMixin, View):
     permission_required = "groupes.change_groupe"
 
     def post(self, request, formation_pk: int):
-        get_formation_pour_utilisateur(request.user, formation_pk)
+        formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        if not utilisateur_voit_formation_entierement(request.user, formation):
+            # Le renommage porte sur tous les groupes de la formation.
+            raise PermissionDenied
         nb = _make_service().normaliser_noms_groupes_formation(formation_pk)
         if nb:
             messages.success(request, f"{nb} groupe(s) renommé(s) au format A4_GROUPE1.")
@@ -236,6 +273,10 @@ class GroupeAssurerHomologuesView(RoleProtectedMixin, View):
             messages.error(request, "Formation source invalide.")
             return redirect("groupes:list", formation_pk=formation_pk)
 
+        # Les deux formations doivent être intégralement accessibles : les noms de
+        # groupes de la cible révèlent la structure de la source.
+        get_formation_entiere_pour_utilisateur(request.user, formation_pk)
+        get_formation_entiere_pour_utilisateur(request.user, source_formation_id)
         crees = _make_service().assurer_groupes_homologues_depuis_source(formation_pk, source_formation_id)
         if crees:
             messages.success(
@@ -253,13 +294,13 @@ class GroupeReporterDepuisSourceView(RoleProtectedMixin, View):
     permission_required = ("groupes.add_groupe", "groupes.add_groupeauditeur")
 
     def post(self, request, formation_pk: int):
-        get_formation_pour_utilisateur(request.user, formation_pk)
+        get_formation_entiere_pour_utilisateur(request.user, formation_pk)
         source_formation_id = _parse_source_formation_id(request.POST.get("source_formation"))
         if not source_formation_id or source_formation_id == formation_pk:
             messages.error(request, "Formation source invalide.")
             return redirect("groupes:list", formation_pk=formation_pk)
 
-        if not queryset_formations(request.user).filter(pk=source_formation_id).exists():
+        if not queryset_formations_entieres(request.user).filter(pk=source_formation_id).exists():
             messages.error(request, "Formation source introuvable.")
             return redirect("groupes:list", formation_pk=formation_pk)
 
@@ -272,7 +313,7 @@ class GroupeReporterDepuisSourceView(RoleProtectedMixin, View):
         if stats["ajoutes"]:
             messages.success(
                 request,
-                f"{stats['ajoutes']} auditeur(s) affecté(s) selon les groupes de la formation source.",
+                f"{stats['ajoutes']} étudiant(s) affecté(s) selon les groupes de la formation source.",
             )
         if stats["ignores"]:
             messages.warning(
@@ -280,7 +321,7 @@ class GroupeReporterDepuisSourceView(RoleProtectedMixin, View):
                 f"{stats['ignores']} affectation(s) ignorée(s) (déjà affecté, sans groupe source ou groupe plein).",
             )
         if not stats["ajoutes"] and not stats["ignores"]:
-            messages.info(request, "Aucun auditeur à reporter depuis la formation source.")
+            messages.info(request, "Aucun étudiant à reporter depuis la formation source.")
         return _redirect_liste_groupes(formation_pk, source_formation_id=source_formation_id)
 
 
@@ -294,6 +335,9 @@ class GroupeRegenererPlanningFormationView(RoleProtectedMixin, View):
         from apps.seances.services import PlanningService
 
         formation = get_formation_pour_utilisateur(request.user, formation_pk)
+        if not utilisateur_voit_formation_entierement(request.user, formation):
+            # La régénération réécrit le planning de tous les groupes.
+            raise PermissionDenied
         if not formation.groupes.exists():
             messages.warning(
                 request,
@@ -307,15 +351,30 @@ class GroupeRegenererPlanningFormationView(RoleProtectedMixin, View):
             formation_pk,
             getattr(request.user, "id", None),
         )
+        service = None
         try:
-            rapport = PlanningService(SeanceRepository()).generer_pour_formation(
+            service = PlanningService(SeanceRepository())
+            rapport = service.generer_pour_formation(
                 formation_pk,
                 mode="best_effort",
                 actor=actor,
             )
         except Exception as exc:
             logger.exception("GROUPES_PLANNING_REGEN_FAILED formation_id=%s", formation_pk)
-            messages.error(request, f"Échec de la régénération du planning : {exc}")
+            reference = getattr(service, "dernier_rapport_interrompu_id", None)
+            if type(reference) is int and reference > 0:
+                indication_rapport = (
+                    f" Rapport partiel n° {reference}, s'il est disponible : faites vérifier "
+                    "sa formation et sa date par un administrateur."
+                )
+            else:
+                indication_rapport = " Aucun rapport d'interruption n'a pu être confirmé ; contactez un administrateur."
+            messages.error(
+                request,
+                f"Échec de la régénération du planning : {exc} "
+                "Certains groupes ont pu être modifiés. Vérifiez les plannings de toute la formation "
+                f"avant toute relance.{indication_rapport}",
+            )
             return redirect("groupes:list", formation_pk=formation_pk)
 
         _messages_rapport_planning_formation(
@@ -323,6 +382,7 @@ class GroupeRegenererPlanningFormationView(RoleProtectedMixin, View):
             rapport_groupes=rapport.get("groupes", []),
             synthese=rapport.get("synthese", {}),
             planning_run_id=rapport.get("planning_run_id"),
+            affectations_inchangees=True,
         )
         return redirect("groupes:list", formation_pk=formation_pk)
 
@@ -423,6 +483,10 @@ class MembreAddView(RoleProtectedMixin, View):
     ) -> dict:
         q = (request.GET.get("q") or "").strip()
         source_formation_id = _parse_source_formation_id(request.GET.get("source_formation"))
+        if source_formation_id and source_formation_id != groupe.formation_id:
+            # La source n'est pas seulement une étiquette : elle alimente le pool
+            # d'auditeurs et les noms de groupes affichés.
+            get_formation_entiere_pour_utilisateur(request.user, source_formation_id)
         filtrer_homologue = request.GET.get("homologue") == "1" and bool(source_formation_id)
         auditeurs_en_groupe = set(
             GroupeAuditeur.objects.filter(groupe__formation_id=groupe.formation_id).values_list(
@@ -486,6 +550,8 @@ class MembreAddView(RoleProtectedMixin, View):
         source_formation_id = _parse_source_formation_id(
             request.POST.get("source_formation") or request.GET.get("source_formation")
         )
+        if source_formation_id and source_formation_id != groupe.formation_id:
+            get_formation_entiere_pour_utilisateur(request.user, source_formation_id)
         auditeur_ids = request.POST.getlist("auditeur_ids")
         service = _make_service()
         if source_formation_id and request.user.has_perm("groupes.add_groupe"):
@@ -501,10 +567,10 @@ class MembreAddView(RoleProtectedMixin, View):
                 if source_formation_id:
                     nom_source = GroupeService.nom_groupe_source_pour_auditeur(source_formation_id, auditeur_id)
                     if nom_source is None:
-                        raise ValueError("Cet auditeur n'appartient à aucun groupe dans la formation source.")
+                        raise ValueError("Cet étudiant n'appartient à aucun groupe dans la formation source.")
                     if nom_source != groupe.nom:
                         raise ValueError(
-                            f"Cet auditeur doit être ajouté au groupe « {nom_source} » "
+                            f"Cet étudiant doit être ajouté au groupe « {nom_source} » "
                             f"(groupe homologue dans la formation source)."
                         )
                 service.affecter_ou_deplacer_auditeur(groupe_id=groupe_pk, auditeur_id=auditeur_id)
@@ -512,9 +578,9 @@ class MembreAddView(RoleProtectedMixin, View):
             except ValueError as e:
                 messages.warning(request, str(e))
         if nb_ok:
-            messages.success(request, f"{nb_ok} auditeur(s) ajouté(s) au groupe.")
+            messages.success(request, f"{nb_ok} étudiant(s) ajouté(s) au groupe.")
         elif not auditeur_ids:
-            messages.warning(request, "Aucun auditeur sélectionné.")
+            messages.warning(request, "Aucun étudiant sélectionné.")
         if request.POST.get("from_page") == "membres":
             url = reverse("groupes:membre_add", kwargs={"groupe_pk": groupe_pk})
             if source_formation_id:
@@ -548,7 +614,7 @@ class MembreDeleteView(RoleProtectedMixin, View):
                     url = f"{url}?source_formation={source_formation_id}"
                 return redirect(url)
             return _redirect_liste_groupes(groupe.formation_id, source_formation_id=source_formation_id)
-        messages.success(request, "Auditeur retiré du groupe.")
+        messages.success(request, "Étudiant retiré du groupe.")
         if request.POST.get("redirect_to") == "membres":
             url = reverse("groupes:membre_add", kwargs={"groupe_pk": groupe_pk})
             if source_formation_id:

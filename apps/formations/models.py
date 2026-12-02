@@ -140,19 +140,33 @@ class FormationModule(models.Model):
         null=True,
         blank=True,
         validators=[MinValueValidator(1)],
-        help_text="Volume en heures si fixe ; vide = volume issu du paramétrage (type × module × grade du groupe).",
+        help_text="Volume fixe en heures ; vide = volume du paramétrage selon le niveau INJS ou le niveau administratif du groupe.",
     )
     grade_cible = models.CharField(
         max_length=500,
         blank=True,
         default="",
-        help_text="Grade concerné par ce module (ex: A4, A3, B, C, D)",
+        help_text="Niveau administratif concerné par ce module (ex: A4, A3, B, C, D)",
     )
     creneau_mode = models.CharField(
         max_length=20,
         choices=Formation.CreneauMode.choices,
         default=Formation.CreneauMode.MATIN_ET_SOIR,
         help_text="Définit si ce module peut être planifié le matin, le soir, ou sur les deux créneaux.",
+    )
+    mode_repartition = models.CharField(
+        max_length=20,
+        choices=(
+            ("REGULIER", "Régulier (répartition sur la fenêtre)"),
+            ("SEMI_INTENSIF", "Semi-intensif (plusieurs séances par semaine)"),
+            ("INTENSIF", "Intensif (regroupement explicitement demandé)"),
+        ),
+        blank=True,
+        default="",
+        help_text=(
+            "Stratégie de répartition temporelle propre à ce module. Vide = suit le "
+            "paramétrage de la formation. « Intensif » n'est jamais choisi automatiquement."
+        ),
     )
     site_nombre = models.PositiveIntegerField(
         default=1,
@@ -196,36 +210,42 @@ class FormationModule(models.Model):
         max_length=150,
         blank=True,
         default="",
-        help_text="Formateur affecté au module (un seul nom)",
+        verbose_name="Nom de l'enseignant",
+        help_text="Enseignant affecté au module (un seul nom)",
     )
     formateur_prenom = models.CharField(
         max_length=150,
         blank=True,
         default="",
-        help_text="Prénom du formateur affecté au module",
+        verbose_name="Prénom de l'enseignant",
+        help_text="Prénom de l'enseignant affecté au module",
     )
     formateur_numero = models.CharField(
         max_length=30,
         blank=True,
         default="",
-        help_text="Numéro de téléphone du formateur",
+        verbose_name="Numéro de l'enseignant",
+        help_text="Numéro de l'enseignant",
     )
     formateur_email = models.EmailField(
         blank=True,
         default="",
-        help_text="Email du formateur",
+        verbose_name="E-mail de l'enseignant",
+        help_text="E-mail de l'enseignant",
     )
     formateur_telephone = models.CharField(
         max_length=30,
         blank=True,
         default="",
-        help_text="Téléphone du formateur",
+        verbose_name="Téléphone de l'enseignant",
+        help_text="Téléphone de l'enseignant",
     )
     formateur_organisation = models.CharField(
         max_length=150,
         blank=True,
         default="",
-        help_text="Organisation du formateur",
+        verbose_name="Organisation de l'enseignant",
+        help_text="Organisation de l'enseignant",
     )
     date_debut = models.DateField(
         null=True,
@@ -245,7 +265,7 @@ class FormationModule(models.Model):
 
     def __str__(self) -> str:
         suffix_grade = f" [{self.grade_cible}]" if self.grade_cible else ""
-        vol = f"{self.volume_horaire}h" if self.volume_horaire is not None else "param. × grade"
+        vol = f"{self.volume_horaire}h" if self.volume_horaire is not None else "selon paramétrage"
         return f"{self.formation.intitule} — {self.module.titre}{suffix_grade} ({vol})"
 
     def save(self, *args, **kwargs):
@@ -337,12 +357,13 @@ class AffectationFormateurGroupe(models.Model):
         Formateur,
         on_delete=models.CASCADE,
         related_name="affectations_groupes",
+        verbose_name="Enseignant",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        verbose_name = "Affectation formateur/groupe"
-        verbose_name_plural = "Affectations formateurs/groupes"
+        verbose_name = "Affectation d'enseignant au groupe"
+        verbose_name_plural = "Affectations d'enseignants aux groupes"
         ordering = ["groupe__nom", "module__titre", "formateur__nom", "formateur__prenom"]
         constraints = [
             models.UniqueConstraint(
@@ -408,6 +429,7 @@ class Inscription(models.Model):
         "auditeurs.Auditeur",
         on_delete=models.CASCADE,
         related_name="inscriptions",
+        verbose_name="Étudiant",
     )
     date_inscription = models.DateTimeField(auto_now_add=True)
 

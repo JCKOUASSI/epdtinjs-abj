@@ -135,7 +135,7 @@ class SeanceForm(forms.ModelForm):
                 count_qs = count_qs.exclude(pk=self.instance.pk)
             if count_qs.count() >= max_seances_jour:
                 raise forms.ValidationError(
-                    "Le formateur « %(formateur)s » a déjà atteint la limite de %(max)s séance(s) le %(date)s."
+                    "L'enseignant « %(formateur)s » a déjà atteint la limite de %(max)s séance(s) le %(date)s."
                     % {
                         "formateur": formateur_nom,
                         "max": max_seances_jour,
