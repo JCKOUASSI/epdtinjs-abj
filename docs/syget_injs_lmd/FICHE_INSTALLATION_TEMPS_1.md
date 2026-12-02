@@ -33,6 +33,9 @@ Et aucune commande `manage.py reprise_outbox --declarer` ne doit être exécuté
 
 ## Procédure
 
+Le détail pas à pas, commandes comprises, est dans le [runbook d'installation](RUNBOOK_INSTALLATION_TEMPS_1.md). Résumé :
+
+
 1. **Base neuve**, migrations appliquées : `manage.py migrate --no-input`. Les migrations sont
    additives ; ne jamais démarrer l'application avant elles.
 2. **Comptes et rôles** créés nominativement. Aucun compte partagé.
