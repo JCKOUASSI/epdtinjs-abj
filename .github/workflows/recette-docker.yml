@@ -46,6 +46,17 @@ jobs:
           docker compose -p syget-recette -f deploy/recette/docker-compose.recette.yml logs --tail 200 \
             > recette-services.log 2>&1 || true
 
+      - name: Publier l'échec en annotation (journaux inaccessibles depuis le bac à sable)
+        if: failure()
+        run: |
+          for fichier in recette-docker.log recette-services.log; do
+            [[ -f "${fichier}" ]] || continue
+            while IFS= read -r ligne; do
+              [[ -n "${ligne//[[:space:]]/}" ]] || continue
+              echo "::error::${fichier} | ${ligne:0:280}"
+            done < <(tail -40 "${fichier}")
+          done
+
       - name: Conserver la trace de recette
         if: always()
         uses: actions/upload-artifact@v4
