@@ -64,6 +64,13 @@ déploiement.
 **Sans ces cinq réponses, l'activation serait une décision technique prise à la place d'un
 responsable métier.** C'est précisément ce que ce dossier refuse de faire.
 
+## Mise en service partielle, possible sans ces décisions
+
+SYGET peut être installé **pour lui-même** (planification, séances, exports) avec l'interop fermée :
+c'est l'objet de la [fiche d'installation « temps 1 »](FICHE_INSTALLATION_TEMPS_1.md), qui s'appuie
+sur un contrôle vérifiable (`manage.py verifier_isolement_interop`, code de sortie 0 = isolé). Cela
+n'engage ni le protocole de reprise ni le raccordement.
+
 ## Ce qui n'attend aucune décision
 
 | Élément | État |

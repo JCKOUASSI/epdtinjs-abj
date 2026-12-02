@@ -140,6 +140,9 @@ Voir aussi le bilan de maturité daté : [Sommes-nous prêts à implanter SYGET 
 
 ## 8. Enchaînement recommandé
 
+> **Installation partielle.** SYGET peut être mis en service **sans** raccordement, l'interop
+> restant fermée et vérifiée : voir [FICHE_INSTALLATION_TEMPS_1.md](FICHE_INSTALLATION_TEMPS_1.md).
+
 **C1 puis C5** peuvent avancer sans INJS : la confirmation des libellés et la préparation
 d'exploitation (inventaire, sauvegarde, fenêtre). **C3 et C6** dépendent d'INJS ; **C4 et C2**
 sont des travaux d'architecture et de revue à planifier avant toute bascule ; **C7** ne se
