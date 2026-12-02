@@ -9,3 +9,5 @@ media/
 *.pot
 *.mo
 
+# Résidu créé par Django quand le nom de base est une URI mémoire (tests).
+file:memorydb_*
