@@ -19,9 +19,23 @@ bash scripts/recette_docker.sh --verifier            # monte, vérifie, démonte
 bash scripts/recette_docker.sh --verifier --garder   # laisse la pile en service sur 127.0.0.1:18000
 ```
 
-Contrôles effectués : état sain du service, `200` sur la page de connexion, `200` sur le
-contrat OpenAPI, `401` sur les trois routes d'interopérabilité sans jeton, `showmigrations`
-sans erreur.
+Contrôles effectués : état sain du service, `200` sur la page de connexion, `302` sur le
+contrat OpenAPI (protégé par authentification), `401` sur les trois routes d'interopérabilité
+sans jeton, `showmigrations` sans erreur.
+
+## Se connecter à la pile de recette
+
+Une pile fraîche n'a **aucun compte** : l'écran de connexion refuse alors tout identifiant,
+ce qui ressemble à une panne. Créer le compte d'administration de recette :
+
+```bash
+bash scripts/recette_docker.sh --verifier --garder   # laisse la pile en service
+bash scripts/recette_compte_admin.sh                 # affiche identifiant et mot de passe tirés au sort
+```
+
+Le mot de passe n'est jamais un mot de passe par défaut : il est généré (`secrets.token_urlsafe`)
+ou fourni par `DEMO_MOT_DE_PASSE`. La commande sous-jacente (`creer_compte_demo`) **refuse de
+s'exécuter en production** et exige `--je-confirme-recette`.
 
 ## Ce que cette recette ne prouve pas
 
