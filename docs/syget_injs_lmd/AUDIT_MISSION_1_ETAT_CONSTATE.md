@@ -68,12 +68,16 @@ d'environnement nommé côté INJS.
 Le producteur SYGET est prouvé (voir E2E ci-dessous). La réception n'est pas vérifiable : le
 récepteur n'existe pas, le protocole n'est pas approuvé, et cinq réponses INJS manquent.
 
-### 6. Recette isolée automatisée — **PARTIEL**
-- SYGET : suite complète verte sur SQLite, job PostgreSQL jetable vert en CI, et depuis cet audit
-  un **script de recette dédié** (`scripts/recette_e2e.sh`) qui crée sa propre base jetable,
-  joue le parcours et produit un rapport signé par la trace du test.
-- **Manque** : une cible de recette nommée dans `deploy/` (le dépôt INJS n'a que `production/`)
-  et une exécution Docker, impossible ici (Docker absent).
+### 6. Recette isolée automatisée — **PARTIEL (SYGET : CONFORME, plateforme : NON CONFORME)**
+- SYGET : suite complète verte sur SQLite ; job PostgreSQL jetable vert en CI ; **recette dédiée**
+  `scripts/recette_e2e.sh` (base jetable, parcours joué, rapport produit) ; **cible de recette
+  nommée** `deploy/recette/docker-compose.recette.yml` (projet `syget-recette`, base `tmpfs`,
+  port `127.0.0.1` seulement, interopérabilité fermée) ; **exécution Docker réelle en CI**
+  (workflow `Recette Docker`, exécution `46864196858` : montage, contrôles, démontage).
+  Docker reste absent de l'environnement de travail ; la preuve vient du runner, pas d'une
+  déclaration.
+- **Manque** : une cible de recette côté plateforme INJS-LMD — `deploy/` du dépôt cible ne
+  contient toujours que `production/`.
 
 ### 7. E2E avec preuves — **PARTIEL**
 Preuve obtenue pour le tronçon SYGET → journal de reprise → consommateur déclaré :
@@ -111,7 +115,7 @@ Aucune action n'a été tentée sur la production `https://injs.badge-qr-code.pr
 
 | Blocage | Ce qu'il empêche | Demande précise |
 |---|---|---|
-| Docker absent de l'environnement d'exécution | Toute recette `docker compose` locale | Fournir un exécuteur disposant de Docker (ou autoriser une recette éphémère sur un runner GitHub avec Docker) |
+| Docker absent de l'environnement de travail | Toute recette `docker compose` locale | **Contourné** : la recette s'exécute sur un runner GitHub disposant de Docker (workflow `Recette Docker`). Aucune demande d'accès ne reste nécessaire. |
 | Aucune cible de recette dans `deploy/` | Recette isolée nommée, réversible | Décision d'hébergement de la recette (hôte + nom DNS) — relève de l'INJS, pas de l'implémentation |
 | Récepteur Présences QR inexistant | E2E complet, protocole validé | Ouverture du dépôt/service récepteur et approbation du protocole |
 | 20 tests annoncés introuvables | Comptage de la sécurisation livrée | Indiquer le dépôt/la branche qui les contient ; sans cela, ils ne peuvent pas être audités |
