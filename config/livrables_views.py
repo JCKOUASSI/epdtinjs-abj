@@ -10,6 +10,7 @@ import mimetypes
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import FileResponse, Http404
 from django.shortcuts import render
 from django.views import View
@@ -130,7 +131,13 @@ PACK_GLOBAL = {
 
 
 def _livrables_dir() -> Path:
-    return Path(settings.BASE_DIR) / "livrables_syget"
+    """Répertoire des livrables téléchargeables.
+
+    `settings.LIVRABLES_DIR` permet de le déplacer (recette, tests, stockage externe) sans
+    dépendre de l'arborescence du code.
+    """
+    configure = getattr(settings, "LIVRABLES_DIR", "")
+    return Path(configure) if configure else Path(settings.BASE_DIR) / "livrables_syget"
 
 
 def _human_size(num_bytes: int) -> str:
@@ -153,7 +160,7 @@ def _build_slug_map() -> dict[str, Path]:
     return mapping
 
 
-class LivrablesIndexView(View):
+class LivrablesIndexView(LoginRequiredMixin, View):
     """Page web listant les 7 livrables avec boutons de téléchargement direct."""
 
     template_name = "livrables/index.html"
@@ -184,7 +191,7 @@ class LivrablesIndexView(View):
         )
 
 
-class LivrableDownloadView(View):
+class LivrableDownloadView(LoginRequiredMixin, View):
     """Téléchargement binaire direct (Content-Disposition: attachment) d'un livrable."""
 
     def get(self, request, slug: str):

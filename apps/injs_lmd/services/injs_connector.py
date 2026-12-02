@@ -8,6 +8,7 @@ stables. Elles ne collectent pas elles-mêmes les données depuis une instance d
 from __future__ import annotations
 
 import json
+import urllib.parse
 import urllib.request
 import uuid
 from typing import Any, Callable
@@ -241,6 +242,13 @@ class INJSLMDConnectorClient:
         self._fetcher = fetcher or self._default_fetch
 
     def _default_fetch(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
+        # Seuls http et https sont acceptés : `urlopen` accepterait sinon `file:`, ce qui
+        # transformerait une base d'URL mal configurée en lecture de fichiers locaux.
+        schema = urllib.parse.urlsplit(url).scheme.lower()
+        if schema not in {"http", "https"}:
+            raise ReconciliationINJSError(
+                f"Schéma d'URL refusé pour l'appel INJS-LMD : {schema or '(absent)'} ; http ou https attendu."
+            )
         req = urllib.request.Request(url, headers=headers, method="GET")
         with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310
             return json.loads(resp.read().decode("utf-8"))
