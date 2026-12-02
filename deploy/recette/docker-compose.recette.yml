@@ -1,0 +1,67 @@
+# Recette isolée SYGET — pile jetable, sans effet sur la production.
+#
+# Principes :
+#   - aucun volume nommé : la base vit en `tmpfs` et disparaît à l'arrêt du service ;
+#   - aucun port publié hors de la machine : `127.0.0.1` uniquement ;
+#   - interopérabilité fermée par défaut (temps 1) : les verrous ne sont pas fournis ici ;
+#   - nom de projet distinct : impossible de confondre cette pile avec une pile de production.
+#
+# Vérifications minimales après démarrage : bash scripts/recette_docker.sh --verifier
+#
+# Limite assumée : cette pile n'a pas été exécutée dans l'environnement de travail de
+# l'audit (Docker absent). Elle est vérifiée par la CI `Recette Docker` (`docker compose
+# config`, construction, démarrage, contrôles HTTP, arrêt).
+
+name: syget-recette
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: "no"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-syget_recette}
+      POSTGRES_USER: ${POSTGRES_USER:-syget}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-recette-jetable}
+    # Base volatile : rien ne survit à l'arrêt, donc aucun volume à supprimer.
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-syget} -d ${POSTGRES_DB:-syget_recette}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  app:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: syget-recette:local
+    restart: "no"
+    environment:
+      DJANGO_PRODUCTION: "0"
+      DJANGO_USE_SQLITE: "0"
+      DEBUG: "1"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-recette-cle-jetable-non-secrete}
+      ALLOWED_HOSTS: "127.0.0.1,localhost"
+      POSTGRES_DB: ${POSTGRES_DB:-syget_recette}
+      POSTGRES_USER: ${POSTGRES_USER:-syget}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-recette-jetable}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      # Interopérabilité volontairement absente : la recette prouve d'abord le temps 1.
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 120"
+    ports:
+      - "127.0.0.1:${RECETTE_PORT:-18000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/openapi.yaml', timeout=3)\""
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
