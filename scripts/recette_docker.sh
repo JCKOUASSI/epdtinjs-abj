@@ -21,7 +21,7 @@ PORT="${RECETTE_PORT:-18000}"
 BASE="http://127.0.0.1:${PORT}"
 GARDER=0
 [[ "${1:-}" == "--verifier" ]] || { echo "Usage : $0 --verifier [--garder]" >&2; exit 2; }
-[[ "${2:-}" == "--garder" ]] && GARDER=1
+if [[ "${2:-}" == "--garder" ]]; then GARDER=1; fi
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "Docker indisponible : aucun contrôle exécuté (NON VÉRIFIABLE, pas conforme)." >&2

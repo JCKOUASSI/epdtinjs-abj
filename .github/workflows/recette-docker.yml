@@ -36,8 +36,22 @@ jobs:
         run: docker compose -p syget-recette -f deploy/recette/docker-compose.recette.yml config >/dev/null
 
       - name: Exécuter la recette
-        run: bash scripts/recette_docker.sh --verifier
+        run: |
+          set -o pipefail
+          bash scripts/recette_docker.sh --verifier 2>&1 | tee recette-docker.log
 
-      - name: Journaux en cas d'échec
-        if: failure()
-        run: docker compose -p syget-recette -f deploy/recette/docker-compose.recette.yml logs --tail 200
+      - name: Journaux des services
+        if: always()
+        run: |
+          docker compose -p syget-recette -f deploy/recette/docker-compose.recette.yml logs --tail 200 \
+            > recette-services.log 2>&1 || true
+
+      - name: Conserver la trace de recette
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recette-docker-${{ github.run_id }}
+          path: |
+            recette-docker.log
+            recette-services.log
+          if-no-files-found: warn
