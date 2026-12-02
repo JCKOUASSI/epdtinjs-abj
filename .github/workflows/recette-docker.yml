@@ -49,7 +49,7 @@ jobs:
       - name: Publier l'échec en annotation (journaux inaccessibles depuis le bac à sable)
         if: failure()
         run: |
-          for fichier in recette-docker.log recette-services.log; do
+          for fichier in recette-resume.txt recette-services.log; do
             [[ -f "${fichier}" ]] || continue
             while IFS= read -r ligne; do
               [[ -n "${ligne//[[:space:]]/}" ]] || continue
@@ -64,5 +64,6 @@ jobs:
           name: recette-docker-${{ github.run_id }}
           path: |
             recette-docker.log
+            recette-resume.txt
             recette-services.log
           if-no-files-found: warn

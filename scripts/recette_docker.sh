@@ -34,13 +34,17 @@ fi
 
 compose() { docker compose -p syget-recette -f "${COMPOSE_FICHIER}" "$@"; }
 
+RESUME="${RECETTE_RESUME:-recette-resume.txt}"
+: > "${RESUME}"
+noter() { echo "$*" | tee -a "${RESUME}"; }
+
 ECHECS=0
 controle() { # nom, attendu, obtenu
   local nom="$1" attendu="$2" obtenu="$3"
   if [[ "${attendu}" == "${obtenu}" ]]; then
-    printf '  OK    %-42s %s\n' "${nom}" "${obtenu}"
+    printf '  OK    %-42s %s\n' "${nom}" "${obtenu}" | tee -a "${RESUME}"
   else
-    printf '  ÉCHEC %-42s attendu=%s obtenu=%s\n' "${nom}" "${attendu}" "${obtenu}" >&2
+    printf '  ÉCHEC %-42s attendu=%s obtenu=%s\n' "${nom}" "${attendu}" "${obtenu}" | tee -a "${RESUME}" >&2
     ECHECS=$((ECHECS + 1))
   fi
 }
@@ -52,8 +56,12 @@ nettoyer() {
 }
 trap 'nettoyer' EXIT
 
-echo "== Montage de la pile de recette (projet syget-recette) =="
-compose up -d --build
+noter "== Montage de la pile de recette (projet syget-recette) =="
+if ! compose up -d --build; then
+  noter "ECHEC_MONTAGE : docker compose up a retourné une erreur"
+  docker compose -p syget-recette -f "${COMPOSE_FICHIER}" ps -a >>"${RESUME}" 2>&1 || true
+  exit 1
+fi
 
 echo "== Attente de l'état sain du service app =="
 SANTE="inconnu"
@@ -64,6 +72,7 @@ for _ in $(seq 1 60); do
   sleep 3
 done
 controle "app saine (healthcheck compose)" "healthy" "${SANTE}"
+docker compose -p syget-recette -f "${COMPOSE_FICHIER}" ps -a >>"${RESUME}" 2>&1 || true
 
 echo "== Contrôles HTTP =="
 controle "page de connexion" "200" "$(code_http -L "${BASE}/login/")"
@@ -84,7 +93,7 @@ else
 fi
 
 if [[ "${ECHECS}" -gt 0 ]]; then
-  echo "Résultat : ${ECHECS} contrôle(s) en échec." >&2
+  noter "RESULTAT : ${ECHECS} contrôle(s) en échec."
   exit 1
 fi
-echo "Résultat : tous les contrôles sont conformes."
+noter "RESULTAT : tous les contrôles sont conformes."
