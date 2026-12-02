@@ -76,7 +76,7 @@ docker compose -p syget-recette -f "${COMPOSE_FICHIER}" ps -a >>"${RESUME}" 2>&1
 
 echo "== Contrôles HTTP =="
 controle "page de connexion" "200" "$(code_http -L "${BASE}/login/")"
-controle "contrat OpenAPI servi" "200" "$(code_http "${BASE}/api/openapi.yaml")"
+controle "contrat OpenAPI protégé (anonyme)" "302" "$(code_http "${BASE}/api/openapi.yaml")"
 controle "interop reprise fermée (sans jeton)" "401" "$(code_http "${BASE}/api/interop/reprise/evenements/?consommateur=presences-qr")"
 controle "interop séances fermée (sans jeton)" "401" "$(code_http "${BASE}/api/interop/seances/")"
 controle "interop événements fermée (sans jeton)" "401" "$(code_http "${BASE}/api/interop/evenements/")"
